@@ -1,0 +1,460 @@
+[
+  {
+    "model": "rackstack_evaluation",
+    "slicer": "prusa",
+    "sha256": "275e51c0f9dfa2ee3c887524105f029361f311ce4fdaf7461c8c9711f8b0f9c1",
+    "limit": "radius",
+    "line": 119184,
+    "radius_mm": 1294.90845,
+    "steps": 135367
+  },
+  {
+    "model": "rackstack_evaluation",
+    "slicer": "cura",
+    "sha256": "3914d170075981ee6deff62ef305113306a00c55ed8a6d8b94f235a54bcacf70",
+    "limit": "not_m83"
+  },
+  {
+    "model": "rackstack_evaluation",
+    "slicer": "orca",
+    "sha256": "8d94f8f69c1512944b93a35eac0ae6a810cf7c8c5664da4785d4c6b42daa3eae",
+    "limit": "radius",
+    "line": 27105,
+    "radius_mm": 1055.719089,
+    "steps": 59192
+  },
+  {
+    "model": "autodesk_fdm",
+    "slicer": "prusa",
+    "sha256": "2562e8a8b908f0c6594d6c30f338ec32df5d41b9143eafa63cb30b8067433baa",
+    "limit": null,
+    "steps": 617872
+  },
+  {
+    "model": "autodesk_fdm",
+    "slicer": "cura",
+    "sha256": "41feaf28aa0e35e1c502177b281c2a2949b05f7f236ad89466bcedcc5bfe008a",
+    "limit": "not_m83"
+  },
+  {
+    "model": "autodesk_fdm",
+    "slicer": "orca",
+    "sha256": "18b9779742f9d8e070fbc5c21fd6a474d33fb86dd5a1d4bab40af8573107d30d",
+    "limit": "radius",
+    "line": 9082,
+    "radius_mm": 1064.038125,
+    "steps": 16814
+  },
+  {
+    "model": "benchy",
+    "slicer": "prusa",
+    "sha256": "291a6eeda17b1b383989fa63a798afa8cd72824fec4c03ac241f1d37885bc8e8",
+    "limit": null,
+    "steps": 658083
+  },
+  {
+    "model": "benchy",
+    "slicer": "cura",
+    "sha256": "de49782ba51264b923161542e3b554ae929cf958a504413d8ba1d93d15023435",
+    "limit": "not_m83"
+  },
+  {
+    "model": "benchy",
+    "slicer": "orca",
+    "sha256": "5407487be442fa5d8e1068db5c6cf3f55c282593f2553739eaef16aa667dab95",
+    "limit": "radius",
+    "line": 12706,
+    "radius_mm": 1276.29414,
+    "steps": 35418
+  },
+  {
+    "model": "nist_am",
+    "slicer": "prusa",
+    "sha256": "35bc3702a4aace7a1cc2eb81c7ab91fe54157414d89aae3a2ff63e3ad4b711f3",
+    "limit": "subdivisions",
+    "line": 485180,
+    "radius_mm": 1.141133,
+    "steps": 1000002
+  },
+  {
+    "model": "nist_am",
+    "slicer": "cura",
+    "sha256": "87277fa00a156081c02992b0da326242f94eb630a1f182e4da6d462c0b9ac875",
+    "limit": "not_m83"
+  },
+  {
+    "model": "nist_am",
+    "slicer": "orca",
+    "sha256": "a7bdf1b3475b068db9aa862464d0d325a7be7c2309193c603401e068a1c5db50",
+    "limit": "radius",
+    "line": 278100,
+    "radius_mm": 1347.210197,
+    "steps": 742512
+  },
+  {
+    "model": "rackstack_hinge",
+    "slicer": "prusa",
+    "sha256": "3961ee85ee32938b17151ddd37e2ed800b89801b185b5ace76f48ff3b18e8761",
+    "limit": null,
+    "steps": 2331
+  },
+  {
+    "model": "rackstack_hinge",
+    "slicer": "cura",
+    "sha256": "f1a51107fda5819a776de26b6068be1e577111bb2e84eb27341592842d582c33",
+    "limit": "not_m83"
+  },
+  {
+    "model": "rackstack_hinge",
+    "slicer": "orca",
+    "sha256": "d9c608650aa0a780a6a6d283107329ce9a47ee7f08b985ad4ee81ad6f53e879b",
+    "limit": null,
+    "steps": 2125
+  },
+  {
+    "model": "aloha_servo_gear",
+    "slicer": "prusa",
+    "sha256": "7b9bd20cbd3c2a2cac9ff6a7ab4256cea716d3085e97421762159c94eae125b8",
+    "limit": null,
+    "steps": 216535
+  },
+  {
+    "model": "aloha_servo_gear",
+    "slicer": "cura",
+    "sha256": "02b762ac8b1cc0781225774043718e902eb688e81414e9e03d49a925bfc27fa8",
+    "limit": "not_m83"
+  },
+  {
+    "model": "aloha_servo_gear",
+    "slicer": "orca",
+    "sha256": "c224bc176ea9dc9315d1371b5ace81e1ff45536ec2402337b72f08338b0b3abb",
+    "limit": "radius",
+    "line": 43686,
+    "radius_mm": 1193.374213,
+    "steps": 31503
+  },
+  {
+    "model": "moveo_gripper_left",
+    "slicer": "prusa",
+    "sha256": "75d9ce07dae9231e96c46568f3a68810cdb0f665ffa05c2b5cc1bc26bed8c06b",
+    "limit": "radius",
+    "line": 186667,
+    "radius_mm": 1047.362068,
+    "steps": 267639
+  },
+  {
+    "model": "moveo_gripper_left",
+    "slicer": "cura",
+    "sha256": "3d42342f1338a79c2bd13c547942173476953f3f82f7abb85a83c8d01d1f69ee",
+    "limit": "not_m83"
+  },
+  {
+    "model": "moveo_gripper_left",
+    "slicer": "orca",
+    "sha256": "0de58138c9930e47e2c57e5b5d70daacbb888c55d9388486b3f83e4a42d06af0",
+    "limit": "radius",
+    "line": 588,
+    "radius_mm": 1573.186866,
+    "steps": 2105
+  },
+  {
+    "model": "nasa_wrench",
+    "slicer": "prusa",
+    "sha256": "361a609ecf6f65e0baae7425842358e32cabb091f9241f87f55c4a76ae79c335",
+    "limit": "subdivisions",
+    "line": 726814,
+    "radius_mm": 1.089978,
+    "steps": 1000003
+  },
+  {
+    "model": "nasa_wrench",
+    "slicer": "cura",
+    "sha256": "2acbc0e0f464c5810243178b040826af43baf29f42ec5387daaaa2770c283ab2",
+    "limit": "not_m83"
+  },
+  {
+    "model": "nasa_wrench",
+    "slicer": "orca",
+    "sha256": "98a57b6570f79813e8a63d1b56f203423b34431a4c84884439dee48dedb4184b",
+    "limit": "radius",
+    "line": 516,
+    "radius_mm": 1539.342741,
+    "steps": 1922
+  },
+  {
+    "model": "rackstack_main_rail",
+    "slicer": "prusa",
+    "sha256": "d86a8a06ccb78f79e77c174052f9799d257e7a18ee42cb3487693aebddc62efb",
+    "limit": null,
+    "steps": 132990
+  },
+  {
+    "model": "rackstack_main_rail",
+    "slicer": "cura",
+    "sha256": "686a315c8136066feccca5b6de04e731a94a9eb4599ea844283b3f14caa7c96d",
+    "limit": "not_m83"
+  },
+  {
+    "model": "rackstack_main_rail",
+    "slicer": "orca",
+    "sha256": "bc8edcd52c1ba12140f217837ca9f33b144fa9f66686c82eef9690152e43bf0a",
+    "limit": "radius",
+    "line": 70420,
+    "radius_mm": 1839.092345,
+    "steps": 74899
+  },
+  {
+    "model": "electronics_enclosure",
+    "slicer": "prusa",
+    "sha256": "887a00b89e5f3acd8b48e30d43ce59b9e56c37640cc969c70bd9b895144b8a63",
+    "limit": null,
+    "steps": 24030
+  },
+  {
+    "model": "electronics_enclosure",
+    "slicer": "cura",
+    "sha256": "ae368207abda2e96d866899b2d0caac5049099fa4ae83a8e47f169bc0c068fe2",
+    "limit": "not_m83"
+  },
+  {
+    "model": "electronics_enclosure",
+    "slicer": "orca",
+    "sha256": "2fd9aa9d139ca64f55344e001813a52e7481f9459cd759b8ffdc0a32b360576d",
+    "limit": null,
+    "steps": 47600
+  },
+  {
+    "model": "rackstack_side_wall",
+    "slicer": "prusa",
+    "sha256": "1c1f95e0a24504c2de1a798d391371505b0e87324bd152419f603f03666a374a",
+    "limit": "subdivisions",
+    "line": 650423,
+    "radius_mm": 0.612612,
+    "steps": 1000005
+  },
+  {
+    "model": "rackstack_side_wall",
+    "slicer": "cura",
+    "sha256": "19ee46896b256dc16125182457ffd94bbbaff0b2313010a1f9fe894f76ca32e7",
+    "limit": "not_m83"
+  },
+  {
+    "model": "rackstack_side_wall",
+    "slicer": "orca",
+    "sha256": "4040f5181e4fc41a84c771d33a8cce6069db30dd26ab262cd4526c3c7fdeba3b",
+    "limit": "radius",
+    "line": 21908,
+    "radius_mm": 1484.047919,
+    "steps": 164070
+  },
+  {
+    "model": "moveo_electronics_box",
+    "slicer": "prusa",
+    "sha256": "19f1b8fb12dc9ae56bacbeb6b2b4b65445ae902f54cd3ae3e2d2aaa1d23346c2",
+    "limit": "subdivisions",
+    "line": 577755,
+    "radius_mm": 1.882068,
+    "steps": 1000004
+  },
+  {
+    "model": "moveo_electronics_box",
+    "slicer": "cura",
+    "sha256": "17577e697b6269cdac46af879500e8caf683e8c29acbb5a8ac08a59656db9714",
+    "limit": "not_m83"
+  },
+  {
+    "model": "moveo_electronics_box",
+    "slicer": "orca",
+    "sha256": "f83849afc29bd7e3b12e024a1d59d5540c90fc7872b6fafd7c6897b841381436",
+    "limit": "radius",
+    "line": 55262,
+    "radius_mm": 1280.853286,
+    "steps": 643984
+  },
+  {
+    "model": "amazing_distal_shell",
+    "slicer": "prusa",
+    "sha256": "5191904bcbdc1f03590a19547499ba38cd98a290bd9072f8a52b227ba9549f05",
+    "limit": null,
+    "steps": 62769
+  },
+  {
+    "model": "amazing_distal_shell",
+    "slicer": "cura",
+    "sha256": "63de61009b7e2d68aa9e7439ee25b4560e5b96ea84b43e5443288d5d44039e00",
+    "limit": "not_m83"
+  },
+  {
+    "model": "amazing_distal_shell",
+    "slicer": "orca",
+    "sha256": "303f576debc357c10fedf1be288dcdaf42d190ad308180f33334f5221a86926b",
+    "limit": "radius",
+    "line": 24784,
+    "radius_mm": 1021.897015,
+    "steps": 65142
+  },
+  {
+    "model": "aloha_under_arm",
+    "slicer": "prusa",
+    "sha256": "6d031bb2ef278f00bbcbbc528a143510b5bb004ae77338d8843e53f4591ccfad",
+    "limit": "subdivisions",
+    "line": 908142,
+    "radius_mm": 5.657581,
+    "steps": 1000009
+  },
+  {
+    "model": "aloha_under_arm",
+    "slicer": "cura",
+    "sha256": "f56d1a3712382457f34a52db70611633af1f0ba851912f7d6359dc1fec9dafa1",
+    "limit": "not_m83"
+  },
+  {
+    "model": "aloha_under_arm",
+    "slicer": "orca",
+    "sha256": "b2d3150a988158ee1447d9eb74d97ab5530d73d97ddf8e92316dd6f5e950a69c",
+    "limit": "radius",
+    "line": 214,
+    "radius_mm": 1324.230443,
+    "steps": 2360
+  },
+  {
+    "model": "amazing_top_shell",
+    "slicer": "prusa",
+    "sha256": "0096af7d57a154eb497f577feb0cd8e82142f7689d185473c81e9f2cb9c8c557",
+    "limit": "radius",
+    "line": 64483,
+    "radius_mm": 1119.079211,
+    "steps": 56848
+  },
+  {
+    "model": "amazing_top_shell",
+    "slicer": "cura",
+    "sha256": "0d884368a3ca2dc52e41ebaf35584447342f4b6aeeae3d8004ba1bf27b808e54",
+    "limit": "not_m83"
+  },
+  {
+    "model": "amazing_top_shell",
+    "slicer": "orca",
+    "sha256": "bdb6e70216a4259c3d239da794b0be0adcbb2d0080d65dbdb9cac9c3355fcbad",
+    "limit": "radius",
+    "line": 8819,
+    "radius_mm": 1325.687151,
+    "steps": 83839
+  },
+  {
+    "model": "amazing_palm_shell",
+    "slicer": "prusa",
+    "sha256": "36a0f50fa35bf3dbb17403abd0f07bebd43a4d37048f7327dba954f01fc1491e",
+    "limit": "radius",
+    "line": 829489,
+    "radius_mm": 1510.006854,
+    "steps": 960565
+  },
+  {
+    "model": "amazing_palm_shell",
+    "slicer": "cura",
+    "sha256": "c94422d09cf50e04ab7f246b0297b67159f233b3a070a5015ce3dc5049cfa53b",
+    "limit": "not_m83"
+  },
+  {
+    "model": "amazing_palm_shell",
+    "slicer": "orca",
+    "sha256": "bb5e8d07ee1866dda05b8c2b8acb0ebb89c9e67e7f5fb7440940256269f892ec",
+    "limit": "radius",
+    "line": 8396,
+    "radius_mm": 1526.792412,
+    "steps": 52920
+  },
+  {
+    "model": "so_arm_springy_trigger",
+    "slicer": "prusa",
+    "sha256": "a6c5036d66757accd98d4f78d7f46dbdada7ab7f0dda05043d0eb05dac16748f",
+    "limit": null,
+    "steps": 215054
+  },
+  {
+    "model": "so_arm_springy_trigger",
+    "slicer": "cura",
+    "sha256": "4cbdeaf103833c9958e48931a10527bff34ab2fb983b0bf34e6e4b0924c24630",
+    "limit": "not_m83"
+  },
+  {
+    "model": "so_arm_springy_trigger",
+    "slicer": "orca",
+    "sha256": "2a303d43be49dab756f847f8e82c4a76b50e64839b54d5daf001571324ce42fb",
+    "limit": "radius",
+    "line": 3691,
+    "radius_mm": 1280.944887,
+    "steps": 7321
+  },
+  {
+    "model": "aloha_gripper_jaw",
+    "slicer": "prusa",
+    "sha256": "56b450a093fedc21510b8d81ed172a9a3198a8f46e39af3d04bcc1b8713c4184",
+    "limit": null,
+    "steps": 303063
+  },
+  {
+    "model": "aloha_gripper_jaw",
+    "slicer": "cura",
+    "sha256": "f1d19ba2cbe27b537e7cd81a6cca01747a772d02d2ad39704ec9f63cb4806d16",
+    "limit": "not_m83"
+  },
+  {
+    "model": "aloha_gripper_jaw",
+    "slicer": "orca",
+    "sha256": "6904a1090270912e2bac43b7fb4b3485a57d0e47d6ad5517deda53da1e115848",
+    "limit": "radius",
+    "line": 50545,
+    "radius_mm": 1257.325054,
+    "steps": 133969
+  },
+  {
+    "model": "moveo_fan_module",
+    "slicer": "prusa",
+    "sha256": "4dd18c991d5df1cc52a0f88421ab1f7d921b5902bd40a737a434df1e3db267ec",
+    "limit": "subdivisions",
+    "line": 322461,
+    "radius_mm": 0.971046,
+    "steps": 1000001
+  },
+  {
+    "model": "moveo_fan_module",
+    "slicer": "cura",
+    "sha256": "a730d801a41d8b3d487c4a5da02507d08dc1d122219aa2d24739a4608e2441b7",
+    "limit": "not_m83"
+  },
+  {
+    "model": "moveo_fan_module",
+    "slicer": "orca",
+    "sha256": "0d20c0ee21425346957c9d6864b4faef684124052d2a7d41265478f6e126c7a8",
+    "limit": "radius",
+    "line": 10695,
+    "radius_mm": 1424.572627,
+    "steps": 58895
+  },
+  {
+    "model": "moveo_articulation",
+    "slicer": "prusa",
+    "sha256": "f9a32df29c0beda9f134ea6009a2ca897752136682b34f7b767026d47079f307",
+    "limit": "subdivisions",
+    "line": 827847,
+    "radius_mm": 1.404248,
+    "steps": 1000003
+  },
+  {
+    "model": "moveo_articulation",
+    "slicer": "cura",
+    "sha256": "9029cedf891325c022e01de363ef14c5fdba685c7d1391ba120674f61e854346",
+    "limit": "not_m83"
+  },
+  {
+    "model": "moveo_articulation",
+    "slicer": "orca",
+    "sha256": "eac7e688578c3f00a2b4f37a6b94aebc948ce38d1aebc99a81efeb73b1561cfd",
+    "limit": "radius",
+    "line": 15132,
+    "radius_mm": 1290.879054,
+    "steps": 134463
+  }
+]

@@ -4,6 +4,12 @@ This is a small development regression suite. The inputs are 12 original designs
 including one long rail twice in different poses. They were chosen to expose
 placement and clearance issues. No generative model or printer is called.
 
+## External comparison
+
+The [OpenGCode evaluation](external/README.md) compares stock Bambu Studio,
+Hotend orientation and Hotend print settings on 20 outside models. It also
+checks 60 archived G-code files. Its results are separate from the 12-case pilot.
+
 ## How to reproduce
 
 The [public dataset](https://huggingface.co/datasets/Avkov/FDM-Placement-12)

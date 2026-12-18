@@ -1,0 +1,2668 @@
+{
+  "corpus": "OpenGCode MultiSlicer v1.0.0",
+  "bambu_studio": "02.09.01.70",
+  "summary": {
+    "common": 19,
+    "inputs": 20,
+    "stock": {
+      "generated": 19,
+      "accepted": 19,
+      "hours": 19.869,
+      "grams": 419.87,
+      "with_support": 0,
+      "unsupported_assessed": 19,
+      "unsupported_flagged": 4,
+      "unsupported_total": 7,
+      "dimensions_assessed": 0,
+      "size_flags": null
+    },
+    "centered": {
+      "generated": 19,
+      "accepted": 19,
+      "hours": 19.84,
+      "grams": 419.32,
+      "with_support": 0,
+      "unsupported_assessed": 19,
+      "unsupported_flagged": 4,
+      "unsupported_total": 7,
+      "dimensions_assessed": 19,
+      "size_flags": 0
+    },
+    "pose": {
+      "generated": 19,
+      "accepted": 18,
+      "hours": 18.515,
+      "grams": 419.0,
+      "with_support": 0,
+      "unsupported_assessed": 19,
+      "unsupported_flagged": 2,
+      "unsupported_total": 2,
+      "dimensions_assessed": 19,
+      "size_flags": 1
+    },
+    "planned": {
+      "generated": 19,
+      "accepted": 15,
+      "hours": 21.707,
+      "grams": 458.88,
+      "with_support": 14,
+      "unsupported_assessed": 19,
+      "unsupported_flagged": 0,
+      "unsupported_total": 0,
+      "dimensions_assessed": 19,
+      "size_flags": 2
+    }
+  },
+  "rows": [
+    {
+      "model": "benchy",
+      "stratum": "benchmark",
+      "source_sha256": "6ab57f1c3f8e86bc3cbd302c6fa6270acf06277c6335454e922419c25d42e97e",
+      "up": [
+        0.0,
+        0.0,
+        1.0
+      ],
+      "yaw": 0.0,
+      "reader_notes": [
+        "the STL: 563 triangle(s) of zero area were left out"
+      ],
+      "arms": {
+        "stock": {
+          "verdict": "sliced",
+          "reason": null,
+          "generated": true,
+          "profiles": {
+            "machine": "Bambu Lab X2D 0.4 nozzle",
+            "process": "0.20mm Standard @BBL X2D",
+            "filament": "Generic PLA @BBL X2D 0.4 nozzle"
+          },
+          "slicer_return_code": 0,
+          "advisories": [],
+          "sha256": "d38d70fbfa56887bf605d5b9c762e27704190c768272beaddd49c802a1cfb6fa",
+          "layers": 240,
+          "time_s": 2814.424072265625,
+          "grams": 11.481300354003906,
+          "support_moves": 0,
+          "first_layer_contact_mm2": 415.05555555555554,
+          "unsupported_islands": 0,
+          "first_unsupported_layer": null,
+          "islands_without_brim": null,
+          "model_size_mm": [
+            60.00099999999999,
+            31.003,
+            48.0
+          ]
+        },
+        "centered": {
+          "verdict": "sliced",
+          "reason": null,
+          "generated": true,
+          "profiles": {
+            "machine": "Bambu Lab X2D 0.4 nozzle",
+            "process": "0.20mm Standard @BBL X2D",
+            "filament": "Generic PLA @BBL X2D 0.4 nozzle"
+          },
+          "slicer_return_code": 0,
+          "advisories": [],
+          "sha256": "376864083bc4799b4b7bd72d75e273d1f4cca8b07380cd2e18386d3d77eb3274",
+          "layers": 240,
+          "time_s": 2816.6982421875,
+          "grams": 11.478742599487305,
+          "support_moves": 0,
+          "first_layer_contact_mm2": 415.27777777777777,
+          "unsupported_islands": 0,
+          "first_unsupported_layer": null,
+          "islands_without_brim": null,
+          "model_size_mm": [
+            60.00099999999999,
+            31.003,
+            48.0
+          ],
+          "size_error_mm": [
+            0.0,
+            0.001,
+            0.0
+          ]
+        },
+        "pose": {
+          "verdict": "sliced",
+          "reason": null,
+          "generated": true,
+          "profiles": {
+            "machine": "Bambu Lab X2D 0.4 nozzle",
+            "process": "0.20mm Standard @BBL X2D",
+            "filament": "Generic PLA @BBL X2D 0.4 nozzle"
+          },
+          "slicer_return_code": 0,
+          "advisories": [],
+          "sha256": "f146a875f17473eddc03c53e10ac159fb77ea96c333e627114ae44d31718bbf1",
+          "layers": 240,
+          "time_s": 2815.897705078125,
+          "grams": 11.478589057922363,
+          "support_moves": 0,
+          "first_layer_contact_mm2": 415.27777777777777,
+          "unsupported_islands": 0,
+          "first_unsupported_layer": null,
+          "islands_without_brim": null,
+          "model_size_mm": [
+            60.00099999999999,
+            31.003,
+            48.0
+          ],
+          "size_error_mm": [
+            0.0,
+            0.001,
+            0.0
+          ]
+        },
+        "planned": {
+          "verdict": "sliced",
+          "reason": null,
+          "generated": true,
+          "profiles": {
+            "machine": "Bambu Lab X2D 0.4 nozzle",
+            "process": "0.20mm Standard @BBL X2D",
+            "filament": "Generic PLA @BBL X2D 0.4 nozzle"
+          },
+          "plan_sha256": "ba132147e97fbf0fcc48710c2d9f04a2858a09ecbcdec7ee3455c57ad6e1a068",
+          "support_requested": true,
+          "slicer_return_code": 0,
+          "advisories": [
+            "toolpath_brim_gap"
+          ],
+          "sha256": "f4c094e91fedac54e7b21b7509f4743de93cc79bb520d4aa453f5a35a790416f",
+          "layers": 240,
+          "time_s": 3232.6298828125,
+          "grams": 13.503448486328125,
+          "support_moves": 21306,
+          "first_layer_contact_mm2": 414.5,
+          "unsupported_islands": 0,
+          "first_unsupported_layer": null,
+          "islands_without_brim": 1,
+          "model_size_mm": [
+            60.00099999999999,
+            31.003,
+            48.0
+          ],
+          "size_error_mm": [
+            0.0,
+            0.001,
+            0.0
+          ]
+        }
+      }
+    },
+    {
+      "model": "autodesk_fdm",
+      "stratum": "benchmark",
+      "source_sha256": "724a5c042799fbfe63ce9f8ad3324bdd794fd794b61c532cf5e945b7df58b1a8",
+      "up": [
+        -0.0,
+        0.7071067811865476,
+        0.7071067811865476
+      ],
+      "yaw": 0.0,
+      "reader_notes": [],
+      "arms": {
+        "stock": {
+          "verdict": "sliced",
+          "reason": null,
+          "generated": true,
+          "profiles": {
+            "machine": "Bambu Lab X2D 0.4 nozzle",
+            "process": "0.20mm Standard @BBL X2D",
+            "filament": "Generic PLA @BBL X2D 0.4 nozzle"
+          },
+          "slicer_return_code": 0,
+          "advisories": [],
+          "sha256": "602daf91652ba425bca6d167732987b03f378f11360c92001886280b973cbc92",
+          "layers": 460,
+          "time_s": 6578.45703125,
+          "grams": 34.2835693359375,
+          "support_moves": 0,
+          "first_layer_contact_mm2": 1966.388888888889,
+          "unsupported_islands": 0,
+          "first_unsupported_layer": null,
+          "islands_without_brim": null,
+          "model_size_mm": [
+            75.02999999999999,
+            70.015,
+            92.0
+          ]
+        },
+        "centered": {
+          "verdict": "sliced",
+          "reason": null,
+          "generated": true,
+          "profiles": {
+            "machine": "Bambu Lab X2D 0.4 nozzle",
+            "process": "0.20mm Standard @BBL X2D",
+            "filament": "Generic PLA @BBL X2D 0.4 nozzle"
+          },
+          "slicer_return_code": 0,
+          "advisories": [],
+          "sha256": "c1fa9c930ecd2f13a5c4d95cf9f7f76f37b3983f441e4fde40eeabe04ab3092f",
+          "layers": 460,
+          "time_s": 6594.1015625,
+          "grams": 34.28432083129883,
+          "support_moves": 0,
+          "first_layer_contact_mm2": 1961.25,
+          "unsupported_islands": 0,
+          "first_unsupported_layer": null,
+          "islands_without_brim": null,
+          "model_size_mm": [
+            75.02999999999999,
+            70.015,
+            92.0
+          ],
+          "size_error_mm": [
+            0.03,
+            0.015,
+            0.0
+          ]
+        },
+        "pose": {
+          "verdict": "refused",
+          "reason": "positions_not_kept",
+          "generated": true,
+          "profiles": {
+            "machine": "Bambu Lab X2D 0.4 nozzle",
+            "process": "0.20mm Standard @BBL X2D",
+            "filament": "Generic PLA @BBL X2D 0.4 nozzle"
+          },
+          "slicer_return_code": 0,
+          "sha256": "6a5c686ab03aa9a89c0d813b3cb870bb325193e06108090ba911d7b4d0eba7e6",
+          "layers": 446,
+          "time_s": 7094.396484375,
+          "grams": 36.62569046020508,
+          "support_moves": 0,
+          "first_layer_contact_mm2": 93.94444444444444,
+          "unsupported_islands": 0,
+          "first_unsupported_layer": null,
+          "islands_without_brim": 0,
+          "model_size_mm": [
+            75.02999999999999,
+            111.107256,
+            89.2
+          ],
+          "size_error_mm": [
+            0.03,
+            0.1219,
+            0.1089
+          ]
+        },
+        "planned": {
+          "verdict": "sliced",
+          "reason": null,
+          "generated": true,
+          "profiles": {
+            "machine": "Bambu Lab X2D 0.4 nozzle",
+            "process": "0.20mm Standard @BBL X2D",
+            "filament": "Generic PLA @BBL X2D 0.4 nozzle"
+          },
+          "plan_sha256": "df60420671c313b64f62599b77f31828339709965ec95751d5359756071412d3",
+          "support_requested": true,
+          "slicer_return_code": 0,
+          "advisories": [
+            "toolpath_dimensions"
+          ],
+          "sha256": "5b4700a64f9244d1fe97234d2754856414be14b6430f462c507a58d28e3fa09f",
+          "layers": 445,
+          "time_s": 9396.076171875,
+          "grams": 42.5136604309082,
+          "support_moves": 21029,
+          "first_layer_contact_mm2": 94.05555555555556,
+          "unsupported_islands": 0,
+          "first_unsupported_layer": null,
+          "islands_without_brim": 0,
+          "model_size_mm": [
+            75.02999999999999,
+            111.107256,
+            89.05
+          ],
+          "size_error_mm": [
+            0.03,
+            0.1219,
+            0.2589
+          ]
+        }
+      }
+    },
+    {
+      "model": "nist_am",
+      "stratum": "benchmark",
+      "source_sha256": "f46099714f8dd06096ecb5110124445cb2aea771254a7d1a56202f22db9aa6f7",
+      "up": [
+        0.0,
+        0.0,
+        1.0
+      ],
+      "yaw": 0.0,
+      "reader_notes": [],
+      "arms": {
+        "stock": {
+          "verdict": "sliced",
+          "reason": null,
+          "generated": true,
+          "profiles": {
+            "machine": "Bambu Lab X2D 0.4 nozzle",
+            "process": "0.20mm Standard @BBL X2D",
+            "filament": "Generic PLA @BBL X2D 0.4 nozzle"
+          },
+          "slicer_return_code": 0,
+          "advisories": [],
+          "sha256": "7ce99c752c2c1781d637dc8c968621b74bba06914a54f70742130f4ea88ddba6",
+          "layers": 85,
+          "time_s": 5234.599609375,
+          "grams": 44.7175178527832,
+          "support_moves": 0,
+          "first_layer_contact_mm2": 9804.25,
+          "unsupported_islands": 0,
+          "first_unsupported_layer": null,
+          "islands_without_brim": null,
+          "model_size_mm": [
+            100.01499999999999,
+            100.0,
+            17.0
+          ]
+        },
+        "centered": {
+          "verdict": "sliced",
+          "reason": null,
+          "generated": true,
+          "profiles": {
+            "machine": "Bambu Lab X2D 0.4 nozzle",
+            "process": "0.20mm Standard @BBL X2D",
+            "filament": "Generic PLA @BBL X2D 0.4 nozzle"
+          },
+          "slicer_return_code": 0,
+          "advisories": [],
+          "sha256": "3a7a3caf6e2963393ec909c25dc73676cbe00397fc32d7a6297738dfd7fe2501",
+          "layers": 85,
+          "time_s": 5134.2734375,
+          "grams": 44.175323486328125,
+          "support_moves": 0,
+          "first_layer_contact_mm2": 9774.333333333334,
+          "unsupported_islands": 0,
+          "first_unsupported_layer": null,
+          "islands_without_brim": null,
+          "model_size_mm": [
+            141.248,
+            141.248,
+            17.0
+          ],
+          "size_error_mm": [
+            0.1734,
+            0.1734,
+            0.0
+          ]
+        },
+        "pose": {
+          "verdict": "sliced",
+          "reason": null,
+          "generated": true,
+          "profiles": {
+            "machine": "Bambu Lab X2D 0.4 nozzle",
+            "process": "0.20mm Standard @BBL X2D",
+            "filament": "Generic PLA @BBL X2D 0.4 nozzle"
+          },
+          "slicer_return_code": 0,
+          "advisories": [],
+          "sha256": "db5734b72cb2baffb3f4348c3070c05571a39fc8d65c4a40fe2a5fe1d4ef6285",
+          "layers": 85,
+          "time_s": 5135.88818359375,
+          "grams": 44.17582321166992,
+          "support_moves": 0,
+          "first_layer_contact_mm2": 9774.333333333334,
+          "unsupported_islands": 0,
+          "first_unsupported_layer": null,
+          "islands_without_brim": null,
+          "model_size_mm": [
+            141.248,
+            141.248,
+            17.0
+          ],
+          "size_error_mm": [
+            0.1734,
+            0.1734,
+            0.0
+          ]
+        },
+        "planned": {
+          "verdict": "sliced",
+          "reason": null,
+          "generated": true,
+          "profiles": {
+            "machine": "Bambu Lab X2D 0.4 nozzle",
+            "process": "0.20mm Standard @BBL X2D",
+            "filament": "Generic PLA @BBL X2D 0.4 nozzle"
+          },
+          "plan_sha256": "69730b145f6f645278106492c8ab20bd00aa586c1e0054bd2dec38af9820f15b",
+          "support_requested": true,
+          "slicer_return_code": 0,
+          "advisories": [],
+          "sha256": "f7ef62e640c3ca3ab2013b386ba0581fe3f38cd959c73a23e3107290314dca3a",
+          "layers": 85,
+          "time_s": 5396.4794921875,
+          "grams": 44.328895568847656,
+          "support_moves": 4288,
+          "first_layer_contact_mm2": 9774.333333333334,
+          "unsupported_islands": 0,
+          "first_unsupported_layer": null,
+          "islands_without_brim": null,
+          "model_size_mm": [
+            141.248,
+            141.248,
+            17.0
+          ],
+          "size_error_mm": [
+            0.1734,
+            0.1734,
+            0.0
+          ]
+        }
+      }
+    },
+    {
+      "model": "rackstack_evaluation",
+      "stratum": "benchmark",
+      "source_sha256": "a192f2c426b11305be39c328bef5a769288ec5cdef534f74daf7e557680e5905",
+      "up": [
+        0.0,
+        0.0,
+        1.0
+      ],
+      "yaw": 0.0,
+      "reader_notes": [],
+      "arms": {
+        "stock": {
+          "verdict": "sliced",
+          "reason": null,
+          "generated": true,
+          "profiles": {
+            "machine": "Bambu Lab X2D 0.4 nozzle",
+            "process": "0.20mm Standard @BBL X2D",
+            "filament": "Generic PLA @BBL X2D 0.4 nozzle"
+          },
+          "slicer_return_code": 0,
+          "advisories": [],
+          "sha256": "0cd107f1b8852080be9c0c0df0b90513f765833b76d5c5c57921dddbebd8c755",
+          "layers": 125,
+          "time_s": 2132.96923828125,
+          "grams": 11.659990310668945,
+          "support_moves": 0,
+          "first_layer_contact_mm2": 1235.0555555555557,
+          "unsupported_islands": 0,
+          "first_unsupported_layer": null,
+          "islands_without_brim": null,
+          "model_size_mm": [
+            67.00900000000001,
+            37.015,
+            25.0
+          ]
+        },
+        "centered": {
+          "verdict": "sliced",
+          "reason": null,
+          "generated": true,
+          "profiles": {
+            "machine": "Bambu Lab X2D 0.4 nozzle",
+            "process": "0.20mm Standard @BBL X2D",
+            "filament": "Generic PLA @BBL X2D 0.4 nozzle"
+          },
+          "slicer_return_code": 0,
+          "advisories": [],
+          "sha256": "74e521e49fde7a5396f4b65f25f897e28cd805c57f5294185b26594d756a652f",
+          "layers": 125,
+          "time_s": 2133.395263671875,
+          "grams": 11.660131454467773,
+          "support_moves": 0,
+          "first_layer_contact_mm2": 1232.9166666666667,
+          "unsupported_islands": 0,
+          "first_unsupported_layer": null,
+          "islands_without_brim": null,
+          "model_size_mm": [
+            67.00900000000001,
+            37.015,
+            25.0
+          ],
+          "size_error_mm": [
+            0.015,
+            0.015,
+            0.0
+          ]
+        },
+        "pose": {
+          "verdict": "sliced",
+          "reason": null,
+          "generated": true,
+          "profiles": {
+            "machine": "Bambu Lab X2D 0.4 nozzle",
+            "process": "0.20mm Standard @BBL X2D",
+            "filament": "Generic PLA @BBL X2D 0.4 nozzle"
+          },
+          "slicer_return_code": 0,
+          "advisories": [],
+          "sha256": "6c820151be1a50944019a7be7d8cc02ade0686a27148201062f2f7ed7aabd817",
+          "layers": 125,
+          "time_s": 2136.0673828125,
+          "grams": 11.660324096679688,
+          "support_moves": 0,
+          "first_layer_contact_mm2": 1232.9166666666667,
+          "unsupported_islands": 0,
+          "first_unsupported_layer": null,
+          "islands_without_brim": null,
+          "model_size_mm": [
+            67.00900000000001,
+            37.015,
+            25.0
+          ],
+          "size_error_mm": [
+            0.015,
+            0.015,
+            0.0
+          ]
+        },
+        "planned": {
+          "verdict": "sliced",
+          "reason": null,
+          "generated": true,
+          "profiles": {
+            "machine": "Bambu Lab X2D 0.4 nozzle",
+            "process": "0.20mm Standard @BBL X2D",
+            "filament": "Generic PLA @BBL X2D 0.4 nozzle"
+          },
+          "plan_sha256": "bce3a0f6f14268a0de0d24dda956839129dbdd9e224ac264cb392e27f2f04d56",
+          "support_requested": true,
+          "slicer_return_code": 0,
+          "advisories": [],
+          "sha256": "42233aa6c0afbe8864eb7d8510937a1b22ac802086be762dac037343b60ad1d1",
+          "layers": 125,
+          "time_s": 2176.714111328125,
+          "grams": 11.727487564086914,
+          "support_moves": 1679,
+          "first_layer_contact_mm2": 1232.9166666666667,
+          "unsupported_islands": 0,
+          "first_unsupported_layer": null,
+          "islands_without_brim": null,
+          "model_size_mm": [
+            67.00900000000001,
+            37.015,
+            25.0
+          ],
+          "size_error_mm": [
+            0.015,
+            0.015,
+            0.0
+          ]
+        }
+      }
+    },
+    {
+      "model": "nasa_wrench",
+      "stratum": "mechanical",
+      "source_sha256": "2791ee75ee191ade5dfe8f7f498f0b6c150062da05b1c56f99944f97d2a32537",
+      "up": [
+        0.0,
+        0.0,
+        1.0
+      ],
+      "yaw": 0.0,
+      "reader_notes": [],
+      "arms": {
+        "stock": {
+          "verdict": "sliced",
+          "reason": null,
+          "generated": true,
+          "profiles": {
+            "machine": "Bambu Lab X2D 0.4 nozzle",
+            "process": "0.20mm Standard @BBL X2D",
+            "filament": "Generic PLA @BBL X2D 0.4 nozzle"
+          },
+          "slicer_return_code": 0,
+          "advisories": [],
+          "sha256": "a23d7f055d15d6ab6a3a018aada6a920835f73fb688c477e43f725e594250ff0",
+          "layers": 130,
+          "time_s": 2861.418212890625,
+          "grams": 17.61725616455078,
+          "support_moves": 0,
+          "first_layer_contact_mm2": 1575.9444444444443,
+          "unsupported_islands": 0,
+          "first_unsupported_layer": null,
+          "islands_without_brim": null,
+          "model_size_mm": [
+            33.126000000000005,
+            114.228,
+            26.0
+          ]
+        },
+        "centered": {
+          "verdict": "sliced",
+          "reason": null,
+          "generated": true,
+          "profiles": {
+            "machine": "Bambu Lab X2D 0.4 nozzle",
+            "process": "0.20mm Standard @BBL X2D",
+            "filament": "Generic PLA @BBL X2D 0.4 nozzle"
+          },
+          "slicer_return_code": 0,
+          "advisories": [],
+          "sha256": "4f1095707936b47182d325aa9b3ed86363b96fbcbd469b4533b20a2883d14f18",
+          "layers": 130,
+          "time_s": 2859.45361328125,
+          "grams": 17.61412811279297,
+          "support_moves": 0,
+          "first_layer_contact_mm2": 1584.0833333333333,
+          "unsupported_islands": 0,
+          "first_unsupported_layer": null,
+          "islands_without_brim": null,
+          "model_size_mm": [
+            33.126000000000005,
+            114.228,
+            26.0
+          ],
+          "size_error_mm": [
+            0.0,
+            0.0,
+            0.0
+          ]
+        },
+        "pose": {
+          "verdict": "sliced",
+          "reason": null,
+          "generated": true,
+          "profiles": {
+            "machine": "Bambu Lab X2D 0.4 nozzle",
+            "process": "0.20mm Standard @BBL X2D",
+            "filament": "Generic PLA @BBL X2D 0.4 nozzle"
+          },
+          "slicer_return_code": 0,
+          "advisories": [],
+          "sha256": "9bf58a6d98c7e65a4ed8f8f7f4957f49bf02d771fe3934bb12871e5d77ddf0e9",
+          "layers": 130,
+          "time_s": 2861.724853515625,
+          "grams": 17.614585876464844,
+          "support_moves": 0,
+          "first_layer_contact_mm2": 1584.0833333333333,
+          "unsupported_islands": 0,
+          "first_unsupported_layer": null,
+          "islands_without_brim": null,
+          "model_size_mm": [
+            33.126000000000005,
+            114.228,
+            26.0
+          ],
+          "size_error_mm": [
+            0.0,
+            0.0,
+            0.0
+          ]
+        },
+        "planned": {
+          "verdict": "sliced",
+          "reason": null,
+          "generated": true,
+          "profiles": {
+            "machine": "Bambu Lab X2D 0.4 nozzle",
+            "process": "0.20mm Standard @BBL X2D",
+            "filament": "Generic PLA @BBL X2D 0.4 nozzle"
+          },
+          "plan_sha256": "a3a526734d0519857c33e8335214a563f8f793cb7bb69905bf94d53c5480dae3",
+          "support_requested": true,
+          "slicer_return_code": 0,
+          "advisories": [
+            "toolpath_brim_gap"
+          ],
+          "sha256": "cc9a1a3ee2c4e3634dcd045e48ef5b8f7273a17676ec55b39af55b1d71770c81",
+          "layers": 130,
+          "time_s": 3375.05615234375,
+          "grams": 20.66891098022461,
+          "support_moves": 632,
+          "first_layer_contact_mm2": 1585.0833333333333,
+          "unsupported_islands": 0,
+          "first_unsupported_layer": null,
+          "islands_without_brim": 3,
+          "model_size_mm": [
+            33.126000000000005,
+            114.228,
+            26.0
+          ],
+          "size_error_mm": [
+            0.0,
+            0.0,
+            0.0
+          ]
+        }
+      }
+    },
+    {
+      "model": "aloha_servo_gear",
+      "stratum": "mechanical",
+      "source_sha256": "4b898b8e31784df0d66f258133ed2dcefcd924597b5c36136d4c6ce521c9d6b1",
+      "up": [
+        0.0,
+        0.0,
+        1.0
+      ],
+      "yaw": 0.0,
+      "reader_notes": [],
+      "arms": {
+        "stock": {
+          "verdict": "sliced",
+          "reason": null,
+          "generated": true,
+          "profiles": {
+            "machine": "Bambu Lab X2D 0.4 nozzle",
+            "process": "0.20mm Standard @BBL X2D",
+            "filament": "Generic PLA @BBL X2D 0.4 nozzle"
+          },
+          "slicer_return_code": 0,
+          "advisories": [],
+          "sha256": "bb92639e2f93daed4622c9aa59f57e11b24a9c47d313e38196a8d7beb95d3530",
+          "layers": 75,
+          "time_s": 1435.9345703125,
+          "grams": 5.4160027503967285,
+          "support_moves": 0,
+          "first_layer_contact_mm2": 422.52777777777777,
+          "unsupported_islands": 0,
+          "first_unsupported_layer": null,
+          "islands_without_brim": null,
+          "model_size_mm": [
+            29.983000000000004,
+            29.67200000000001,
+            15.0
+          ]
+        },
+        "centered": {
+          "verdict": "sliced",
+          "reason": null,
+          "generated": true,
+          "profiles": {
+            "machine": "Bambu Lab X2D 0.4 nozzle",
+            "process": "0.20mm Standard @BBL X2D",
+            "filament": "Generic PLA @BBL X2D 0.4 nozzle"
+          },
+          "slicer_return_code": 0,
+          "advisories": [],
+          "sha256": "74a9000844746ef6359fdb30cc0825b17af21559ad4841fb5a59e1dedc9f13ee",
+          "layers": 75,
+          "time_s": 1434.9373779296875,
+          "grams": 5.416224956512451,
+          "support_moves": 0,
+          "first_layer_contact_mm2": 422.1111111111111,
+          "unsupported_islands": 0,
+          "first_unsupported_layer": null,
+          "islands_without_brim": null,
+          "model_size_mm": [
+            29.983000000000004,
+            29.67200000000001,
+            15.0
+          ],
+          "size_error_mm": [
+            0.0168,
+            0.0326,
+            0.0
+          ]
+        },
+        "pose": {
+          "verdict": "sliced",
+          "reason": null,
+          "generated": true,
+          "profiles": {
+            "machine": "Bambu Lab X2D 0.4 nozzle",
+            "process": "0.20mm Standard @BBL X2D",
+            "filament": "Generic PLA @BBL X2D 0.4 nozzle"
+          },
+          "slicer_return_code": 0,
+          "advisories": [],
+          "sha256": "8eed60788ae54830cb588f153c98c6942842b761fd2dd3eed7b8ded303a32b9f",
+          "layers": 75,
+          "time_s": 1435.4483642578125,
+          "grams": 5.416419506072998,
+          "support_moves": 0,
+          "first_layer_contact_mm2": 422.1111111111111,
+          "unsupported_islands": 0,
+          "first_unsupported_layer": null,
+          "islands_without_brim": null,
+          "model_size_mm": [
+            29.983000000000004,
+            29.67200000000001,
+            15.0
+          ],
+          "size_error_mm": [
+            0.0168,
+            0.0326,
+            0.0
+          ]
+        },
+        "planned": {
+          "verdict": "sliced",
+          "reason": null,
+          "generated": true,
+          "profiles": {
+            "machine": "Bambu Lab X2D 0.4 nozzle",
+            "process": "0.20mm Standard @BBL X2D",
+            "filament": "Generic PLA @BBL X2D 0.4 nozzle"
+          },
+          "plan_sha256": "5097e2e5592c404811053cbf58edeefb222069eca59dbdbde5a0ffb4a9f8f884",
+          "support_requested": false,
+          "slicer_return_code": 0,
+          "advisories": [],
+          "sha256": "d57dc3b308a2f15000bb07b2d17da7b2a4b2a5f705cce77383bd1128fa2cb4a0",
+          "layers": 75,
+          "time_s": 1437.4686279296875,
+          "grams": 5.416224956512451,
+          "support_moves": 0,
+          "first_layer_contact_mm2": 422.1111111111111,
+          "unsupported_islands": 0,
+          "first_unsupported_layer": null,
+          "islands_without_brim": null,
+          "model_size_mm": [
+            29.983000000000004,
+            29.67200000000001,
+            15.0
+          ],
+          "size_error_mm": [
+            0.0168,
+            0.0326,
+            0.0
+          ]
+        }
+      }
+    },
+    {
+      "model": "rackstack_hinge",
+      "stratum": "mechanical",
+      "source_sha256": "5e04b5da279febdb8efbfeb7e05ef50787e8fe4cfba2de477b26d7a3810b8c57",
+      "up": [
+        0.0,
+        0.0,
+        1.0
+      ],
+      "yaw": 0.0,
+      "reader_notes": [],
+      "arms": {
+        "stock": {
+          "verdict": "sliced",
+          "reason": null,
+          "generated": true,
+          "profiles": {
+            "machine": "Bambu Lab X2D 0.4 nozzle",
+            "process": "0.20mm Standard @BBL X2D",
+            "filament": "Generic PLA @BBL X2D 0.4 nozzle"
+          },
+          "slicer_return_code": 0,
+          "advisories": [],
+          "sha256": "7aee33d81622790fc031932ebdd43054b26e1152727f137d687a6b97e5f29d7f",
+          "layers": 17,
+          "time_s": 480.02484130859375,
+          "grams": 0.3746367394924164,
+          "support_moves": 0,
+          "first_layer_contact_mm2": 105.66666666666667,
+          "unsupported_islands": 0,
+          "first_unsupported_layer": null,
+          "islands_without_brim": null,
+          "model_size_mm": [
+            7.0,
+            20.0,
+            3.4
+          ]
+        },
+        "centered": {
+          "verdict": "sliced",
+          "reason": null,
+          "generated": true,
+          "profiles": {
+            "machine": "Bambu Lab X2D 0.4 nozzle",
+            "process": "0.20mm Standard @BBL X2D",
+            "filament": "Generic PLA @BBL X2D 0.4 nozzle"
+          },
+          "slicer_return_code": 0,
+          "advisories": [],
+          "sha256": "46feb55f479f17722d2bc9879020cc60189290e341ec9cdbc468dff847f4f406",
+          "layers": 17,
+          "time_s": 479.4227294921875,
+          "grams": 0.3747155964374542,
+          "support_moves": 0,
+          "first_layer_contact_mm2": 103.02777777777777,
+          "unsupported_islands": 0,
+          "first_unsupported_layer": null,
+          "islands_without_brim": null,
+          "model_size_mm": [
+            7.0,
+            20.0,
+            3.4
+          ],
+          "size_error_mm": [
+            0.0,
+            0.0,
+            0.1
+          ]
+        },
+        "pose": {
+          "verdict": "sliced",
+          "reason": null,
+          "generated": true,
+          "profiles": {
+            "machine": "Bambu Lab X2D 0.4 nozzle",
+            "process": "0.20mm Standard @BBL X2D",
+            "filament": "Generic PLA @BBL X2D 0.4 nozzle"
+          },
+          "slicer_return_code": 0,
+          "advisories": [],
+          "sha256": "763d1fde802dd2aec0b7854250fbf9a09e2576b50a3adabc032593e3b16f6327",
+          "layers": 17,
+          "time_s": 479.44354248046875,
+          "grams": 0.37471434473991394,
+          "support_moves": 0,
+          "first_layer_contact_mm2": 103.02777777777777,
+          "unsupported_islands": 0,
+          "first_unsupported_layer": null,
+          "islands_without_brim": null,
+          "model_size_mm": [
+            7.0,
+            20.0,
+            3.4
+          ],
+          "size_error_mm": [
+            0.0,
+            0.0,
+            0.1
+          ]
+        },
+        "planned": {
+          "verdict": "sliced",
+          "reason": null,
+          "generated": true,
+          "profiles": {
+            "machine": "Bambu Lab X2D 0.4 nozzle",
+            "process": "0.20mm Standard @BBL X2D",
+            "filament": "Generic PLA @BBL X2D 0.4 nozzle"
+          },
+          "plan_sha256": "d0253fb60fee1503cf0673bfef91101a37aacc871c809b6c1eacbcd062864f41",
+          "support_requested": false,
+          "slicer_return_code": 0,
+          "advisories": [],
+          "sha256": "54ff3563f80f707e8a35dd7448053de142a2b660fbb316dc7cb234a67ce9e327",
+          "layers": 17,
+          "time_s": 501.693115234375,
+          "grams": 0.4173870086669922,
+          "support_moves": 0,
+          "first_layer_contact_mm2": 103.02777777777777,
+          "unsupported_islands": 0,
+          "first_unsupported_layer": null,
+          "islands_without_brim": 0,
+          "model_size_mm": [
+            7.0,
+            20.0,
+            3.4
+          ],
+          "size_error_mm": [
+            0.0,
+            0.0,
+            0.1
+          ]
+        }
+      }
+    },
+    {
+      "model": "moveo_gripper_left",
+      "stratum": "mechanical",
+      "source_sha256": "5bca365190633f9d3c14353114a9c870f5601fd91520d383969dae7106e88c11",
+      "up": [
+        -0.0,
+        -0.0,
+        -1.0
+      ],
+      "yaw": 0.0,
+      "reader_notes": [],
+      "arms": {
+        "stock": {
+          "verdict": "sliced",
+          "reason": null,
+          "generated": true,
+          "profiles": {
+            "machine": "Bambu Lab X2D 0.4 nozzle",
+            "process": "0.20mm Standard @BBL X2D",
+            "filament": "Generic PLA @BBL X2D 0.4 nozzle"
+          },
+          "slicer_return_code": 0,
+          "advisories": [],
+          "sha256": "8a9f16851059a6fd2ce12f206f1dd9dec6ee9ae45869d836ae59a614575b6b88",
+          "layers": 105,
+          "time_s": 1524.021240234375,
+          "grams": 6.054681301116943,
+          "support_moves": 0,
+          "first_layer_contact_mm2": 16.805555555555557,
+          "unsupported_islands": 1,
+          "first_unsupported_layer": 49,
+          "islands_without_brim": 0,
+          "model_size_mm": [
+            71.53,
+            18.028999999999982,
+            21.0
+          ]
+        },
+        "centered": {
+          "verdict": "sliced",
+          "reason": null,
+          "generated": true,
+          "profiles": {
+            "machine": "Bambu Lab X2D 0.4 nozzle",
+            "process": "0.20mm Standard @BBL X2D",
+            "filament": "Generic PLA @BBL X2D 0.4 nozzle"
+          },
+          "slicer_return_code": 0,
+          "advisories": [],
+          "sha256": "712148deb238ff0d908c3b279560bba2c6465423e1a1f9916e0234e792e02640",
+          "layers": 105,
+          "time_s": 1523.0732421875,
+          "grams": 6.0552544593811035,
+          "support_moves": 0,
+          "first_layer_contact_mm2": 16.77777777777778,
+          "unsupported_islands": 1,
+          "first_unsupported_layer": 49,
+          "islands_without_brim": 0,
+          "model_size_mm": [
+            71.53,
+            18.028999999999982,
+            21.0
+          ],
+          "size_error_mm": [
+            0.0048,
+            0.029,
+            0.0109
+          ]
+        },
+        "pose": {
+          "verdict": "sliced",
+          "reason": null,
+          "generated": true,
+          "profiles": {
+            "machine": "Bambu Lab X2D 0.4 nozzle",
+            "process": "0.20mm Standard @BBL X2D",
+            "filament": "Generic PLA @BBL X2D 0.4 nozzle"
+          },
+          "slicer_return_code": 0,
+          "advisories": [],
+          "sha256": "e96903bb55720276328fc44c8b04d3c85ad99ae1518652d558e4c1b01a299a84",
+          "layers": 105,
+          "time_s": 1506.181396484375,
+          "grams": 6.017303466796875,
+          "support_moves": 0,
+          "first_layer_contact_mm2": 716.7222222222222,
+          "unsupported_islands": 0,
+          "first_unsupported_layer": null,
+          "islands_without_brim": null,
+          "model_size_mm": [
+            71.529,
+            18.028999999999982,
+            21.0
+          ],
+          "size_error_mm": [
+            0.0058,
+            0.029,
+            0.0109
+          ]
+        },
+        "planned": {
+          "verdict": "sliced",
+          "reason": null,
+          "generated": true,
+          "profiles": {
+            "machine": "Bambu Lab X2D 0.4 nozzle",
+            "process": "0.20mm Standard @BBL X2D",
+            "filament": "Generic PLA @BBL X2D 0.4 nozzle"
+          },
+          "plan_sha256": "1746f089ccab7ec3a3ef5b41f50953a8fb837b37bb05bfb80f8ee774f4d058ee",
+          "support_requested": true,
+          "slicer_return_code": 0,
+          "advisories": [],
+          "sha256": "785b0d02d2c6c304a313d75fad7c73a5549c0e699b08b89e408019be1796f719",
+          "layers": 105,
+          "time_s": 1628.1077880859375,
+          "grams": 6.3031158447265625,
+          "support_moves": 8185,
+          "first_layer_contact_mm2": 716.7222222222222,
+          "unsupported_islands": 0,
+          "first_unsupported_layer": null,
+          "islands_without_brim": null,
+          "model_size_mm": [
+            71.529,
+            18.028999999999982,
+            21.0
+          ],
+          "size_error_mm": [
+            0.0058,
+            0.029,
+            0.0109
+          ]
+        }
+      }
+    },
+    {
+      "model": "electronics_enclosure",
+      "stratum": "enclosure-structural",
+      "source_sha256": "912dd38cbc1b62f41fb0c1581a3c5e1fcd35297dd2e97a62239a0c8939e8b9d3",
+      "up": [
+        0.0,
+        0.0,
+        1.0
+      ],
+      "yaw": 0.0,
+      "reader_notes": [],
+      "arms": {
+        "stock": {
+          "verdict": "sliced",
+          "reason": null,
+          "generated": true,
+          "profiles": {
+            "machine": "Bambu Lab X2D 0.4 nozzle",
+            "process": "0.20mm Standard @BBL X2D",
+            "filament": "Generic PLA @BBL X2D 0.4 nozzle"
+          },
+          "slicer_return_code": 0,
+          "advisories": [],
+          "sha256": "b2a9bb3db41a9a052fd66816fdc00df97eec1bdbc0d6f3f8122e1e52610d90d5",
+          "layers": 151,
+          "time_s": 2140.85400390625,
+          "grams": 13.022482872009277,
+          "support_moves": 0,
+          "first_layer_contact_mm2": 2372.4444444444443,
+          "unsupported_islands": 0,
+          "first_unsupported_layer": null,
+          "islands_without_brim": null,
+          "model_size_mm": [
+            96.415,
+            76.415,
+            30.2
+          ]
+        },
+        "centered": {
+          "verdict": "sliced",
+          "reason": null,
+          "generated": true,
+          "profiles": {
+            "machine": "Bambu Lab X2D 0.4 nozzle",
+            "process": "0.20mm Standard @BBL X2D",
+            "filament": "Generic PLA @BBL X2D 0.4 nozzle"
+          },
+          "slicer_return_code": 0,
+          "advisories": [],
+          "sha256": "66d361cb424bc8134935ce933ad13f6abedcea60f9d5747d671fe6199ee3e613",
+          "layers": 151,
+          "time_s": 2140.884765625,
+          "grams": 13.022485733032227,
+          "support_moves": 0,
+          "first_layer_contact_mm2": 2361.027777777778,
+          "unsupported_islands": 0,
+          "first_unsupported_layer": null,
+          "islands_without_brim": null,
+          "model_size_mm": [
+            96.415,
+            76.415,
+            30.2
+          ],
+          "size_error_mm": [
+            0.015,
+            0.015,
+            0.0
+          ]
+        },
+        "pose": {
+          "verdict": "sliced",
+          "reason": null,
+          "generated": true,
+          "profiles": {
+            "machine": "Bambu Lab X2D 0.4 nozzle",
+            "process": "0.20mm Standard @BBL X2D",
+            "filament": "Generic PLA @BBL X2D 0.4 nozzle"
+          },
+          "slicer_return_code": 0,
+          "advisories": [],
+          "sha256": "f2f1ffb31e48442172ba847d136c4bf0c94beb4ad119b4b56e53cd3f146e33bc",
+          "layers": 151,
+          "time_s": 2140.884765625,
+          "grams": 13.022485733032227,
+          "support_moves": 0,
+          "first_layer_contact_mm2": 2361.027777777778,
+          "unsupported_islands": 0,
+          "first_unsupported_layer": null,
+          "islands_without_brim": null,
+          "model_size_mm": [
+            96.415,
+            76.415,
+            30.2
+          ],
+          "size_error_mm": [
+            0.015,
+            0.015,
+            0.0
+          ]
+        },
+        "planned": {
+          "verdict": "refused",
+          "reason": "support_missing",
+          "generated": true,
+          "profiles": {
+            "machine": "Bambu Lab X2D 0.4 nozzle",
+            "process": "0.20mm Standard @BBL X2D",
+            "filament": "Generic PLA @BBL X2D 0.4 nozzle"
+          },
+          "plan_sha256": "2e4b567eb892eb4946f4a0ce956ea5ecee08b9c4d8933fd67ac3494ab61e6276",
+          "support_requested": true,
+          "slicer_return_code": 0,
+          "sha256": "e3daf62bd932f2c729e69fd4dbf7e6946e5fa0b559e0082f42beef92ac50fdbe",
+          "layers": 151,
+          "time_s": 2491.962158203125,
+          "grams": 13.577258110046387,
+          "support_moves": 0,
+          "first_layer_contact_mm2": 2360.3055555555557,
+          "unsupported_islands": 0,
+          "first_unsupported_layer": null,
+          "islands_without_brim": 0,
+          "model_size_mm": [
+            96.415,
+            76.415,
+            30.2
+          ],
+          "size_error_mm": [
+            0.015,
+            0.015,
+            0.0
+          ]
+        }
+      }
+    },
+    {
+      "model": "rackstack_main_rail",
+      "stratum": "enclosure-structural",
+      "source_sha256": "7aa1aa0978472287a67ad5edb5c5e466a16d64065343cc6fe075b8d43ddceda6",
+      "up": [
+        -0.0,
+        0.7071067811865476,
+        0.7071067811865476
+      ],
+      "yaw": 0.0,
+      "reader_notes": [],
+      "arms": {
+        "stock": {
+          "verdict": "sliced",
+          "reason": null,
+          "generated": true,
+          "profiles": {
+            "machine": "Bambu Lab X2D 0.4 nozzle",
+            "process": "0.20mm Standard @BBL X2D",
+            "filament": "Generic PLA @BBL X2D 0.4 nozzle"
+          },
+          "slicer_return_code": 0,
+          "advisories": [],
+          "sha256": "5125ca4c151c87913e82d9b267cb3f99620ea2c1932feb28632f967b1ebcd759",
+          "layers": 60,
+          "time_s": 2599.7724609375,
+          "grams": 15.023422241210938,
+          "support_moves": 0,
+          "first_layer_contact_mm2": 3252.9166666666665,
+          "unsupported_islands": 0,
+          "first_unsupported_layer": null,
+          "islands_without_brim": null,
+          "model_size_mm": [
+            136.02999999999997,
+            27.0,
+            12.0
+          ]
+        },
+        "centered": {
+          "verdict": "sliced",
+          "reason": null,
+          "generated": true,
+          "profiles": {
+            "machine": "Bambu Lab X2D 0.4 nozzle",
+            "process": "0.20mm Standard @BBL X2D",
+            "filament": "Generic PLA @BBL X2D 0.4 nozzle"
+          },
+          "slicer_return_code": 0,
+          "advisories": [],
+          "sha256": "f8834cb9c1877d0bde0320a455db16849e25f6bfb15068de992b2f479eef9852",
+          "layers": 60,
+          "time_s": 2588.5859375,
+          "grams": 15.023530006408691,
+          "support_moves": 0,
+          "first_layer_contact_mm2": 3255.0,
+          "unsupported_islands": 0,
+          "first_unsupported_layer": null,
+          "islands_without_brim": null,
+          "model_size_mm": [
+            136.02999999999997,
+            27.0,
+            12.0
+          ],
+          "size_error_mm": [
+            0.03,
+            0.0,
+            0.0
+          ]
+        },
+        "pose": {
+          "verdict": "sliced",
+          "reason": null,
+          "generated": true,
+          "profiles": {
+            "machine": "Bambu Lab X2D 0.4 nozzle",
+            "process": "0.20mm Standard @BBL X2D",
+            "filament": "Generic PLA @BBL X2D 0.4 nozzle"
+          },
+          "slicer_return_code": 0,
+          "advisories": [],
+          "sha256": "099f5327b1f6b160d901b24240c1e2d2896c5f64f6a05281a68ddd09baaa2631",
+          "layers": 133,
+          "time_s": 3246.826904296875,
+          "grams": 16.401512145996094,
+          "support_moves": 0,
+          "first_layer_contact_mm2": 179.61111111111111,
+          "unsupported_islands": 0,
+          "first_unsupported_layer": null,
+          "islands_without_brim": null,
+          "model_size_mm": [
+            136.0,
+            27.071000000000012,
+            26.6
+          ],
+          "size_error_mm": [
+            0.0,
+            0.092,
+            0.2701
+          ]
+        },
+        "planned": {
+          "verdict": "sliced",
+          "reason": null,
+          "generated": true,
+          "profiles": {
+            "machine": "Bambu Lab X2D 0.4 nozzle",
+            "process": "0.20mm Standard @BBL X2D",
+            "filament": "Generic PLA @BBL X2D 0.4 nozzle"
+          },
+          "plan_sha256": "df57790bb415a3f704d21d32b76d3946394d1c4498d7fe19ddf6516a29dce44e",
+          "support_requested": false,
+          "slicer_return_code": 0,
+          "advisories": [
+            "toolpath_dimensions"
+          ],
+          "sha256": "80f907f9f5969ea61055a41e8e43bcfe08f2dc4777443314d8b5dd1051bc3dd1",
+          "layers": 133,
+          "time_s": 4432.01416015625,
+          "grams": 19.121793746948242,
+          "support_moves": 0,
+          "first_layer_contact_mm2": 179.66666666666666,
+          "unsupported_islands": 0,
+          "first_unsupported_layer": null,
+          "islands_without_brim": 0,
+          "model_size_mm": [
+            136.00051200000001,
+            27.12599999999999,
+            26.65
+          ],
+          "size_error_mm": [
+            0.0005,
+            0.037,
+            0.2201
+          ]
+        }
+      }
+    },
+    {
+      "model": "rackstack_side_wall",
+      "stratum": "enclosure-structural",
+      "source_sha256": "767252509954047300f187aa8c0b16f5e9fe61738146a9a6b1aa8d86f5b1104a",
+      "up": [
+        1.0,
+        0.0,
+        -0.0
+      ],
+      "yaw": 0.0,
+      "reader_notes": [],
+      "arms": {
+        "stock": {
+          "verdict": "sliced",
+          "reason": null,
+          "generated": true,
+          "profiles": {
+            "machine": "Bambu Lab X2D 0.4 nozzle",
+            "process": "0.20mm Standard @BBL X2D",
+            "filament": "Generic PLA @BBL X2D 0.4 nozzle"
+          },
+          "slicer_return_code": 0,
+          "advisories": [],
+          "sha256": "b843cac5b013f72b640e9372bd93690490efe4772bbf929bcb489c22cca792c1",
+          "layers": 642,
+          "time_s": 8152.3642578125,
+          "grams": 55.320465087890625,
+          "support_moves": 0,
+          "first_layer_contact_mm2": 1049.861111111111,
+          "unsupported_islands": 0,
+          "first_unsupported_layer": null,
+          "islands_without_brim": 0,
+          "model_size_mm": [
+            11.824000000000012,
+            183.27700000000002,
+            128.4
+          ]
+        },
+        "centered": {
+          "verdict": "sliced",
+          "reason": null,
+          "generated": true,
+          "profiles": {
+            "machine": "Bambu Lab X2D 0.4 nozzle",
+            "process": "0.20mm Standard @BBL X2D",
+            "filament": "Generic PLA @BBL X2D 0.4 nozzle"
+          },
+          "slicer_return_code": 0,
+          "advisories": [],
+          "sha256": "7f0da90e3f5f60ba72753c0d1f25fcd6920d43fe2b47fb2924276f05d80dc8cd",
+          "layers": 642,
+          "time_s": 8145.42138671875,
+          "grams": 55.320858001708984,
+          "support_moves": 0,
+          "first_layer_contact_mm2": 1045.1944444444443,
+          "unsupported_islands": 0,
+          "first_unsupported_layer": null,
+          "islands_without_brim": 0,
+          "model_size_mm": [
+            11.823999999999998,
+            183.27700000000002,
+            128.4
+          ],
+          "size_error_mm": [
+            0.03,
+            0.0059,
+            0.001
+          ]
+        },
+        "pose": {
+          "verdict": "sliced",
+          "reason": null,
+          "generated": true,
+          "profiles": {
+            "machine": "Bambu Lab X2D 0.4 nozzle",
+            "process": "0.20mm Standard @BBL X2D",
+            "filament": "Generic PLA @BBL X2D 0.4 nozzle"
+          },
+          "slicer_return_code": 0,
+          "advisories": [],
+          "sha256": "535e97ccea05e2d8215ba3504df9ea8058ac2037abeb53ededc2b3b4cbaf3003",
+          "layers": 59,
+          "time_s": 6074.9931640625,
+          "grams": 52.756317138671875,
+          "support_moves": 0,
+          "first_layer_contact_mm2": 17213.277777777777,
+          "unsupported_islands": 0,
+          "first_unsupported_layer": null,
+          "islands_without_brim": null,
+          "model_size_mm": [
+            128.431,
+            183.24699999999999,
+            11.8
+          ],
+          "size_error_mm": [
+            0.03,
+            0.0359,
+            0.006
+          ]
+        },
+        "planned": {
+          "verdict": "refused",
+          "reason": "support_missing",
+          "generated": true,
+          "profiles": {
+            "machine": "Bambu Lab X2D 0.4 nozzle",
+            "process": "0.20mm Standard @BBL X2D",
+            "filament": "Generic PLA @BBL X2D 0.4 nozzle"
+          },
+          "plan_sha256": "1f957141f4fb7ef1f29fb828079438fe0aa6a6903683ff26e37c027507e3e0f6",
+          "support_requested": true,
+          "slicer_return_code": 0,
+          "sha256": "b948cd7b5c38cbd97dcaf4ca80ebfc5fe9149b8ab2a0de3756e29a40b3080add",
+          "layers": 59,
+          "time_s": 6348.24609375,
+          "grams": 52.75543212890625,
+          "support_moves": 0,
+          "first_layer_contact_mm2": 17213.277777777777,
+          "unsupported_islands": 0,
+          "first_unsupported_layer": null,
+          "islands_without_brim": null,
+          "model_size_mm": [
+            128.431,
+            183.24699999999999,
+            11.8
+          ],
+          "size_error_mm": [
+            0.03,
+            0.0359,
+            0.006
+          ]
+        }
+      }
+    },
+    {
+      "model": "moveo_electronics_box",
+      "stratum": "enclosure-structural",
+      "source_sha256": "c0de076942198180ec55b95c53f4f1b8d1e5542f9d0662e79aecfb3e41043bd0",
+      "up": [
+        -0.0,
+        -1.0,
+        -0.0
+      ],
+      "yaw": 45.4354877034,
+      "reader_notes": [],
+      "arms": {
+        "stock": {
+          "verdict": "refused",
+          "reason": "slicer_failed",
+          "generated": false,
+          "profiles": {
+            "machine": "Bambu Lab X2D 0.4 nozzle",
+            "process": "0.20mm Standard @BBL X2D",
+            "filament": "Generic PLA @BBL X2D 0.4 nozzle"
+          },
+          "slicer_return_code": -50
+        },
+        "centered": {
+          "verdict": "blocked",
+          "reason": "placement_exceeds_reach",
+          "generated": false
+        },
+        "pose": {
+          "verdict": "blocked",
+          "reason": "placement_exceeds_reach",
+          "generated": false
+        },
+        "planned": {
+          "verdict": "blocked",
+          "reason": "placement_exceeds_reach",
+          "generated": false
+        }
+      }
+    },
+    {
+      "model": "aloha_under_arm",
+      "stratum": "curved-shell",
+      "source_sha256": "537b03e68ff7c061da4cc70bf0b5a61018a76c00bccc72d61f022d1644230db5",
+      "up": [
+        -0.0,
+        -1.0,
+        -0.0
+      ],
+      "yaw": 0.0,
+      "reader_notes": [],
+      "arms": {
+        "stock": {
+          "verdict": "sliced",
+          "reason": null,
+          "generated": true,
+          "profiles": {
+            "machine": "Bambu Lab X2D 0.4 nozzle",
+            "process": "0.20mm Standard @BBL X2D",
+            "filament": "Generic PLA @BBL X2D 0.4 nozzle"
+          },
+          "slicer_return_code": 0,
+          "advisories": [],
+          "sha256": "6cede4cf1fae3a996b871bb8e2d73846a34e3da56ce885ceb3bedc53658f1543",
+          "layers": 322,
+          "time_s": 5598.7255859375,
+          "grams": 38.08126449584961,
+          "support_moves": 0,
+          "first_layer_contact_mm2": 67.5,
+          "unsupported_islands": 0,
+          "first_unsupported_layer": null,
+          "islands_without_brim": 0,
+          "model_size_mm": [
+            130.72999999999996,
+            24.015,
+            64.4
+          ]
+        },
+        "centered": {
+          "verdict": "sliced",
+          "reason": null,
+          "generated": true,
+          "profiles": {
+            "machine": "Bambu Lab X2D 0.4 nozzle",
+            "process": "0.20mm Standard @BBL X2D",
+            "filament": "Generic PLA @BBL X2D 0.4 nozzle"
+          },
+          "slicer_return_code": 0,
+          "advisories": [],
+          "sha256": "3ebce0ef8f46e1d83ade2364fad24e7e6948d658e7e17bdaab72538eff3dff3d",
+          "layers": 322,
+          "time_s": 5591.89697265625,
+          "grams": 38.06535720825195,
+          "support_moves": 0,
+          "first_layer_contact_mm2": 67.5,
+          "unsupported_islands": 0,
+          "first_unsupported_layer": null,
+          "islands_without_brim": 0,
+          "model_size_mm": [
+            130.73,
+            24.015,
+            64.4
+          ],
+          "size_error_mm": [
+            0.0302,
+            0.015,
+            0.0
+          ]
+        },
+        "pose": {
+          "verdict": "sliced",
+          "reason": null,
+          "generated": true,
+          "profiles": {
+            "machine": "Bambu Lab X2D 0.4 nozzle",
+            "process": "0.20mm Standard @BBL X2D",
+            "filament": "Generic PLA @BBL X2D 0.4 nozzle"
+          },
+          "slicer_return_code": 0,
+          "advisories": [],
+          "sha256": "4d69d8ba5e4c4255aefd5516cb1f31f143e02d89ea81c04b8f70d9e954b7d7d9",
+          "layers": 120,
+          "time_s": 4888.77783203125,
+          "grams": 37.884464263916016,
+          "support_moves": 0,
+          "first_layer_contact_mm2": 2641.25,
+          "unsupported_islands": 1,
+          "first_unsupported_layer": 67,
+          "islands_without_brim": null,
+          "model_size_mm": [
+            130.694,
+            64.42999999999999,
+            24.0
+          ],
+          "size_error_mm": [
+            0.0058,
+            0.03,
+            0.0
+          ]
+        },
+        "planned": {
+          "verdict": "sliced",
+          "reason": null,
+          "generated": true,
+          "profiles": {
+            "machine": "Bambu Lab X2D 0.4 nozzle",
+            "process": "0.20mm Standard @BBL X2D",
+            "filament": "Generic PLA @BBL X2D 0.4 nozzle"
+          },
+          "plan_sha256": "e5cfdfde97f0c0742f605416228b119893ae57fe3b18ceed46c0874528ff5d92",
+          "support_requested": true,
+          "slicer_return_code": 0,
+          "advisories": [],
+          "sha256": "f11cc6f27e1f35d44693200c1ca380970e287f39df7145f2d58cc2c6bb03eeb1",
+          "layers": 120,
+          "time_s": 5187.2333984375,
+          "grams": 38.4318962097168,
+          "support_moves": 9965,
+          "first_layer_contact_mm2": 2641.25,
+          "unsupported_islands": 0,
+          "first_unsupported_layer": null,
+          "islands_without_brim": null,
+          "model_size_mm": [
+            130.694,
+            64.42999999999999,
+            24.0
+          ],
+          "size_error_mm": [
+            0.0058,
+            0.03,
+            0.0
+          ]
+        }
+      }
+    },
+    {
+      "model": "amazing_distal_shell",
+      "stratum": "curved-shell",
+      "source_sha256": "b6ac7c9d37b7b9cfb6563534b42c533871f3f03e23df59bfa5d2e9dfcaf8fc3f",
+      "up": [
+        0.0,
+        0.0,
+        1.0
+      ],
+      "yaw": 0.0,
+      "reader_notes": [],
+      "arms": {
+        "stock": {
+          "verdict": "sliced",
+          "reason": null,
+          "generated": true,
+          "profiles": {
+            "machine": "Bambu Lab X2D 0.4 nozzle",
+            "process": "0.20mm Standard @BBL X2D",
+            "filament": "Generic PLA @BBL X2D 0.4 nozzle"
+          },
+          "slicer_return_code": 0,
+          "advisories": [],
+          "sha256": "3fa0d7a2c8d36a25c7b10fd1d8904382ba22a80045880b5ac1c7939702125f75",
+          "layers": 118,
+          "time_s": 1598.6109619140625,
+          "grams": 3.8245151042938232,
+          "support_moves": 0,
+          "first_layer_contact_mm2": 10.527777777777779,
+          "unsupported_islands": 1,
+          "first_unsupported_layer": 74,
+          "islands_without_brim": 0,
+          "model_size_mm": [
+            21.489999999999995,
+            40.233999999999995,
+            23.6
+          ]
+        },
+        "centered": {
+          "verdict": "sliced",
+          "reason": null,
+          "generated": true,
+          "profiles": {
+            "machine": "Bambu Lab X2D 0.4 nozzle",
+            "process": "0.20mm Standard @BBL X2D",
+            "filament": "Generic PLA @BBL X2D 0.4 nozzle"
+          },
+          "slicer_return_code": 0,
+          "advisories": [],
+          "sha256": "8a4d799aa10ce044787a59c30249dd76b448bfedf814ec86ded581fb6fce8a96",
+          "layers": 118,
+          "time_s": 1603.4837646484375,
+          "grams": 3.82423996925354,
+          "support_moves": 0,
+          "first_layer_contact_mm2": 10.555555555555555,
+          "unsupported_islands": 1,
+          "first_unsupported_layer": 74,
+          "islands_without_brim": 0,
+          "model_size_mm": [
+            21.489999999999995,
+            40.23299999999999,
+            23.6
+          ],
+          "size_error_mm": [
+            0.0226,
+            0.0437,
+            0.0658
+          ]
+        },
+        "pose": {
+          "verdict": "sliced",
+          "reason": null,
+          "generated": true,
+          "profiles": {
+            "machine": "Bambu Lab X2D 0.4 nozzle",
+            "process": "0.20mm Standard @BBL X2D",
+            "filament": "Generic PLA @BBL X2D 0.4 nozzle"
+          },
+          "slicer_return_code": 0,
+          "advisories": [],
+          "sha256": "21cec39d4994315d7b2a3e16abaf2d27979d65e9789f6207cc1f9156065a56b4",
+          "layers": 118,
+          "time_s": 1603.46728515625,
+          "grams": 3.824239730834961,
+          "support_moves": 0,
+          "first_layer_contact_mm2": 10.555555555555555,
+          "unsupported_islands": 1,
+          "first_unsupported_layer": 74,
+          "islands_without_brim": 0,
+          "model_size_mm": [
+            21.489999999999995,
+            40.23299999999999,
+            23.6
+          ],
+          "size_error_mm": [
+            0.0226,
+            0.0437,
+            0.0658
+          ]
+        },
+        "planned": {
+          "verdict": "refused",
+          "reason": "proof_incomplete",
+          "generated": true,
+          "profiles": {
+            "machine": "Bambu Lab X2D 0.4 nozzle",
+            "process": "0.20mm Standard @BBL X2D",
+            "filament": "Generic PLA @BBL X2D 0.4 nozzle"
+          },
+          "plan_sha256": "1b9c46e7733d9efd989f2fd1b040a3d18d9478cbe13366de111c7e26c082dfdc",
+          "support_requested": true,
+          "slicer_return_code": 0,
+          "sha256": "fa55278c6b5e432ae7bfbbfc5e935baf289ad72c8d3313ade429ce2a49e3bab2",
+          "layers": 118,
+          "time_s": 2349.395751953125,
+          "grams": 5.5033392906188965,
+          "support_moves": 46777,
+          "first_layer_contact_mm2": 13.25,
+          "unsupported_islands": 0,
+          "first_unsupported_layer": null,
+          "islands_without_brim": 0,
+          "model_size_mm": [
+            21.488,
+            40.24725600000001,
+            23.65
+          ],
+          "size_error_mm": [
+            0.0246,
+            0.0295,
+            0.0158
+          ]
+        }
+      }
+    },
+    {
+      "model": "amazing_palm_shell",
+      "stratum": "curved-shell",
+      "source_sha256": "7ea46c5e9ba52c1eb58e33f3585546c28cb4307760b9da5d0515ddc56f9f9985",
+      "up": [
+        -0.0,
+        1.0,
+        -0.0
+      ],
+      "yaw": 0.0,
+      "reader_notes": [],
+      "arms": {
+        "stock": {
+          "verdict": "sliced",
+          "reason": null,
+          "generated": true,
+          "profiles": {
+            "machine": "Bambu Lab X2D 0.4 nozzle",
+            "process": "0.20mm Standard @BBL X2D",
+            "filament": "Generic PLA @BBL X2D 0.4 nozzle"
+          },
+          "slicer_return_code": 0,
+          "advisories": [],
+          "sha256": "2f496197d0d5ceb571b79dcf50b271ba00fb074778cb6691c3c0b29fa35cea54",
+          "layers": 332,
+          "time_s": 5671.81298828125,
+          "grams": 31.192707061767578,
+          "support_moves": 0,
+          "first_layer_contact_mm2": 7.694444444444445,
+          "unsupported_islands": 0,
+          "first_unsupported_layer": null,
+          "islands_without_brim": 0,
+          "model_size_mm": [
+            103.26900000000002,
+            102.91900000000001,
+            66.4
+          ]
+        },
+        "centered": {
+          "verdict": "sliced",
+          "reason": null,
+          "generated": true,
+          "profiles": {
+            "machine": "Bambu Lab X2D 0.4 nozzle",
+            "process": "0.20mm Standard @BBL X2D",
+            "filament": "Generic PLA @BBL X2D 0.4 nozzle"
+          },
+          "slicer_return_code": 0,
+          "advisories": [],
+          "sha256": "d97666aa998f3d318bc6c2943bc35e4d91034f089fa260a7d5d19becc80fb169",
+          "layers": 332,
+          "time_s": 5673.36181640625,
+          "grams": 31.192413330078125,
+          "support_moves": 0,
+          "first_layer_contact_mm2": 7.805555555555555,
+          "unsupported_islands": 0,
+          "first_unsupported_layer": null,
+          "islands_without_brim": 0,
+          "model_size_mm": [
+            103.26900000000002,
+            102.91900000000001,
+            66.4
+          ],
+          "size_error_mm": [
+            0.0035,
+            0.0121,
+            0.085
+          ]
+        },
+        "pose": {
+          "verdict": "sliced",
+          "reason": null,
+          "generated": true,
+          "profiles": {
+            "machine": "Bambu Lab X2D 0.4 nozzle",
+            "process": "0.20mm Standard @BBL X2D",
+            "filament": "Generic PLA @BBL X2D 0.4 nozzle"
+          },
+          "slicer_return_code": 0,
+          "advisories": [],
+          "sha256": "8fe9193b418a042b077320d60aea0ca4ad2e1727865f70d2a5e052ce9ab93c51",
+          "layers": 514,
+          "time_s": 5397.4541015625,
+          "grams": 31.972347259521484,
+          "support_moves": 0,
+          "first_layer_contact_mm2": 1223.138888888889,
+          "unsupported_islands": 0,
+          "first_unsupported_layer": null,
+          "islands_without_brim": null,
+          "model_size_mm": [
+            103.27,
+            66.48400000000001,
+            102.8
+          ],
+          "size_error_mm": [
+            0.0025,
+            0.001,
+            0.1069
+          ]
+        },
+        "planned": {
+          "verdict": "sliced",
+          "reason": null,
+          "generated": true,
+          "profiles": {
+            "machine": "Bambu Lab X2D 0.4 nozzle",
+            "process": "0.20mm Standard @BBL X2D",
+            "filament": "Generic PLA @BBL X2D 0.4 nozzle"
+          },
+          "plan_sha256": "57fe81126f119550ead6872e083ee993015f5d80ac003badf4ede320a19a306a",
+          "support_requested": true,
+          "slicer_return_code": 0,
+          "advisories": [],
+          "sha256": "4599682eb10d717d31a0e18becec12c8cf884f3f43c8b1b18f6216d69a94719c",
+          "layers": 514,
+          "time_s": 5826.40869140625,
+          "grams": 33.03291702270508,
+          "support_moves": 12979,
+          "first_layer_contact_mm2": 1223.3333333333333,
+          "unsupported_islands": 0,
+          "first_unsupported_layer": null,
+          "islands_without_brim": 0,
+          "model_size_mm": [
+            103.27,
+            66.48400000000001,
+            102.8
+          ],
+          "size_error_mm": [
+            0.0025,
+            0.001,
+            0.1069
+          ]
+        }
+      }
+    },
+    {
+      "model": "amazing_top_shell",
+      "stratum": "curved-shell",
+      "source_sha256": "ab890b92b8990429fa1c0017adf58de336ab21a09bc5444bca52935e9616e3d1",
+      "up": [
+        0.0,
+        1.0,
+        0.0
+      ],
+      "yaw": 0.0,
+      "reader_notes": [],
+      "arms": {
+        "stock": {
+          "verdict": "sliced",
+          "reason": null,
+          "generated": true,
+          "profiles": {
+            "machine": "Bambu Lab X2D 0.4 nozzle",
+            "process": "0.20mm Standard @BBL X2D",
+            "filament": "Generic PLA @BBL X2D 0.4 nozzle"
+          },
+          "slicer_return_code": 0,
+          "advisories": [],
+          "sha256": "f0f761a6f366376e56610a0d5561c4f9627a26512ba3af317905e6a663499f2a",
+          "layers": 142,
+          "time_s": 5180.66748046875,
+          "grams": 24.45124626159668,
+          "support_moves": 0,
+          "first_layer_contact_mm2": 6.0,
+          "unsupported_islands": 2,
+          "first_unsupported_layer": 70,
+          "islands_without_brim": 0,
+          "model_size_mm": [
+            100.24499999999998,
+            104.90799999999997,
+            28.4
+          ]
+        },
+        "centered": {
+          "verdict": "sliced",
+          "reason": null,
+          "generated": true,
+          "profiles": {
+            "machine": "Bambu Lab X2D 0.4 nozzle",
+            "process": "0.20mm Standard @BBL X2D",
+            "filament": "Generic PLA @BBL X2D 0.4 nozzle"
+          },
+          "slicer_return_code": 0,
+          "advisories": [],
+          "sha256": "4d7213a08af9d607228d764d0fe5facaacb607b6cfd78e4eaef3c50c2b4c6557",
+          "layers": 142,
+          "time_s": 5184.3505859375,
+          "grams": 24.461938858032227,
+          "support_moves": 0,
+          "first_layer_contact_mm2": 5.388888888888889,
+          "unsupported_islands": 2,
+          "first_unsupported_layer": 70,
+          "islands_without_brim": 0,
+          "model_size_mm": [
+            100.24499999999998,
+            104.90799999999997,
+            28.4
+          ],
+          "size_error_mm": [
+            0.0089,
+            0.0208,
+            0.0079
+          ]
+        },
+        "pose": {
+          "verdict": "sliced",
+          "reason": null,
+          "generated": true,
+          "profiles": {
+            "machine": "Bambu Lab X2D 0.4 nozzle",
+            "process": "0.20mm Standard @BBL X2D",
+            "filament": "Generic PLA @BBL X2D 0.4 nozzle"
+          },
+          "slicer_return_code": 0,
+          "advisories": [],
+          "sha256": "2b88268ef86ea505be5426808a2a01b4cd166ad997fdb14f6d40aed2dcb7bcdb",
+          "layers": 524,
+          "time_s": 5268.95703125,
+          "grams": 24.4653263092041,
+          "support_moves": 0,
+          "first_layer_contact_mm2": 562.6388888888889,
+          "unsupported_islands": 0,
+          "first_unsupported_layer": null,
+          "islands_without_brim": null,
+          "model_size_mm": [
+            100.044,
+            28.38900000000001,
+            104.8
+          ],
+          "size_error_mm": [
+            0.1921,
+            0.0031,
+            0.0872
+          ]
+        },
+        "planned": {
+          "verdict": "refused",
+          "reason": "positions_not_kept",
+          "generated": true,
+          "profiles": {
+            "machine": "Bambu Lab X2D 0.4 nozzle",
+            "process": "0.20mm Standard @BBL X2D",
+            "filament": "Generic PLA @BBL X2D 0.4 nozzle"
+          },
+          "plan_sha256": "a35f456e8525b2a90321fbb7046a7c7c79fe1cc13f106d6c1eb0cc36d865c4ee",
+          "support_requested": true,
+          "slicer_return_code": 0,
+          "sha256": "8c2c386109c818818644ee1b517a6508fdec2eb2b651d0ec71a58ccbbfe8ef45",
+          "layers": 524,
+          "time_s": 6352.97119140625,
+          "grams": 28.690750122070312,
+          "support_moves": 58208,
+          "first_layer_contact_mm2": 569.0,
+          "unsupported_islands": 0,
+          "first_unsupported_layer": null,
+          "islands_without_brim": 0,
+          "model_size_mm": [
+            100.038,
+            28.38900000000001,
+            104.85
+          ],
+          "size_error_mm": [
+            0.1981,
+            0.0031,
+            0.0372
+          ]
+        }
+      }
+    },
+    {
+      "model": "aloha_gripper_jaw",
+      "stratum": "challenging-feature",
+      "source_sha256": "403763bbab8656cc7ce5ea6374741d0860bd19426b5b4b0041de3a2c1275f90b",
+      "up": [
+        -0.9944329805439189,
+        0.10537099793841645,
+        -0.0
+      ],
+      "yaw": 0.0,
+      "reader_notes": [],
+      "arms": {
+        "stock": {
+          "verdict": "sliced",
+          "reason": null,
+          "generated": true,
+          "profiles": {
+            "machine": "Bambu Lab X2D 0.4 nozzle",
+            "process": "0.20mm Standard @BBL X2D",
+            "filament": "Generic PLA @BBL X2D 0.4 nozzle"
+          },
+          "slicer_return_code": 0,
+          "advisories": [],
+          "sha256": "bd076357881f8b5a344a652ce9cc606bceb7df6026c1a92842bf38aae3521b2c",
+          "layers": 240,
+          "time_s": 3174.626953125,
+          "grams": 12.070734024047852,
+          "support_moves": 0,
+          "first_layer_contact_mm2": 141.22222222222223,
+          "unsupported_islands": 0,
+          "first_unsupported_layer": null,
+          "islands_without_brim": null,
+          "model_size_mm": [
+            22.31399999999998,
+            91.99199999999998,
+            48.0
+          ]
+        },
+        "centered": {
+          "verdict": "sliced",
+          "reason": null,
+          "generated": true,
+          "profiles": {
+            "machine": "Bambu Lab X2D 0.4 nozzle",
+            "process": "0.20mm Standard @BBL X2D",
+            "filament": "Generic PLA @BBL X2D 0.4 nozzle"
+          },
+          "slicer_return_code": 0,
+          "advisories": [],
+          "sha256": "cb8517215a15d0aaed6319db426aadddc34b5c37103c74f0bb57d8f87e09aeb6",
+          "layers": 240,
+          "time_s": 3174.810546875,
+          "grams": 12.078701972961426,
+          "support_moves": 0,
+          "first_layer_contact_mm2": 141.86111111111111,
+          "unsupported_islands": 0,
+          "first_unsupported_layer": null,
+          "islands_without_brim": null,
+          "model_size_mm": [
+            22.31399999999998,
+            91.99099999999999,
+            48.0
+          ],
+          "size_error_mm": [
+            0.0148,
+            0.002,
+            0.0
+          ]
+        },
+        "pose": {
+          "verdict": "sliced",
+          "reason": null,
+          "generated": true,
+          "profiles": {
+            "machine": "Bambu Lab X2D 0.4 nozzle",
+            "process": "0.20mm Standard @BBL X2D",
+            "filament": "Generic PLA @BBL X2D 0.4 nozzle"
+          },
+          "slicer_return_code": 0,
+          "advisories": [],
+          "sha256": "230ac09184e5ca1580563016951315435a5751663d5a09f5b7693c94fba962a1",
+          "layers": 100,
+          "time_s": 2453.50244140625,
+          "grams": 12.230411529541016,
+          "support_moves": 0,
+          "first_layer_contact_mm2": 756.1944444444445,
+          "unsupported_islands": 0,
+          "first_unsupported_layer": null,
+          "islands_without_brim": null,
+          "model_size_mm": [
+            49.31699999999999,
+            94.544,
+            20.0
+          ],
+          "size_error_mm": [
+            0.0239,
+            0.0215,
+            0.0005
+          ]
+        },
+        "planned": {
+          "verdict": "sliced",
+          "reason": null,
+          "generated": true,
+          "profiles": {
+            "machine": "Bambu Lab X2D 0.4 nozzle",
+            "process": "0.20mm Standard @BBL X2D",
+            "filament": "Generic PLA @BBL X2D 0.4 nozzle"
+          },
+          "plan_sha256": "e946c2ad3933a607ec6618698819d4307268de48a49bb70096296ae987f3446e",
+          "support_requested": true,
+          "slicer_return_code": 0,
+          "advisories": [],
+          "sha256": "d568d284278aedd672eb8c9e1769126fe5b0acde51895330b43779188eabe4e5",
+          "layers": 100,
+          "time_s": 3071.00341796875,
+          "grams": 15.042516708374023,
+          "support_moves": 10519,
+          "first_layer_contact_mm2": 754.4166666666666,
+          "unsupported_islands": 0,
+          "first_unsupported_layer": null,
+          "islands_without_brim": 0,
+          "model_size_mm": [
+            49.31699999999999,
+            94.544,
+            20.0
+          ],
+          "size_error_mm": [
+            0.0239,
+            0.0215,
+            0.0005
+          ]
+        }
+      }
+    },
+    {
+      "model": "so_arm_springy_trigger",
+      "stratum": "challenging-feature",
+      "source_sha256": "777d30f931558811b28d6397ec236047b706c00d6f7b7b109662e2defb00e39d",
+      "up": [
+        -0.0,
+        -0.0,
+        -1.0
+      ],
+      "yaw": 0.0,
+      "reader_notes": [],
+      "arms": {
+        "stock": {
+          "verdict": "sliced",
+          "reason": null,
+          "generated": true,
+          "profiles": {
+            "machine": "Bambu Lab X2D 0.4 nozzle",
+            "process": "0.20mm Standard @BBL X2D",
+            "filament": "Generic PLA @BBL X2D 0.4 nozzle"
+          },
+          "slicer_return_code": 0,
+          "advisories": [],
+          "sha256": "f61459074b7a77d59769348bcb6075930a04ce919b6230f1b5435f8ac8ff2eb2",
+          "layers": 150,
+          "time_s": 1957.9755859375,
+          "grams": 7.461380958557129,
+          "support_moves": 0,
+          "first_layer_contact_mm2": 313.6111111111111,
+          "unsupported_islands": 0,
+          "first_unsupported_layer": null,
+          "islands_without_brim": null,
+          "model_size_mm": [
+            46.650000000000006,
+            74.12899999999999,
+            30.0
+          ]
+        },
+        "centered": {
+          "verdict": "sliced",
+          "reason": null,
+          "generated": true,
+          "profiles": {
+            "machine": "Bambu Lab X2D 0.4 nozzle",
+            "process": "0.20mm Standard @BBL X2D",
+            "filament": "Generic PLA @BBL X2D 0.4 nozzle"
+          },
+          "slicer_return_code": 0,
+          "advisories": [],
+          "sha256": "96107179f3ecf9a273aa7014569ae184f824647b7e336b837de69b92c9819d7c",
+          "layers": 150,
+          "time_s": 1957.1708984375,
+          "grams": 7.459832668304443,
+          "support_moves": 0,
+          "first_layer_contact_mm2": 313.27777777777777,
+          "unsupported_islands": 0,
+          "first_unsupported_layer": null,
+          "islands_without_brim": null,
+          "model_size_mm": [
+            46.64999999999999,
+            74.12899999999999,
+            30.0
+          ],
+          "size_error_mm": [
+            0.0542,
+            0.0144,
+            0.0
+          ]
+        },
+        "pose": {
+          "verdict": "sliced",
+          "reason": null,
+          "generated": true,
+          "profiles": {
+            "machine": "Bambu Lab X2D 0.4 nozzle",
+            "process": "0.20mm Standard @BBL X2D",
+            "filament": "Generic PLA @BBL X2D 0.4 nozzle"
+          },
+          "slicer_return_code": 0,
+          "advisories": [],
+          "sha256": "6b0c9a8f76f5b900b2950eeab2f41090b3e23b4e9ae26478f8691c0bb8814ed5",
+          "layers": 150,
+          "time_s": 1946.3499755859375,
+          "grams": 7.3652119636535645,
+          "support_moves": 0,
+          "first_layer_contact_mm2": 487.5833333333333,
+          "unsupported_islands": 0,
+          "first_unsupported_layer": null,
+          "islands_without_brim": null,
+          "model_size_mm": [
+            46.67999999999998,
+            74.14399999999999,
+            30.0
+          ],
+          "size_error_mm": [
+            0.0242,
+            0.0294,
+            0.0
+          ]
+        },
+        "planned": {
+          "verdict": "sliced",
+          "reason": null,
+          "generated": true,
+          "profiles": {
+            "machine": "Bambu Lab X2D 0.4 nozzle",
+            "process": "0.20mm Standard @BBL X2D",
+            "filament": "Generic PLA @BBL X2D 0.4 nozzle"
+          },
+          "plan_sha256": "626a74b74a52621e2d697da9a9893b89d4cc28ac7b7bcea21b52e21f5ac615b2",
+          "support_requested": true,
+          "slicer_return_code": 0,
+          "advisories": [],
+          "sha256": "140b2fb2e2b600a5b9d906512ad375c073a36de5c77fcaf811c7aea6df6eeac8",
+          "layers": 150,
+          "time_s": 2538.81103515625,
+          "grams": 9.05501651763916,
+          "support_moves": 46666,
+          "first_layer_contact_mm2": 487.5833333333333,
+          "unsupported_islands": 0,
+          "first_unsupported_layer": null,
+          "islands_without_brim": null,
+          "model_size_mm": [
+            46.67999999999998,
+            74.14399999999999,
+            30.0
+          ],
+          "size_error_mm": [
+            0.0242,
+            0.0294,
+            0.0
+          ]
+        }
+      }
+    },
+    {
+      "model": "moveo_fan_module",
+      "stratum": "challenging-feature",
+      "source_sha256": "69bf3e4b58825fb8795f692a589f336d4c017e5e802a6179a6a7c107b4535bf9",
+      "up": [
+        -0.0,
+        -1.0,
+        -0.0
+      ],
+      "yaw": 0.0,
+      "reader_notes": [],
+      "arms": {
+        "stock": {
+          "verdict": "sliced",
+          "reason": null,
+          "generated": true,
+          "profiles": {
+            "machine": "Bambu Lab X2D 0.4 nozzle",
+            "process": "0.20mm Standard @BBL X2D",
+            "filament": "Generic PLA @BBL X2D 0.4 nozzle"
+          },
+          "slicer_return_code": 0,
+          "advisories": [],
+          "sha256": "989546b9338e950585a97a6c7279d53a5db586fa078ac3ba03984588b8092702",
+          "layers": 440,
+          "time_s": 6213.9306640625,
+          "grams": 39.551631927490234,
+          "support_moves": 0,
+          "first_layer_contact_mm2": 1574.888888888889,
+          "unsupported_islands": 3,
+          "first_unsupported_layer": 86,
+          "islands_without_brim": null,
+          "model_size_mm": [
+            95.0,
+            32.02999999999999,
+            88.0
+          ]
+        },
+        "centered": {
+          "verdict": "sliced",
+          "reason": null,
+          "generated": true,
+          "profiles": {
+            "machine": "Bambu Lab X2D 0.4 nozzle",
+            "process": "0.20mm Standard @BBL X2D",
+            "filament": "Generic PLA @BBL X2D 0.4 nozzle"
+          },
+          "slicer_return_code": 0,
+          "advisories": [],
+          "sha256": "719deb53eeda66abaa8a9dca93d0e6b9bf4f226a0f16248c3c6051b1fcb054f1",
+          "layers": 440,
+          "time_s": 6206.08349609375,
+          "grams": 39.5522575378418,
+          "support_moves": 0,
+          "first_layer_contact_mm2": 1572.0,
+          "unsupported_islands": 3,
+          "first_unsupported_layer": 86,
+          "islands_without_brim": null,
+          "model_size_mm": [
+            95.0,
+            32.02999999999999,
+            88.0
+          ],
+          "size_error_mm": [
+            0.0,
+            0.03,
+            0.0
+          ]
+        },
+        "pose": {
+          "verdict": "sliced",
+          "reason": null,
+          "generated": true,
+          "profiles": {
+            "machine": "Bambu Lab X2D 0.4 nozzle",
+            "process": "0.20mm Standard @BBL X2D",
+            "filament": "Generic PLA @BBL X2D 0.4 nozzle"
+          },
+          "slicer_return_code": 0,
+          "advisories": [],
+          "sha256": "d2348618b235c2c9eb27ac692ae8f9f4e10bbe37c014c7afca66f4d280da32a2",
+          "layers": 160,
+          "time_s": 4691.6162109375,
+          "grams": 39.11030197143555,
+          "support_moves": 0,
+          "first_layer_contact_mm2": 3866.4166666666665,
+          "unsupported_islands": 0,
+          "first_unsupported_layer": null,
+          "islands_without_brim": null,
+          "model_size_mm": [
+            95.0,
+            88.01499999999999,
+            32.0
+          ],
+          "size_error_mm": [
+            0.0,
+            0.015,
+            0.0
+          ]
+        },
+        "planned": {
+          "verdict": "sliced",
+          "reason": null,
+          "generated": true,
+          "profiles": {
+            "machine": "Bambu Lab X2D 0.4 nozzle",
+            "process": "0.20mm Standard @BBL X2D",
+            "filament": "Generic PLA @BBL X2D 0.4 nozzle"
+          },
+          "plan_sha256": "c238f918de9fb579f6ccd0ce3a31a85b613c04b69a677f6ae7d3792e04281fc2",
+          "support_requested": true,
+          "slicer_return_code": 0,
+          "advisories": [],
+          "sha256": "39de08919b9eb9d97c99e75db19c7d033c01f137f2ed2f1ac02cd7e473273ded",
+          "layers": 160,
+          "time_s": 5691.4140625,
+          "grams": 47.39411926269531,
+          "support_moves": 16801,
+          "first_layer_contact_mm2": 3873.75,
+          "unsupported_islands": 0,
+          "first_unsupported_layer": null,
+          "islands_without_brim": 0,
+          "model_size_mm": [
+            95.0,
+            88.01499999999999,
+            32.0
+          ],
+          "size_error_mm": [
+            0.0,
+            0.015,
+            0.0
+          ]
+        }
+      }
+    },
+    {
+      "model": "moveo_articulation",
+      "stratum": "challenging-feature",
+      "source_sha256": "ff7cefb85f0e2fc7a410d4d1c8466969472f4274c689884f0b52338f1e686cb4",
+      "up": [
+        -0.0,
+        -1.0,
+        0.0
+      ],
+      "yaw": 0.0,
+      "reader_notes": [],
+      "arms": {
+        "stock": {
+          "verdict": "sliced",
+          "reason": null,
+          "generated": true,
+          "profiles": {
+            "machine": "Bambu Lab X2D 0.4 nozzle",
+            "process": "0.20mm Standard @BBL X2D",
+            "filament": "Generic PLA @BBL X2D 0.4 nozzle"
+          },
+          "slicer_return_code": 0,
+          "advisories": [],
+          "sha256": "01c4f687c8dac4433db68257523497bf6805090b6b8d1ea64a408f557796e942",
+          "layers": 377,
+          "time_s": 6178.240234375,
+          "grams": 48.2630729675293,
+          "support_moves": 0,
+          "first_layer_contact_mm2": 169.5,
+          "unsupported_islands": 0,
+          "first_unsupported_layer": null,
+          "islands_without_brim": 0,
+          "model_size_mm": [
+            75.3,
+            70.02999999999999,
+            75.4
+          ]
+        },
+        "centered": {
+          "verdict": "sliced",
+          "reason": null,
+          "generated": true,
+          "profiles": {
+            "machine": "Bambu Lab X2D 0.4 nozzle",
+            "process": "0.20mm Standard @BBL X2D",
+            "filament": "Generic PLA @BBL X2D 0.4 nozzle"
+          },
+          "slicer_return_code": 0,
+          "advisories": [],
+          "sha256": "777a0a925b60e8e54f6d07beda78f522b699ce869d2d805cc4819cb646b3943d",
+          "layers": 377,
+          "time_s": 6181.8955078125,
+          "grams": 48.2633056640625,
+          "support_moves": 0,
+          "first_layer_contact_mm2": 167.11111111111111,
+          "unsupported_islands": 0,
+          "first_unsupported_layer": null,
+          "islands_without_brim": 0,
+          "model_size_mm": [
+            75.3,
+            70.02999999999999,
+            75.4
+          ],
+          "size_error_mm": [
+            0.0,
+            0.03,
+            0.1
+          ]
+        },
+        "pose": {
+          "verdict": "sliced",
+          "reason": null,
+          "generated": true,
+          "profiles": {
+            "machine": "Bambu Lab X2D 0.4 nozzle",
+            "process": "0.20mm Standard @BBL X2D",
+            "filament": "Generic PLA @BBL X2D 0.4 nozzle"
+          },
+          "slicer_return_code": 0,
+          "advisories": [],
+          "sha256": "11e4c7aec05308db83cb3cf415259d1a586a0ab1f1b7c869a66bfee66d697d58",
+          "layers": 350,
+          "time_s": 5474.642578125,
+          "grams": 46.60736846923828,
+          "support_moves": 0,
+          "first_layer_contact_mm2": 2314.1388888888887,
+          "unsupported_islands": 0,
+          "first_unsupported_layer": null,
+          "islands_without_brim": null,
+          "model_size_mm": [
+            75.3,
+            75.3,
+            70.0
+          ],
+          "size_error_mm": [
+            0.0,
+            0.0,
+            0.0
+          ]
+        },
+        "planned": {
+          "verdict": "sliced",
+          "reason": null,
+          "generated": true,
+          "profiles": {
+            "machine": "Bambu Lab X2D 0.4 nozzle",
+            "process": "0.20mm Standard @BBL X2D",
+            "filament": "Generic PLA @BBL X2D 0.4 nozzle"
+          },
+          "plan_sha256": "fbddee6761e84fe37251d09657d85a5fab9ca0b89758d06bcd2c7649a213a2f5",
+          "support_requested": true,
+          "slicer_return_code": 0,
+          "advisories": [],
+          "sha256": "33d0fede4c8a173af383ce1e4f3a85d395844fb7d51f75f4a48d205aa64eac3f",
+          "layers": 350,
+          "time_s": 6712.8681640625,
+          "grams": 51.39216232299805,
+          "support_moves": 97811,
+          "first_layer_contact_mm2": 2314.1388888888887,
+          "unsupported_islands": 0,
+          "first_unsupported_layer": null,
+          "islands_without_brim": null,
+          "model_size_mm": [
+            75.3,
+            75.3,
+            70.0
+          ],
+          "size_error_mm": [
+            0.0,
+            0.0,
+            0.0
+          ]
+        }
+      }
+    }
+  ]
+}

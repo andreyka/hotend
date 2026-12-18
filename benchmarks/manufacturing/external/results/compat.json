@@ -1,0 +1,1442 @@
+[
+  {
+    "model": "rackstack_evaluation",
+    "slicer": "prusa",
+    "version": "2.9.6",
+    "sha256": "275e51c0f9dfa2ee3c887524105f029361f311ce4fdaf7461c8c9711f8b0f9c1",
+    "counts": {
+      "sizeBytes": 4248342,
+      "lineCount": 174514,
+      "motionCount": 123201,
+      "extrusionMotionCount": 96575,
+      "m82Count": 0,
+      "m83Count": 2,
+      "g92ECount": 287
+    },
+    "layer_markers": 286,
+    "native": {
+      "incomplete": false,
+      "layers": 0,
+      "part_moves": 0,
+      "spatial": null,
+      "start_ended": false,
+      "support_moves": 0
+    }
+  },
+  {
+    "model": "rackstack_evaluation",
+    "slicer": "cura",
+    "version": "5.13.0",
+    "sha256": "3914d170075981ee6deff62ef305113306a00c55ed8a6d8b94f235a54bcacf70",
+    "counts": {
+      "sizeBytes": 8118692,
+      "lineCount": 251982,
+      "motionCount": 248499,
+      "extrusionMotionCount": 206113,
+      "m82Count": 2,
+      "m83Count": 0,
+      "g92ECount": 5
+    },
+    "layer_markers": 249,
+    "native": {
+      "incomplete": false,
+      "layers": 0,
+      "part_moves": 0,
+      "spatial": null,
+      "start_ended": false,
+      "support_moves": 0
+    }
+  },
+  {
+    "model": "rackstack_evaluation",
+    "slicer": "orca",
+    "version": "2.4.2",
+    "sha256": "8d94f8f69c1512944b93a35eac0ae6a810cf7c8c5664da4785d4c6b42daa3eae",
+    "counts": {
+      "sizeBytes": 3783112,
+      "lineCount": 150223,
+      "motionCount": 108291,
+      "extrusionMotionCount": 90346,
+      "m82Count": 0,
+      "m83Count": 2,
+      "g92ECount": 251
+    },
+    "layer_markers": 249,
+    "native": {
+      "incomplete": false,
+      "layers": 0,
+      "part_moves": 0,
+      "spatial": null,
+      "start_ended": false,
+      "support_moves": 0
+    }
+  },
+  {
+    "model": "autodesk_fdm",
+    "slicer": "prusa",
+    "version": "2.9.6",
+    "sha256": "2562e8a8b908f0c6594d6c30f338ec32df5d41b9143eafa63cb30b8067433baa",
+    "counts": {
+      "sizeBytes": 20756315,
+      "lineCount": 821406,
+      "motionCount": 615677,
+      "extrusionMotionCount": 520174,
+      "m82Count": 0,
+      "m83Count": 2,
+      "g92ECount": 1107
+    },
+    "layer_markers": 1106,
+    "native": {
+      "incomplete": false,
+      "layers": 0,
+      "part_moves": 0,
+      "spatial": null,
+      "start_ended": false,
+      "support_moves": 0
+    }
+  },
+  {
+    "model": "autodesk_fdm",
+    "slicer": "cura",
+    "version": "5.13.0",
+    "sha256": "41feaf28aa0e35e1c502177b281c2a2949b05f7f236ad89466bcedcc5bfe008a",
+    "counts": {
+      "sizeBytes": 28090066,
+      "lineCount": 875260,
+      "motionCount": 858817,
+      "extrusionMotionCount": 715552,
+      "m82Count": 2,
+      "m83Count": 0,
+      "g92ECount": 8
+    },
+    "layer_markers": 919,
+    "native": {
+      "incomplete": false,
+      "layers": 0,
+      "part_moves": 0,
+      "spatial": null,
+      "start_ended": false,
+      "support_moves": 0
+    }
+  },
+  {
+    "model": "autodesk_fdm",
+    "slicer": "orca",
+    "version": "2.4.2",
+    "sha256": "18b9779742f9d8e070fbc5c21fd6a474d33fb86dd5a1d4bab40af8573107d30d",
+    "counts": {
+      "sizeBytes": 26590797,
+      "lineCount": 978484,
+      "motionCount": 632945,
+      "extrusionMotionCount": 517294,
+      "m82Count": 0,
+      "m83Count": 2,
+      "g92ECount": 921
+    },
+    "layer_markers": 919,
+    "native": {
+      "incomplete": false,
+      "layers": 0,
+      "part_moves": 0,
+      "spatial": null,
+      "start_ended": false,
+      "support_moves": 0
+    }
+  },
+  {
+    "model": "benchy",
+    "slicer": "prusa",
+    "version": "2.9.6",
+    "sha256": "291a6eeda17b1b383989fa63a798afa8cd72824fec4c03ac241f1d37885bc8e8",
+    "counts": {
+      "sizeBytes": 12115055,
+      "lineCount": 446724,
+      "motionCount": 279314,
+      "extrusionMotionCount": 212514,
+      "m82Count": 0,
+      "m83Count": 2,
+      "g92ECount": 566
+    },
+    "layer_markers": 565,
+    "native": {
+      "incomplete": false,
+      "layers": 0,
+      "part_moves": 0,
+      "spatial": null,
+      "start_ended": false,
+      "support_moves": 0
+    }
+  },
+  {
+    "model": "benchy",
+    "slicer": "cura",
+    "version": "5.13.0",
+    "sha256": "de49782ba51264b923161542e3b554ae929cf958a504413d8ba1d93d15023435",
+    "counts": {
+      "sizeBytes": 10928873,
+      "lineCount": 338246,
+      "motionCount": 332284,
+      "extrusionMotionCount": 282432,
+      "m82Count": 2,
+      "m83Count": 0,
+      "g92ECount": 6
+    },
+    "layer_markers": 479,
+    "native": {
+      "incomplete": false,
+      "layers": 0,
+      "part_moves": 0,
+      "spatial": null,
+      "start_ended": false,
+      "support_moves": 0
+    }
+  },
+  {
+    "model": "benchy",
+    "slicer": "orca",
+    "version": "2.4.2",
+    "sha256": "5407487be442fa5d8e1068db5c6cf3f55c282593f2553739eaef16aa667dab95",
+    "counts": {
+      "sizeBytes": 10961227,
+      "lineCount": 413982,
+      "motionCount": 249031,
+      "extrusionMotionCount": 205299,
+      "m82Count": 0,
+      "m83Count": 2,
+      "g92ECount": 481
+    },
+    "layer_markers": 479,
+    "native": {
+      "incomplete": false,
+      "layers": 0,
+      "part_moves": 0,
+      "spatial": null,
+      "start_ended": false,
+      "support_moves": 0
+    }
+  },
+  {
+    "model": "nist_am",
+    "slicer": "prusa",
+    "version": "2.9.6",
+    "sha256": "35bc3702a4aace7a1cc2eb81c7ab91fe54157414d89aae3a2ff63e3ad4b711f3",
+    "counts": {
+      "sizeBytes": 106171034,
+      "lineCount": 3272294,
+      "motionCount": 2133604,
+      "extrusionMotionCount": 2074492,
+      "m82Count": 0,
+      "m83Count": 2,
+      "g92ECount": 170
+    },
+    "layer_markers": 169,
+    "native": {
+      "incomplete": false,
+      "layers": 0,
+      "part_moves": 0,
+      "spatial": null,
+      "start_ended": false,
+      "support_moves": 0
+    }
+  },
+  {
+    "model": "nist_am",
+    "slicer": "cura",
+    "version": "5.13.0",
+    "sha256": "87277fa00a156081c02992b0da326242f94eb630a1f182e4da6d462c0b9ac875",
+    "counts": {
+      "sizeBytes": 38272526,
+      "lineCount": 1161851,
+      "motionCount": 1156507,
+      "extrusionMotionCount": 1083691,
+      "m82Count": 2,
+      "m83Count": 0,
+      "g92ECount": 8
+    },
+    "layer_markers": 169,
+    "native": {
+      "incomplete": false,
+      "layers": 0,
+      "part_moves": 0,
+      "spatial": null,
+      "start_ended": false,
+      "support_moves": 0
+    }
+  },
+  {
+    "model": "nist_am",
+    "slicer": "orca",
+    "version": "2.4.2",
+    "sha256": "a7bdf1b3475b068db9aa862464d0d325a7be7c2309193c603401e068a1c5db50",
+    "counts": {
+      "sizeBytes": 29399730,
+      "lineCount": 907442,
+      "motionCount": 559838,
+      "extrusionMotionCount": 528524,
+      "m82Count": 0,
+      "m83Count": 2,
+      "g92ECount": 171
+    },
+    "layer_markers": 169,
+    "native": {
+      "incomplete": false,
+      "layers": 0,
+      "part_moves": 0,
+      "spatial": null,
+      "start_ended": false,
+      "support_moves": 0
+    }
+  },
+  {
+    "model": "rackstack_hinge",
+    "slicer": "prusa",
+    "version": "2.9.6",
+    "sha256": "3961ee85ee32938b17151ddd37e2ed800b89801b185b5ace76f48ff3b18e8761",
+    "counts": {
+      "sizeBytes": 316712,
+      "lineCount": 14037,
+      "motionCount": 9267,
+      "extrusionMotionCount": 7267,
+      "m82Count": 0,
+      "m83Count": 2,
+      "g92ECount": 35
+    },
+    "layer_markers": 34,
+    "native": {
+      "incomplete": false,
+      "layers": 0,
+      "part_moves": 0,
+      "spatial": null,
+      "start_ended": false,
+      "support_moves": 0
+    }
+  },
+  {
+    "model": "rackstack_hinge",
+    "slicer": "cura",
+    "version": "5.13.0",
+    "sha256": "f1a51107fda5819a776de26b6068be1e577111bb2e84eb27341592842d582c33",
+    "counts": {
+      "sizeBytes": 264386,
+      "lineCount": 8321,
+      "motionCount": 8019,
+      "extrusionMotionCount": 6403,
+      "m82Count": 2,
+      "m83Count": 0,
+      "g92ECount": 5
+    },
+    "layer_markers": 34,
+    "native": {
+      "incomplete": false,
+      "layers": 0,
+      "part_moves": 0,
+      "spatial": null,
+      "start_ended": false,
+      "support_moves": 0
+    }
+  },
+  {
+    "model": "rackstack_hinge",
+    "slicer": "orca",
+    "version": "2.4.2",
+    "sha256": "d9c608650aa0a780a6a6d283107329ce9a47ee7f08b985ad4ee81ad6f53e879b",
+    "counts": {
+      "sizeBytes": 280935,
+      "lineCount": 11566,
+      "motionCount": 7495,
+      "extrusionMotionCount": 6400,
+      "m82Count": 0,
+      "m83Count": 2,
+      "g92ECount": 36
+    },
+    "layer_markers": 34,
+    "native": {
+      "incomplete": false,
+      "layers": 0,
+      "part_moves": 0,
+      "spatial": null,
+      "start_ended": false,
+      "support_moves": 0
+    }
+  },
+  {
+    "model": "aloha_servo_gear",
+    "slicer": "prusa",
+    "version": "2.9.6",
+    "sha256": "7b9bd20cbd3c2a2cac9ff6a7ab4256cea716d3085e97421762159c94eae125b8",
+    "counts": {
+      "sizeBytes": 6273462,
+      "lineCount": 234780,
+      "motionCount": 184399,
+      "extrusionMotionCount": 159262,
+      "m82Count": 0,
+      "m83Count": 2,
+      "g92ECount": 184
+    },
+    "layer_markers": 183,
+    "native": {
+      "incomplete": false,
+      "layers": 0,
+      "part_moves": 0,
+      "spatial": null,
+      "start_ended": false,
+      "support_moves": 0
+    }
+  },
+  {
+    "model": "aloha_servo_gear",
+    "slicer": "cura",
+    "version": "5.13.0",
+    "sha256": "02b762ac8b1cc0781225774043718e902eb688e81414e9e03d49a925bfc27fa8",
+    "counts": {
+      "sizeBytes": 7897056,
+      "lineCount": 244345,
+      "motionCount": 243116,
+      "extrusionMotionCount": 211087,
+      "m82Count": 2,
+      "m83Count": 0,
+      "g92ECount": 5
+    },
+    "layer_markers": 149,
+    "native": {
+      "incomplete": false,
+      "layers": 0,
+      "part_moves": 0,
+      "spatial": null,
+      "start_ended": false,
+      "support_moves": 0
+    }
+  },
+  {
+    "model": "aloha_servo_gear",
+    "slicer": "orca",
+    "version": "2.4.2",
+    "sha256": "c224bc176ea9dc9315d1371b5ace81e1ff45536ec2402337b72f08338b0b3abb",
+    "counts": {
+      "sizeBytes": 5586260,
+      "lineCount": 208384,
+      "motionCount": 160424,
+      "extrusionMotionCount": 149891,
+      "m82Count": 0,
+      "m83Count": 2,
+      "g92ECount": 151
+    },
+    "layer_markers": 149,
+    "native": {
+      "incomplete": false,
+      "layers": 0,
+      "part_moves": 0,
+      "spatial": null,
+      "start_ended": false,
+      "support_moves": 0
+    }
+  },
+  {
+    "model": "moveo_gripper_left",
+    "slicer": "prusa",
+    "version": "2.9.6",
+    "sha256": "75d9ce07dae9231e96c46568f3a68810cdb0f665ffa05c2b5cc1bc26bed8c06b",
+    "counts": {
+      "sizeBytes": 7615553,
+      "lineCount": 264613,
+      "motionCount": 150627,
+      "extrusionMotionCount": 120392,
+      "m82Count": 0,
+      "m83Count": 2,
+      "g92ECount": 284
+    },
+    "layer_markers": 283,
+    "native": {
+      "incomplete": false,
+      "layers": 0,
+      "part_moves": 0,
+      "spatial": null,
+      "start_ended": false,
+      "support_moves": 0
+    }
+  },
+  {
+    "model": "moveo_gripper_left",
+    "slicer": "cura",
+    "version": "5.13.0",
+    "sha256": "3d42342f1338a79c2bd13c547942173476953f3f82f7abb85a83c8d01d1f69ee",
+    "counts": {
+      "sizeBytes": 7775284,
+      "lineCount": 238813,
+      "motionCount": 236015,
+      "extrusionMotionCount": 210453,
+      "m82Count": 2,
+      "m83Count": 0,
+      "g92ECount": 5
+    },
+    "layer_markers": 209,
+    "native": {
+      "incomplete": false,
+      "layers": 0,
+      "part_moves": 0,
+      "spatial": null,
+      "start_ended": false,
+      "support_moves": 0
+    }
+  },
+  {
+    "model": "moveo_gripper_left",
+    "slicer": "orca",
+    "version": "2.4.2",
+    "sha256": "0de58138c9930e47e2c57e5b5d70daacbb888c55d9388486b3f83e4a42d06af0",
+    "counts": {
+      "sizeBytes": 6377002,
+      "lineCount": 226217,
+      "motionCount": 134555,
+      "extrusionMotionCount": 107690,
+      "m82Count": 0,
+      "m83Count": 2,
+      "g92ECount": 211
+    },
+    "layer_markers": 209,
+    "native": {
+      "incomplete": false,
+      "layers": 0,
+      "part_moves": 0,
+      "spatial": null,
+      "start_ended": false,
+      "support_moves": 0
+    }
+  },
+  {
+    "model": "nasa_wrench",
+    "slicer": "prusa",
+    "version": "2.9.6",
+    "sha256": "361a609ecf6f65e0baae7425842358e32cabb091f9241f87f55c4a76ae79c335",
+    "counts": {
+      "sizeBytes": 40031421,
+      "lineCount": 1318925,
+      "motionCount": 907740,
+      "extrusionMotionCount": 838576,
+      "m82Count": 0,
+      "m83Count": 2,
+      "g92ECount": 280
+    },
+    "layer_markers": 279,
+    "native": {
+      "incomplete": false,
+      "layers": 0,
+      "part_moves": 0,
+      "spatial": null,
+      "start_ended": false,
+      "support_moves": 0
+    }
+  },
+  {
+    "model": "nasa_wrench",
+    "slicer": "cura",
+    "version": "5.13.0",
+    "sha256": "2acbc0e0f464c5810243178b040826af43baf29f42ec5387daaaa2770c283ab2",
+    "counts": {
+      "sizeBytes": 16319111,
+      "lineCount": 498003,
+      "motionCount": 494776,
+      "extrusionMotionCount": 444343,
+      "m82Count": 2,
+      "m83Count": 0,
+      "g92ECount": 6
+    },
+    "layer_markers": 259,
+    "native": {
+      "incomplete": false,
+      "layers": 0,
+      "part_moves": 0,
+      "spatial": null,
+      "start_ended": false,
+      "support_moves": 0
+    }
+  },
+  {
+    "model": "nasa_wrench",
+    "slicer": "orca",
+    "version": "2.4.2",
+    "sha256": "98a57b6570f79813e8a63d1b56f203423b34431a4c84884439dee48dedb4184b",
+    "counts": {
+      "sizeBytes": 12482792,
+      "lineCount": 404998,
+      "motionCount": 267401,
+      "extrusionMotionCount": 246905,
+      "m82Count": 0,
+      "m83Count": 2,
+      "g92ECount": 261
+    },
+    "layer_markers": 259,
+    "native": {
+      "incomplete": false,
+      "layers": 0,
+      "part_moves": 0,
+      "spatial": null,
+      "start_ended": false,
+      "support_moves": 0
+    }
+  },
+  {
+    "model": "rackstack_main_rail",
+    "slicer": "prusa",
+    "version": "2.9.6",
+    "sha256": "d86a8a06ccb78f79e77c174052f9799d257e7a18ee42cb3487693aebddc62efb",
+    "counts": {
+      "sizeBytes": 5330730,
+      "lineCount": 219992,
+      "motionCount": 163687,
+      "extrusionMotionCount": 133518,
+      "m82Count": 0,
+      "m83Count": 2,
+      "g92ECount": 120
+    },
+    "layer_markers": 119,
+    "native": {
+      "incomplete": false,
+      "layers": 0,
+      "part_moves": 0,
+      "spatial": null,
+      "start_ended": false,
+      "support_moves": 0
+    }
+  },
+  {
+    "model": "rackstack_main_rail",
+    "slicer": "cura",
+    "version": "5.13.0",
+    "sha256": "686a315c8136066feccca5b6de04e731a94a9eb4599ea844283b3f14caa7c96d",
+    "counts": {
+      "sizeBytes": 7657003,
+      "lineCount": 239446,
+      "motionCount": 236692,
+      "extrusionMotionCount": 188482,
+      "m82Count": 2,
+      "m83Count": 0,
+      "g92ECount": 6
+    },
+    "layer_markers": 119,
+    "native": {
+      "incomplete": false,
+      "layers": 0,
+      "part_moves": 0,
+      "spatial": null,
+      "start_ended": false,
+      "support_moves": 0
+    }
+  },
+  {
+    "model": "rackstack_main_rail",
+    "slicer": "orca",
+    "version": "2.4.2",
+    "sha256": "bc8edcd52c1ba12140f217837ca9f33b144fa9f66686c82eef9690152e43bf0a",
+    "counts": {
+      "sizeBytes": 5984818,
+      "lineCount": 244709,
+      "motionCount": 180360,
+      "extrusionMotionCount": 152493,
+      "m82Count": 0,
+      "m83Count": 2,
+      "g92ECount": 121
+    },
+    "layer_markers": 119,
+    "native": {
+      "incomplete": false,
+      "layers": 0,
+      "part_moves": 0,
+      "spatial": null,
+      "start_ended": false,
+      "support_moves": 0
+    }
+  },
+  {
+    "model": "electronics_enclosure",
+    "slicer": "prusa",
+    "version": "2.9.6",
+    "sha256": "887a00b89e5f3acd8b48e30d43ce59b9e56c37640cc969c70bd9b895144b8a63",
+    "counts": {
+      "sizeBytes": 1773259,
+      "lineCount": 80806,
+      "motionCount": 50735,
+      "extrusionMotionCount": 43054,
+      "m82Count": 0,
+      "m83Count": 2,
+      "g92ECount": 302
+    },
+    "layer_markers": 301,
+    "native": {
+      "incomplete": false,
+      "layers": 0,
+      "part_moves": 0,
+      "spatial": null,
+      "start_ended": false,
+      "support_moves": 0
+    }
+  },
+  {
+    "model": "electronics_enclosure",
+    "slicer": "cura",
+    "version": "5.13.0",
+    "sha256": "ae368207abda2e96d866899b2d0caac5049099fa4ae83a8e47f169bc0c068fe2",
+    "counts": {
+      "sizeBytes": 1571118,
+      "lineCount": 46759,
+      "motionCount": 44604,
+      "extrusionMotionCount": 35113,
+      "m82Count": 2,
+      "m83Count": 0,
+      "g92ECount": 6
+    },
+    "layer_markers": 301,
+    "native": {
+      "incomplete": false,
+      "layers": 0,
+      "part_moves": 0,
+      "spatial": null,
+      "start_ended": false,
+      "support_moves": 0
+    }
+  },
+  {
+    "model": "electronics_enclosure",
+    "slicer": "orca",
+    "version": "2.4.2",
+    "sha256": "2fd9aa9d139ca64f55344e001813a52e7481f9459cd759b8ffdc0a32b360576d",
+    "counts": {
+      "sizeBytes": 1819119,
+      "lineCount": 77666,
+      "motionCount": 46289,
+      "extrusionMotionCount": 40641,
+      "m82Count": 0,
+      "m83Count": 2,
+      "g92ECount": 303
+    },
+    "layer_markers": 301,
+    "native": {
+      "incomplete": false,
+      "layers": 0,
+      "part_moves": 0,
+      "spatial": null,
+      "start_ended": false,
+      "support_moves": 0
+    }
+  },
+  {
+    "model": "rackstack_side_wall",
+    "slicer": "prusa",
+    "version": "2.9.6",
+    "sha256": "1c1f95e0a24504c2de1a798d391371505b0e87324bd152419f603f03666a374a",
+    "counts": {
+      "sizeBytes": 23495296,
+      "lineCount": 808452,
+      "motionCount": 528178,
+      "extrusionMotionCount": 457321,
+      "m82Count": 0,
+      "m83Count": 2,
+      "g92ECount": 1308
+    },
+    "layer_markers": 1307,
+    "native": {
+      "incomplete": false,
+      "layers": 0,
+      "part_moves": 0,
+      "spatial": null,
+      "start_ended": false,
+      "support_moves": 0
+    }
+  },
+  {
+    "model": "rackstack_side_wall",
+    "slicer": "cura",
+    "version": "5.13.0",
+    "sha256": "19ee46896b256dc16125182457ffd94bbbaff0b2313010a1f9fe894f76ca32e7",
+    "counts": {
+      "sizeBytes": 23687328,
+      "lineCount": 763693,
+      "motionCount": 751696,
+      "extrusionMotionCount": 541193,
+      "m82Count": 2,
+      "m83Count": 0,
+      "g92ECount": 9
+    },
+    "layer_markers": 1283,
+    "native": {
+      "incomplete": false,
+      "layers": 0,
+      "part_moves": 0,
+      "spatial": null,
+      "start_ended": false,
+      "support_moves": 0
+    }
+  },
+  {
+    "model": "rackstack_side_wall",
+    "slicer": "orca",
+    "version": "2.4.2",
+    "sha256": "4040f5181e4fc41a84c771d33a8cce6069db30dd26ab262cd4526c3c7fdeba3b",
+    "counts": {
+      "sizeBytes": 32773483,
+      "lineCount": 1098585,
+      "motionCount": 609533,
+      "extrusionMotionCount": 478186,
+      "m82Count": 0,
+      "m83Count": 2,
+      "g92ECount": 1285
+    },
+    "layer_markers": 1283,
+    "native": {
+      "incomplete": false,
+      "layers": 0,
+      "part_moves": 0,
+      "spatial": null,
+      "start_ended": false,
+      "support_moves": 0
+    }
+  },
+  {
+    "model": "moveo_electronics_box",
+    "slicer": "prusa",
+    "version": "2.9.6",
+    "sha256": "19f1b8fb12dc9ae56bacbeb6b2b4b65445ae902f54cd3ae3e2d2aaa1d23346c2",
+    "counts": {
+      "sizeBytes": 260511001,
+      "lineCount": 8086013,
+      "motionCount": 5211384,
+      "extrusionMotionCount": 5043559,
+      "m82Count": 0,
+      "m83Count": 2,
+      "g92ECount": 1275
+    },
+    "layer_markers": 1274,
+    "native": {
+      "incomplete": false,
+      "layers": 0,
+      "part_moves": 0,
+      "spatial": null,
+      "start_ended": false,
+      "support_moves": 0
+    }
+  },
+  {
+    "model": "moveo_electronics_box",
+    "slicer": "cura",
+    "version": "5.13.0",
+    "sha256": "17577e697b6269cdac46af879500e8caf683e8c29acbb5a8ac08a59656db9714",
+    "counts": {
+      "sizeBytes": 105063668,
+      "lineCount": 3270923,
+      "motionCount": 3251298,
+      "extrusionMotionCount": 2836148,
+      "m82Count": 2,
+      "m83Count": 0,
+      "g92ECount": 27
+    },
+    "layer_markers": 1109,
+    "native": {
+      "incomplete": false,
+      "layers": 0,
+      "part_moves": 0,
+      "spatial": null,
+      "start_ended": false,
+      "support_moves": 0
+    }
+  },
+  {
+    "model": "moveo_electronics_box",
+    "slicer": "orca",
+    "version": "2.4.2",
+    "sha256": "f83849afc29bd7e3b12e024a1d59d5540c90fc7872b6fafd7c6897b841381436",
+    "counts": {
+      "sizeBytes": 212979232,
+      "lineCount": 6991182,
+      "motionCount": 3594956,
+      "extrusionMotionCount": 2708787,
+      "m82Count": 0,
+      "m83Count": 2,
+      "g92ECount": 1111
+    },
+    "layer_markers": 1109,
+    "native": {
+      "incomplete": false,
+      "layers": 0,
+      "part_moves": 0,
+      "spatial": null,
+      "start_ended": false,
+      "support_moves": 0
+    }
+  },
+  {
+    "model": "amazing_distal_shell",
+    "slicer": "prusa",
+    "version": "2.9.6",
+    "sha256": "5191904bcbdc1f03590a19547499ba38cd98a290bd9072f8a52b227ba9549f05",
+    "counts": {
+      "sizeBytes": 3733031,
+      "lineCount": 169516,
+      "motionCount": 118088,
+      "extrusionMotionCount": 83293,
+      "m82Count": 0,
+      "m83Count": 2,
+      "g92ECount": 319
+    },
+    "layer_markers": 318,
+    "native": {
+      "incomplete": false,
+      "layers": 0,
+      "part_moves": 0,
+      "spatial": null,
+      "start_ended": false,
+      "support_moves": 0
+    }
+  },
+  {
+    "model": "amazing_distal_shell",
+    "slicer": "cura",
+    "version": "5.13.0",
+    "sha256": "63de61009b7e2d68aa9e7439ee25b4560e5b96ea84b43e5443288d5d44039e00",
+    "counts": {
+      "sizeBytes": 4061669,
+      "lineCount": 125540,
+      "motionCount": 123276,
+      "extrusionMotionCount": 99223,
+      "m82Count": 2,
+      "m83Count": 0,
+      "g92ECount": 5
+    },
+    "layer_markers": 236,
+    "native": {
+      "incomplete": false,
+      "layers": 0,
+      "part_moves": 0,
+      "spatial": null,
+      "start_ended": false,
+      "support_moves": 0
+    }
+  },
+  {
+    "model": "amazing_distal_shell",
+    "slicer": "orca",
+    "version": "2.4.2",
+    "sha256": "303f576debc357c10fedf1be288dcdaf42d190ad308180f33334f5221a86926b",
+    "counts": {
+      "sizeBytes": 4434414,
+      "lineCount": 172237,
+      "motionCount": 101392,
+      "extrusionMotionCount": 81570,
+      "m82Count": 0,
+      "m83Count": 2,
+      "g92ECount": 237
+    },
+    "layer_markers": 235,
+    "native": {
+      "incomplete": false,
+      "layers": 0,
+      "part_moves": 0,
+      "spatial": null,
+      "start_ended": false,
+      "support_moves": 0
+    }
+  },
+  {
+    "model": "aloha_under_arm",
+    "slicer": "prusa",
+    "version": "2.9.6",
+    "sha256": "6d031bb2ef278f00bbcbbc528a143510b5bb004ae77338d8843e53f4591ccfad",
+    "counts": {
+      "sizeBytes": 26081270,
+      "lineCount": 942505,
+      "motionCount": 701868,
+      "extrusionMotionCount": 626792,
+      "m82Count": 0,
+      "m83Count": 2,
+      "g92ECount": 796
+    },
+    "layer_markers": 795,
+    "native": {
+      "incomplete": false,
+      "layers": 0,
+      "part_moves": 0,
+      "spatial": null,
+      "start_ended": false,
+      "support_moves": 0
+    }
+  },
+  {
+    "model": "aloha_under_arm",
+    "slicer": "cura",
+    "version": "5.13.0",
+    "sha256": "f56d1a3712382457f34a52db70611633af1f0ba851912f7d6359dc1fec9dafa1",
+    "counts": {
+      "sizeBytes": 42353976,
+      "lineCount": 1289411,
+      "motionCount": 1281966,
+      "extrusionMotionCount": 1173673,
+      "m82Count": 2,
+      "m83Count": 0,
+      "g92ECount": 9
+    },
+    "layer_markers": 643,
+    "native": {
+      "incomplete": false,
+      "layers": 0,
+      "part_moves": 0,
+      "spatial": null,
+      "start_ended": false,
+      "support_moves": 0
+    }
+  },
+  {
+    "model": "aloha_under_arm",
+    "slicer": "orca",
+    "version": "2.4.2",
+    "sha256": "b2d3150a988158ee1447d9eb74d97ab5530d73d97ddf8e92316dd6f5e950a69c",
+    "counts": {
+      "sizeBytes": 27564974,
+      "lineCount": 959040,
+      "motionCount": 564884,
+      "extrusionMotionCount": 453790,
+      "m82Count": 0,
+      "m83Count": 2,
+      "g92ECount": 645
+    },
+    "layer_markers": 643,
+    "native": {
+      "incomplete": false,
+      "layers": 0,
+      "part_moves": 0,
+      "spatial": null,
+      "start_ended": false,
+      "support_moves": 0
+    }
+  },
+  {
+    "model": "amazing_top_shell",
+    "slicer": "prusa",
+    "version": "2.9.6",
+    "sha256": "0096af7d57a154eb497f577feb0cd8e82142f7689d185473c81e9f2cb9c8c557",
+    "counts": {
+      "sizeBytes": 13582380,
+      "lineCount": 543930,
+      "motionCount": 394427,
+      "extrusionMotionCount": 327662,
+      "m82Count": 0,
+      "m83Count": 2,
+      "g92ECount": 404
+    },
+    "layer_markers": 403,
+    "native": {
+      "incomplete": false,
+      "layers": 0,
+      "part_moves": 0,
+      "spatial": null,
+      "start_ended": false,
+      "support_moves": 0
+    }
+  },
+  {
+    "model": "amazing_top_shell",
+    "slicer": "cura",
+    "version": "5.13.0",
+    "sha256": "0d884368a3ca2dc52e41ebaf35584447342f4b6aeeae3d8004ba1bf27b808e54",
+    "counts": {
+      "sizeBytes": 13805510,
+      "lineCount": 420019,
+      "motionCount": 416602,
+      "extrusionMotionCount": 334302,
+      "m82Count": 2,
+      "m83Count": 0,
+      "g92ECount": 10
+    },
+    "layer_markers": 283,
+    "native": {
+      "incomplete": false,
+      "layers": 0,
+      "part_moves": 0,
+      "spatial": null,
+      "start_ended": false,
+      "support_moves": 0
+    }
+  },
+  {
+    "model": "amazing_top_shell",
+    "slicer": "orca",
+    "version": "2.4.2",
+    "sha256": "bdb6e70216a4259c3d239da794b0be0adcbb2d0080d65dbdb9cac9c3355fcbad",
+    "counts": {
+      "sizeBytes": 34519669,
+      "lineCount": 1213595,
+      "motionCount": 714615,
+      "extrusionMotionCount": 551255,
+      "m82Count": 0,
+      "m83Count": 2,
+      "g92ECount": 285
+    },
+    "layer_markers": 283,
+    "native": {
+      "incomplete": false,
+      "layers": 0,
+      "part_moves": 0,
+      "spatial": null,
+      "start_ended": false,
+      "support_moves": 0
+    }
+  },
+  {
+    "model": "amazing_palm_shell",
+    "slicer": "prusa",
+    "version": "2.9.6",
+    "sha256": "36a0f50fa35bf3dbb17403abd0f07bebd43a4d37048f7327dba954f01fc1491e",
+    "counts": {
+      "sizeBytes": 21754056,
+      "lineCount": 869970,
+      "motionCount": 620433,
+      "extrusionMotionCount": 493704,
+      "m82Count": 0,
+      "m83Count": 2,
+      "g92ECount": 940
+    },
+    "layer_markers": 939,
+    "native": {
+      "incomplete": false,
+      "layers": 0,
+      "part_moves": 0,
+      "spatial": null,
+      "start_ended": false,
+      "support_moves": 0
+    }
+  },
+  {
+    "model": "amazing_palm_shell",
+    "slicer": "cura",
+    "version": "5.13.0",
+    "sha256": "c94422d09cf50e04ab7f246b0297b67159f233b3a070a5015ce3dc5049cfa53b",
+    "counts": {
+      "sizeBytes": 28096727,
+      "lineCount": 854799,
+      "motionCount": 847352,
+      "extrusionMotionCount": 739494,
+      "m82Count": 2,
+      "m83Count": 0,
+      "g92ECount": 10
+    },
+    "layer_markers": 664,
+    "native": {
+      "incomplete": false,
+      "layers": 0,
+      "part_moves": 0,
+      "spatial": null,
+      "start_ended": false,
+      "support_moves": 0
+    }
+  },
+  {
+    "model": "amazing_palm_shell",
+    "slicer": "orca",
+    "version": "2.4.2",
+    "sha256": "bb5e8d07ee1866dda05b8c2b8acb0ebb89c9e67e7f5fb7440940256269f892ec",
+    "counts": {
+      "sizeBytes": 38231796,
+      "lineCount": 1342898,
+      "motionCount": 749336,
+      "extrusionMotionCount": 597452,
+      "m82Count": 0,
+      "m83Count": 2,
+      "g92ECount": 666
+    },
+    "layer_markers": 664,
+    "native": {
+      "incomplete": false,
+      "layers": 0,
+      "part_moves": 0,
+      "spatial": null,
+      "start_ended": false,
+      "support_moves": 0
+    }
+  },
+  {
+    "model": "so_arm_springy_trigger",
+    "slicer": "prusa",
+    "version": "2.9.6",
+    "sha256": "a6c5036d66757accd98d4f78d7f46dbdada7ab7f0dda05043d0eb05dac16748f",
+    "counts": {
+      "sizeBytes": 4206111,
+      "lineCount": 163957,
+      "motionCount": 119648,
+      "extrusionMotionCount": 100866,
+      "m82Count": 0,
+      "m83Count": 2,
+      "g92ECount": 365
+    },
+    "layer_markers": 364,
+    "native": {
+      "incomplete": false,
+      "layers": 0,
+      "part_moves": 0,
+      "spatial": null,
+      "start_ended": false,
+      "support_moves": 0
+    }
+  },
+  {
+    "model": "so_arm_springy_trigger",
+    "slicer": "cura",
+    "version": "5.13.0",
+    "sha256": "4cbdeaf103833c9958e48931a10527bff34ab2fb983b0bf34e6e4b0924c24630",
+    "counts": {
+      "sizeBytes": 7108858,
+      "lineCount": 220870,
+      "motionCount": 217730,
+      "extrusionMotionCount": 181936,
+      "m82Count": 2,
+      "m83Count": 0,
+      "g92ECount": 6
+    },
+    "layer_markers": 299,
+    "native": {
+      "incomplete": false,
+      "layers": 0,
+      "part_moves": 0,
+      "spatial": null,
+      "start_ended": false,
+      "support_moves": 0
+    }
+  },
+  {
+    "model": "so_arm_springy_trigger",
+    "slicer": "orca",
+    "version": "2.4.2",
+    "sha256": "2a303d43be49dab756f847f8e82c4a76b50e64839b54d5daf001571324ce42fb",
+    "counts": {
+      "sizeBytes": 5326038,
+      "lineCount": 196862,
+      "motionCount": 131370,
+      "extrusionMotionCount": 112921,
+      "m82Count": 0,
+      "m83Count": 2,
+      "g92ECount": 301
+    },
+    "layer_markers": 299,
+    "native": {
+      "incomplete": false,
+      "layers": 0,
+      "part_moves": 0,
+      "spatial": null,
+      "start_ended": false,
+      "support_moves": 0
+    }
+  },
+  {
+    "model": "aloha_gripper_jaw",
+    "slicer": "prusa",
+    "version": "2.9.6",
+    "sha256": "56b450a093fedc21510b8d81ed172a9a3198a8f46e39af3d04bcc1b8713c4184",
+    "counts": {
+      "sizeBytes": 10109964,
+      "lineCount": 396729,
+      "motionCount": 292395,
+      "extrusionMotionCount": 244836,
+      "m82Count": 0,
+      "m83Count": 2,
+      "g92ECount": 650
+    },
+    "layer_markers": 649,
+    "native": {
+      "incomplete": false,
+      "layers": 0,
+      "part_moves": 0,
+      "spatial": null,
+      "start_ended": false,
+      "support_moves": 0
+    }
+  },
+  {
+    "model": "aloha_gripper_jaw",
+    "slicer": "cura",
+    "version": "5.13.0",
+    "sha256": "f1d19ba2cbe27b537e7cd81a6cca01747a772d02d2ad39704ec9f63cb4806d16",
+    "counts": {
+      "sizeBytes": 16400397,
+      "lineCount": 505487,
+      "motionCount": 501122,
+      "extrusionMotionCount": 432641,
+      "m82Count": 2,
+      "m83Count": 0,
+      "g92ECount": 6
+    },
+    "layer_markers": 479,
+    "native": {
+      "incomplete": false,
+      "layers": 0,
+      "part_moves": 0,
+      "spatial": null,
+      "start_ended": false,
+      "support_moves": 0
+    }
+  },
+  {
+    "model": "aloha_gripper_jaw",
+    "slicer": "orca",
+    "version": "2.4.2",
+    "sha256": "6904a1090270912e2bac43b7fb4b3485a57d0e47d6ad5517deda53da1e115848",
+    "counts": {
+      "sizeBytes": 10685878,
+      "lineCount": 398918,
+      "motionCount": 269532,
+      "extrusionMotionCount": 222732,
+      "m82Count": 0,
+      "m83Count": 2,
+      "g92ECount": 481
+    },
+    "layer_markers": 479,
+    "native": {
+      "incomplete": false,
+      "layers": 0,
+      "part_moves": 0,
+      "spatial": null,
+      "start_ended": false,
+      "support_moves": 0
+    }
+  },
+  {
+    "model": "moveo_fan_module",
+    "slicer": "prusa",
+    "version": "2.9.6",
+    "sha256": "4dd18c991d5df1cc52a0f88421ab1f7d921b5902bd40a737a434df1e3db267ec",
+    "counts": {
+      "sizeBytes": 35311336,
+      "lineCount": 1118322,
+      "motionCount": 520933,
+      "extrusionMotionCount": 435098,
+      "m82Count": 0,
+      "m83Count": 2,
+      "g92ECount": 919
+    },
+    "layer_markers": 918,
+    "native": {
+      "incomplete": false,
+      "layers": 0,
+      "part_moves": 0,
+      "spatial": null,
+      "start_ended": false,
+      "support_moves": 0
+    }
+  },
+  {
+    "model": "moveo_fan_module",
+    "slicer": "cura",
+    "version": "5.13.0",
+    "sha256": "a730d801a41d8b3d487c4a5da02507d08dc1d122219aa2d24739a4608e2441b7",
+    "counts": {
+      "sizeBytes": 30575358,
+      "lineCount": 958222,
+      "motionCount": 941595,
+      "extrusionMotionCount": 787059,
+      "m82Count": 2,
+      "m83Count": 0,
+      "g92ECount": 8
+    },
+    "layer_markers": 879,
+    "native": {
+      "incomplete": false,
+      "layers": 0,
+      "part_moves": 0,
+      "spatial": null,
+      "start_ended": false,
+      "support_moves": 0
+    }
+  },
+  {
+    "model": "moveo_fan_module",
+    "slicer": "orca",
+    "version": "2.4.2",
+    "sha256": "0d20c0ee21425346957c9d6864b4faef684124052d2a7d41265478f6e126c7a8",
+    "counts": {
+      "sizeBytes": 18523529,
+      "lineCount": 649958,
+      "motionCount": 352486,
+      "extrusionMotionCount": 267258,
+      "m82Count": 0,
+      "m83Count": 2,
+      "g92ECount": 881
+    },
+    "layer_markers": 879,
+    "native": {
+      "incomplete": false,
+      "layers": 0,
+      "part_moves": 0,
+      "spatial": null,
+      "start_ended": false,
+      "support_moves": 0
+    }
+  },
+  {
+    "model": "moveo_articulation",
+    "slicer": "prusa",
+    "version": "2.9.6",
+    "sha256": "f9a32df29c0beda9f134ea6009a2ca897752136682b34f7b767026d47079f307",
+    "counts": {
+      "sizeBytes": 92320240,
+      "lineCount": 2936135,
+      "motionCount": 2028677,
+      "extrusionMotionCount": 1954691,
+      "m82Count": 0,
+      "m83Count": 2,
+      "g92ECount": 804
+    },
+    "layer_markers": 803,
+    "native": {
+      "incomplete": false,
+      "layers": 0,
+      "part_moves": 0,
+      "spatial": null,
+      "start_ended": false,
+      "support_moves": 0
+    }
+  },
+  {
+    "model": "moveo_articulation",
+    "slicer": "cura",
+    "version": "5.13.0",
+    "sha256": "9029cedf891325c022e01de363ef14c5fdba685c7d1391ba120674f61e854346",
+    "counts": {
+      "sizeBytes": 35804010,
+      "lineCount": 1102752,
+      "motionCount": 1094047,
+      "extrusionMotionCount": 962439,
+      "m82Count": 2,
+      "m83Count": 0,
+      "g92ECount": 9
+    },
+    "layer_markers": 752,
+    "native": {
+      "incomplete": false,
+      "layers": 0,
+      "part_moves": 0,
+      "spatial": null,
+      "start_ended": false,
+      "support_moves": 0
+    }
+  },
+  {
+    "model": "moveo_articulation",
+    "slicer": "orca",
+    "version": "2.4.2",
+    "sha256": "eac7e688578c3f00a2b4f37a6b94aebc948ce38d1aebc99a81efeb73b1561cfd",
+    "counts": {
+      "sizeBytes": 43745864,
+      "lineCount": 1420044,
+      "motionCount": 772117,
+      "extrusionMotionCount": 647391,
+      "m82Count": 0,
+      "m83Count": 2,
+      "g92ECount": 754
+    },
+    "layer_markers": 752,
+    "native": {
+      "incomplete": false,
+      "layers": 0,
+      "part_moves": 0,
+      "spatial": null,
+      "start_ended": false,
+      "support_moves": 0
+    }
+  }
+]

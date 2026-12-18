@@ -1,0 +1,1281 @@
+[
+  {
+    "model": "rackstack_evaluation",
+    "slicer": "prusa",
+    "sha256": "275e51c0f9dfa2ee3c887524105f029361f311ce4fdaf7461c8c9711f8b0f9c1",
+    "has_width_tag": true,
+    "first_large_m83_arc": {
+      "byte_offset": 2925174,
+      "radius_mm": 1294.90845
+    },
+    "layer_markers": 286,
+    "translated": {
+      "incomplete": false,
+      "layers": 286,
+      "part_moves": 100563,
+      "spatial": null,
+      "start_ended": true,
+      "support_moves": 1724
+    }
+  },
+  {
+    "model": "rackstack_evaluation",
+    "slicer": "cura",
+    "sha256": "3914d170075981ee6deff62ef305113306a00c55ed8a6d8b94f235a54bcacf70",
+    "has_width_tag": false,
+    "first_large_m83_arc": null,
+    "layer_markers": 249,
+    "translated": {
+      "incomplete": false,
+      "layers": 249,
+      "part_moves": 203272,
+      "spatial": null,
+      "start_ended": true,
+      "support_moves": 17734
+    }
+  },
+  {
+    "model": "rackstack_evaluation",
+    "slicer": "orca",
+    "sha256": "8d94f8f69c1512944b93a35eac0ae6a810cf7c8c5664da4785d4c6b42daa3eae",
+    "has_width_tag": true,
+    "first_large_m83_arc": {
+      "byte_offset": 722088,
+      "radius_mm": 1055.719089
+    },
+    "layer_markers": 249,
+    "translated": {
+      "incomplete": false,
+      "layers": 249,
+      "part_moves": 90614,
+      "spatial": null,
+      "start_ended": true,
+      "support_moves": 12683
+    }
+  },
+  {
+    "model": "autodesk_fdm",
+    "slicer": "prusa",
+    "sha256": "2562e8a8b908f0c6594d6c30f338ec32df5d41b9143eafa63cb30b8067433baa",
+    "has_width_tag": true,
+    "first_large_m83_arc": null,
+    "layer_markers": 1106,
+    "translated": {
+      "incomplete": false,
+      "layers": 1106,
+      "part_moves": 537925,
+      "spatial": {
+        "first_layer_contact_mm2": 1907.138888888889,
+        "first_layer_islands": 6,
+        "first_unsupported_layer": null,
+        "islands_without_brim": null,
+        "model_bounds_mm": [
+          [
+            142.5000005,
+            217.4999995
+          ],
+          [
+            144.9961459374505,
+            214.9999995
+          ]
+        ],
+        "model_size_mm": [
+          74.999999,
+          70.0038535625495,
+          92.0
+        ],
+        "objects": [],
+        "smallest_island_mm2": 24.36111111111111,
+        "unsupported_islands": null
+      },
+      "start_ended": true,
+      "support_moves": 25080
+    }
+  },
+  {
+    "model": "autodesk_fdm",
+    "slicer": "cura",
+    "sha256": "41feaf28aa0e35e1c502177b281c2a2949b05f7f236ad89466bcedcc5bfe008a",
+    "has_width_tag": false,
+    "first_large_m83_arc": null,
+    "layer_markers": 919,
+    "translated": {
+      "incomplete": false,
+      "layers": 919,
+      "part_moves": 700741,
+      "spatial": null,
+      "start_ended": true,
+      "support_moves": 80138
+    }
+  },
+  {
+    "model": "autodesk_fdm",
+    "slicer": "orca",
+    "sha256": "18b9779742f9d8e070fbc5c21fd6a474d33fb86dd5a1d4bab40af8573107d30d",
+    "has_width_tag": true,
+    "first_large_m83_arc": {
+      "byte_offset": 249191,
+      "radius_mm": 1064.038125
+    },
+    "layer_markers": 919,
+    "translated": {
+      "incomplete": false,
+      "layers": 919,
+      "part_moves": 597455,
+      "spatial": null,
+      "start_ended": true,
+      "support_moves": 253272
+    }
+  },
+  {
+    "model": "benchy",
+    "slicer": "prusa",
+    "sha256": "291a6eeda17b1b383989fa63a798afa8cd72824fec4c03ac241f1d37885bc8e8",
+    "has_width_tag": true,
+    "first_large_m83_arc": null,
+    "layer_markers": 565,
+    "translated": {
+      "incomplete": false,
+      "layers": 565,
+      "part_moves": 295496,
+      "spatial": {
+        "first_layer_contact_mm2": 407.6388888888889,
+        "first_layer_islands": 2,
+        "first_unsupported_layer": null,
+        "islands_without_brim": null,
+        "model_bounds_mm": [
+          [
+            149.99900050000002,
+            209.98899949999998
+          ],
+          [
+            164.49800050000002,
+            195.50199949999998
+          ]
+        ],
+        "model_size_mm": [
+          59.989998999999955,
+          31.003998999999965,
+          48.0
+        ],
+        "objects": [],
+        "smallest_island_mm2": 8.36111111111111,
+        "unsupported_islands": null
+      },
+      "start_ended": true,
+      "support_moves": 13556
+    }
+  },
+  {
+    "model": "benchy",
+    "slicer": "cura",
+    "sha256": "de49782ba51264b923161542e3b554ae929cf958a504413d8ba1d93d15023435",
+    "has_width_tag": false,
+    "first_large_m83_arc": null,
+    "layer_markers": 479,
+    "translated": {
+      "incomplete": false,
+      "layers": 479,
+      "part_moves": 277027,
+      "spatial": null,
+      "start_ended": true,
+      "support_moves": 53958
+    }
+  },
+  {
+    "model": "benchy",
+    "slicer": "orca",
+    "sha256": "5407487be442fa5d8e1068db5c6cf3f55c282593f2553739eaef16aa667dab95",
+    "has_width_tag": true,
+    "first_large_m83_arc": {
+      "byte_offset": 338163,
+      "radius_mm": 1276.29414
+    },
+    "layer_markers": 479,
+    "translated": {
+      "incomplete": false,
+      "layers": 479,
+      "part_moves": 245666,
+      "spatial": null,
+      "start_ended": true,
+      "support_moves": 76826
+    }
+  },
+  {
+    "model": "nist_am",
+    "slicer": "prusa",
+    "sha256": "35bc3702a4aace7a1cc2eb81c7ab91fe54157414d89aae3a2ff63e3ad4b711f3",
+    "has_width_tag": true,
+    "first_large_m83_arc": null,
+    "layer_markers": 169,
+    "translated": {
+      "incomplete": false,
+      "layers": 169,
+      "part_moves": 3108367,
+      "spatial": null,
+      "start_ended": true,
+      "support_moves": 0
+    }
+  },
+  {
+    "model": "nist_am",
+    "slicer": "cura",
+    "sha256": "87277fa00a156081c02992b0da326242f94eb630a1f182e4da6d462c0b9ac875",
+    "has_width_tag": false,
+    "first_large_m83_arc": null,
+    "layer_markers": 169,
+    "translated": {
+      "incomplete": false,
+      "layers": 169,
+      "part_moves": 1079426,
+      "spatial": null,
+      "start_ended": true,
+      "support_moves": 4623
+    }
+  },
+  {
+    "model": "nist_am",
+    "slicer": "orca",
+    "sha256": "a7bdf1b3475b068db9aa862464d0d325a7be7c2309193c603401e068a1c5db50",
+    "has_width_tag": true,
+    "first_large_m83_arc": {
+      "byte_offset": 9487684,
+      "radius_mm": 1347.210197
+    },
+    "layer_markers": 169,
+    "translated": {
+      "incomplete": false,
+      "layers": 169,
+      "part_moves": 820559,
+      "spatial": null,
+      "start_ended": true,
+      "support_moves": 4912
+    }
+  },
+  {
+    "model": "rackstack_hinge",
+    "slicer": "prusa",
+    "sha256": "3961ee85ee32938b17151ddd37e2ed800b89801b185b5ace76f48ff3b18e8761",
+    "has_width_tag": true,
+    "first_large_m83_arc": null,
+    "layer_markers": 34,
+    "translated": {
+      "incomplete": false,
+      "layers": 34,
+      "part_moves": 6541,
+      "spatial": {
+        "first_layer_contact_mm2": 101.88888888888889,
+        "first_layer_islands": 1,
+        "first_unsupported_layer": null,
+        "islands_without_brim": null,
+        "model_bounds_mm": [
+          [
+            176.475211,
+            183.52486100000002
+          ],
+          [
+            170.0000005,
+            190.0203885
+          ]
+        ],
+        "model_size_mm": [
+          7.049650000000014,
+          20.020387999999997,
+          3.5
+        ],
+        "objects": [],
+        "smallest_island_mm2": 101.88888888888889,
+        "unsupported_islands": 0
+      },
+      "start_ended": true,
+      "support_moves": 0
+    }
+  },
+  {
+    "model": "rackstack_hinge",
+    "slicer": "cura",
+    "sha256": "f1a51107fda5819a776de26b6068be1e577111bb2e84eb27341592842d582c33",
+    "has_width_tag": false,
+    "first_large_m83_arc": null,
+    "layer_markers": 34,
+    "translated": {
+      "incomplete": false,
+      "layers": 34,
+      "part_moves": 6256,
+      "spatial": null,
+      "start_ended": true,
+      "support_moves": 0
+    }
+  },
+  {
+    "model": "rackstack_hinge",
+    "slicer": "orca",
+    "sha256": "d9c608650aa0a780a6a6d283107329ce9a47ee7f08b985ad4ee81ad6f53e879b",
+    "has_width_tag": true,
+    "first_large_m83_arc": null,
+    "layer_markers": 34,
+    "translated": {
+      "incomplete": false,
+      "layers": 34,
+      "part_moves": 5814,
+      "spatial": {
+        "first_layer_contact_mm2": 102.19444444444444,
+        "first_layer_islands": 1,
+        "first_unsupported_layer": null,
+        "islands_without_brim": null,
+        "model_bounds_mm": [
+          [
+            176.477316,
+            183.524158
+          ],
+          [
+            170.0000005,
+            190.023801
+          ]
+        ],
+        "model_size_mm": [
+          7.046841999999998,
+          20.023800499999993,
+          3.5
+        ],
+        "objects": [],
+        "smallest_island_mm2": 102.19444444444444,
+        "unsupported_islands": 0
+      },
+      "start_ended": true,
+      "support_moves": 0
+    }
+  },
+  {
+    "model": "aloha_servo_gear",
+    "slicer": "prusa",
+    "sha256": "7b9bd20cbd3c2a2cac9ff6a7ab4256cea716d3085e97421762159c94eae125b8",
+    "has_width_tag": true,
+    "first_large_m83_arc": null,
+    "layer_markers": 183,
+    "translated": {
+      "incomplete": false,
+      "layers": 183,
+      "part_moves": 173610,
+      "spatial": {
+        "first_layer_contact_mm2": 408.69444444444446,
+        "first_layer_islands": 1,
+        "first_unsupported_layer": null,
+        "islands_without_brim": null,
+        "model_bounds_mm": [
+          [
+            165.0060005,
+            194.9929995
+          ],
+          [
+            165.1630005,
+            194.83599949999999
+          ]
+        ],
+        "model_size_mm": [
+          29.986998999999997,
+          29.672998999999976,
+          15.0
+        ],
+        "objects": [],
+        "smallest_island_mm2": 408.69444444444446,
+        "unsupported_islands": null
+      },
+      "start_ended": true,
+      "support_moves": 994
+    }
+  },
+  {
+    "model": "aloha_servo_gear",
+    "slicer": "cura",
+    "sha256": "02b762ac8b1cc0781225774043718e902eb688e81414e9e03d49a925bfc27fa8",
+    "has_width_tag": false,
+    "first_large_m83_arc": null,
+    "layer_markers": 149,
+    "translated": {
+      "incomplete": false,
+      "layers": 149,
+      "part_moves": 209042,
+      "spatial": null,
+      "start_ended": true,
+      "support_moves": 27204
+    }
+  },
+  {
+    "model": "aloha_servo_gear",
+    "slicer": "orca",
+    "sha256": "c224bc176ea9dc9315d1371b5ace81e1ff45536ec2402337b72f08338b0b3abb",
+    "has_width_tag": true,
+    "first_large_m83_arc": {
+      "byte_offset": 1159941,
+      "radius_mm": 1193.374213
+    },
+    "layer_markers": 149,
+    "translated": {
+      "incomplete": false,
+      "layers": 149,
+      "part_moves": 156773,
+      "spatial": null,
+      "start_ended": true,
+      "support_moves": 3959
+    }
+  },
+  {
+    "model": "moveo_gripper_left",
+    "slicer": "prusa",
+    "sha256": "75d9ce07dae9231e96c46568f3a68810cdb0f665ffa05c2b5cc1bc26bed8c06b",
+    "has_width_tag": true,
+    "first_large_m83_arc": {
+      "byte_offset": 5097868,
+      "radius_mm": 1047.362068
+    },
+    "layer_markers": 283,
+    "translated": {
+      "incomplete": false,
+      "layers": 283,
+      "part_moves": 189194,
+      "spatial": null,
+      "start_ended": true,
+      "support_moves": 9946
+    }
+  },
+  {
+    "model": "moveo_gripper_left",
+    "slicer": "cura",
+    "sha256": "3d42342f1338a79c2bd13c547942173476953f3f82f7abb85a83c8d01d1f69ee",
+    "has_width_tag": false,
+    "first_large_m83_arc": null,
+    "layer_markers": 209,
+    "translated": {
+      "incomplete": false,
+      "layers": 209,
+      "part_moves": 206652,
+      "spatial": null,
+      "start_ended": true,
+      "support_moves": 74213
+    }
+  },
+  {
+    "model": "moveo_gripper_left",
+    "slicer": "orca",
+    "sha256": "0de58138c9930e47e2c57e5b5d70daacbb888c55d9388486b3f83e4a42d06af0",
+    "has_width_tag": true,
+    "first_large_m83_arc": {
+      "byte_offset": 17527,
+      "radius_mm": 1573.186866
+    },
+    "layer_markers": 209,
+    "translated": {
+      "incomplete": false,
+      "layers": 209,
+      "part_moves": 147464,
+      "spatial": null,
+      "start_ended": true,
+      "support_moves": 68532
+    }
+  },
+  {
+    "model": "nasa_wrench",
+    "slicer": "prusa",
+    "sha256": "361a609ecf6f65e0baae7425842358e32cabb091f9241f87f55c4a76ae79c335",
+    "has_width_tag": true,
+    "first_large_m83_arc": null,
+    "layer_markers": 279,
+    "translated": {
+      "incomplete": false,
+      "layers": 279,
+      "part_moves": 1140652,
+      "spatial": null,
+      "start_ended": true,
+      "support_moves": 6061
+    }
+  },
+  {
+    "model": "nasa_wrench",
+    "slicer": "cura",
+    "sha256": "2acbc0e0f464c5810243178b040826af43baf29f42ec5387daaaa2770c283ab2",
+    "has_width_tag": false,
+    "first_large_m83_arc": null,
+    "layer_markers": 259,
+    "translated": {
+      "incomplete": false,
+      "layers": 259,
+      "part_moves": 443032,
+      "spatial": null,
+      "start_ended": true,
+      "support_moves": 2278
+    }
+  },
+  {
+    "model": "nasa_wrench",
+    "slicer": "orca",
+    "sha256": "98a57b6570f79813e8a63d1b56f203423b34431a4c84884439dee48dedb4184b",
+    "has_width_tag": true,
+    "first_large_m83_arc": {
+      "byte_offset": 16113,
+      "radius_mm": 1539.342741
+    },
+    "layer_markers": 259,
+    "translated": {
+      "incomplete": false,
+      "layers": 259,
+      "part_moves": 348809,
+      "spatial": null,
+      "start_ended": true,
+      "support_moves": 18789
+    }
+  },
+  {
+    "model": "rackstack_main_rail",
+    "slicer": "prusa",
+    "sha256": "d86a8a06ccb78f79e77c174052f9799d257e7a18ee42cb3487693aebddc62efb",
+    "has_width_tag": true,
+    "first_large_m83_arc": null,
+    "layer_markers": 119,
+    "translated": {
+      "incomplete": false,
+      "layers": 119,
+      "part_moves": 131333,
+      "spatial": {
+        "first_layer_contact_mm2": 3219.3333333333335,
+        "first_layer_islands": 1,
+        "first_unsupported_layer": null,
+        "islands_without_brim": null,
+        "model_bounds_mm": [
+          [
+            112.0000005,
+            247.9999995
+          ],
+          [
+            166.5000005,
+            193.4999995
+          ]
+        ],
+        "model_size_mm": [
+          135.999999,
+          26.999999000000003,
+          12.0
+        ],
+        "objects": [],
+        "smallest_island_mm2": 3219.3333333333335,
+        "unsupported_islands": null
+      },
+      "start_ended": true,
+      "support_moves": 6
+    }
+  },
+  {
+    "model": "rackstack_main_rail",
+    "slicer": "cura",
+    "sha256": "686a315c8136066feccca5b6de04e731a94a9eb4599ea844283b3f14caa7c96d",
+    "has_width_tag": false,
+    "first_large_m83_arc": null,
+    "layer_markers": 119,
+    "translated": {
+      "incomplete": false,
+      "layers": 119,
+      "part_moves": 186793,
+      "spatial": null,
+      "start_ended": true,
+      "support_moves": 2813
+    }
+  },
+  {
+    "model": "rackstack_main_rail",
+    "slicer": "orca",
+    "sha256": "bc8edcd52c1ba12140f217837ca9f33b144fa9f66686c82eef9690152e43bf0a",
+    "has_width_tag": true,
+    "first_large_m83_arc": {
+      "byte_offset": 1807630,
+      "radius_mm": 1839.092345
+    },
+    "layer_markers": 119,
+    "translated": {
+      "incomplete": false,
+      "layers": 119,
+      "part_moves": 147621,
+      "spatial": null,
+      "start_ended": true,
+      "support_moves": 5859
+    }
+  },
+  {
+    "model": "electronics_enclosure",
+    "slicer": "prusa",
+    "sha256": "887a00b89e5f3acd8b48e30d43ce59b9e56c37640cc969c70bd9b895144b8a63",
+    "has_width_tag": true,
+    "first_large_m83_arc": null,
+    "layer_markers": 301,
+    "translated": {
+      "incomplete": false,
+      "layers": 301,
+      "part_moves": 39974,
+      "spatial": {
+        "first_layer_contact_mm2": 2334.3611111111113,
+        "first_layer_islands": 3,
+        "first_unsupported_layer": null,
+        "islands_without_brim": null,
+        "model_bounds_mm": [
+          [
+            131.8000005,
+            228.1999995
+          ],
+          [
+            141.8000005,
+            218.1999995
+          ]
+        ],
+        "model_size_mm": [
+          96.39999899999998,
+          76.39999899999998,
+          30.2
+        ],
+        "objects": [],
+        "smallest_island_mm2": 171.08333333333334,
+        "unsupported_islands": null
+      },
+      "start_ended": true,
+      "support_moves": 88
+    }
+  },
+  {
+    "model": "electronics_enclosure",
+    "slicer": "cura",
+    "sha256": "ae368207abda2e96d866899b2d0caac5049099fa4ae83a8e47f169bc0c068fe2",
+    "has_width_tag": false,
+    "first_large_m83_arc": null,
+    "layer_markers": 301,
+    "translated": {
+      "incomplete": false,
+      "layers": 301,
+      "part_moves": 33622,
+      "spatial": null,
+      "start_ended": true,
+      "support_moves": 3828
+    }
+  },
+  {
+    "model": "electronics_enclosure",
+    "slicer": "orca",
+    "sha256": "2fd9aa9d139ca64f55344e001813a52e7481f9459cd759b8ffdc0a32b360576d",
+    "has_width_tag": true,
+    "first_large_m83_arc": null,
+    "layer_markers": 301,
+    "translated": {
+      "incomplete": false,
+      "layers": 301,
+      "part_moves": 38657,
+      "spatial": {
+        "first_layer_contact_mm2": 2336.0555555555557,
+        "first_layer_islands": 3,
+        "first_unsupported_layer": null,
+        "islands_without_brim": null,
+        "model_bounds_mm": [
+          [
+            131.8000005,
+            228.1999995
+          ],
+          [
+            141.8000005,
+            218.1999995
+          ]
+        ],
+        "model_size_mm": [
+          96.39999899999998,
+          76.39999899999998,
+          30.2
+        ],
+        "objects": [],
+        "smallest_island_mm2": 171.05555555555554,
+        "unsupported_islands": null
+      },
+      "start_ended": true,
+      "support_moves": 1688
+    }
+  },
+  {
+    "model": "rackstack_side_wall",
+    "slicer": "prusa",
+    "sha256": "1c1f95e0a24504c2de1a798d391371505b0e87324bd152419f603f03666a374a",
+    "has_width_tag": true,
+    "first_large_m83_arc": null,
+    "layer_markers": 1307,
+    "translated": {
+      "incomplete": false,
+      "layers": 1307,
+      "part_moves": 636634,
+      "spatial": null,
+      "start_ended": true,
+      "support_moves": 259
+    }
+  },
+  {
+    "model": "rackstack_side_wall",
+    "slicer": "cura",
+    "sha256": "19ee46896b256dc16125182457ffd94bbbaff0b2313010a1f9fe894f76ca32e7",
+    "has_width_tag": false,
+    "first_large_m83_arc": null,
+    "layer_markers": 1283,
+    "translated": {
+      "incomplete": false,
+      "layers": 1283,
+      "part_moves": 530184,
+      "spatial": null,
+      "start_ended": true,
+      "support_moves": 45140
+    }
+  },
+  {
+    "model": "rackstack_side_wall",
+    "slicer": "orca",
+    "sha256": "4040f5181e4fc41a84c771d33a8cce6069db30dd26ab262cd4526c3c7fdeba3b",
+    "has_width_tag": true,
+    "first_large_m83_arc": {
+      "byte_offset": 641843,
+      "radius_mm": 1484.047919
+    },
+    "layer_markers": 1283,
+    "translated": {
+      "incomplete": false,
+      "layers": 1283,
+      "part_moves": 729918,
+      "spatial": null,
+      "start_ended": true,
+      "support_moves": 462029
+    }
+  },
+  {
+    "model": "moveo_electronics_box",
+    "slicer": "prusa",
+    "sha256": "19f1b8fb12dc9ae56bacbeb6b2b4b65445ae902f54cd3ae3e2d2aaa1d23346c2",
+    "has_width_tag": true,
+    "first_large_m83_arc": null,
+    "layer_markers": 1274,
+    "translated": {
+      "incomplete": false,
+      "layers": 1274,
+      "part_moves": 7673571,
+      "spatial": null,
+      "start_ended": true,
+      "support_moves": 50710
+    }
+  },
+  {
+    "model": "moveo_electronics_box",
+    "slicer": "cura",
+    "sha256": "17577e697b6269cdac46af879500e8caf683e8c29acbb5a8ac08a59656db9714",
+    "has_width_tag": false,
+    "first_large_m83_arc": null,
+    "layer_markers": 1109,
+    "translated": {
+      "incomplete": false,
+      "layers": 1109,
+      "part_moves": 2802539,
+      "spatial": null,
+      "start_ended": true,
+      "support_moves": 270673
+    }
+  },
+  {
+    "model": "moveo_electronics_box",
+    "slicer": "orca",
+    "sha256": "f83849afc29bd7e3b12e024a1d59d5540c90fc7872b6fafd7c6897b841381436",
+    "has_width_tag": true,
+    "first_large_m83_arc": {
+      "byte_offset": 1411765,
+      "radius_mm": 1280.853286
+    },
+    "layer_markers": 1109,
+    "translated": {
+      "incomplete": false,
+      "layers": 1109,
+      "part_moves": 4552727,
+      "spatial": null,
+      "start_ended": true,
+      "support_moves": 2865389
+    }
+  },
+  {
+    "model": "amazing_distal_shell",
+    "slicer": "prusa",
+    "sha256": "5191904bcbdc1f03590a19547499ba38cd98a290bd9072f8a52b227ba9549f05",
+    "has_width_tag": true,
+    "first_large_m83_arc": null,
+    "layer_markers": 318,
+    "translated": {
+      "incomplete": false,
+      "layers": 318,
+      "part_moves": 80426,
+      "spatial": {
+        "first_layer_contact_mm2": 9.694444444444445,
+        "first_layer_islands": 1,
+        "first_unsupported_layer": null,
+        "islands_without_brim": null,
+        "model_bounds_mm": [
+          [
+            169.2530005,
+            190.7469995
+          ],
+          [
+            159.865125,
+            200.136956
+          ]
+        ],
+        "model_size_mm": [
+          21.493998999999974,
+          40.27183099999999,
+          23.6
+        ],
+        "objects": [],
+        "smallest_island_mm2": 9.694444444444445,
+        "unsupported_islands": null
+      },
+      "start_ended": true,
+      "support_moves": 7812
+    }
+  },
+  {
+    "model": "amazing_distal_shell",
+    "slicer": "cura",
+    "sha256": "63de61009b7e2d68aa9e7439ee25b4560e5b96ea84b43e5443288d5d44039e00",
+    "has_width_tag": false,
+    "first_large_m83_arc": null,
+    "layer_markers": 236,
+    "translated": {
+      "incomplete": false,
+      "layers": 236,
+      "part_moves": 95406,
+      "spatial": null,
+      "start_ended": true,
+      "support_moves": 35894
+    }
+  },
+  {
+    "model": "amazing_distal_shell",
+    "slicer": "orca",
+    "sha256": "303f576debc357c10fedf1be288dcdaf42d190ad308180f33334f5221a86926b",
+    "has_width_tag": true,
+    "first_large_m83_arc": {
+      "byte_offset": 666001,
+      "radius_mm": 1021.897015
+    },
+    "layer_markers": 235,
+    "translated": {
+      "incomplete": false,
+      "layers": 235,
+      "part_moves": 99177,
+      "spatial": null,
+      "start_ended": true,
+      "support_moves": 36589
+    }
+  },
+  {
+    "model": "aloha_under_arm",
+    "slicer": "prusa",
+    "sha256": "6d031bb2ef278f00bbcbbc528a143510b5bb004ae77338d8843e53f4591ccfad",
+    "has_width_tag": true,
+    "first_large_m83_arc": null,
+    "layer_markers": 795,
+    "translated": {
+      "incomplete": false,
+      "layers": 795,
+      "part_moves": 728473,
+      "spatial": null,
+      "start_ended": true,
+      "support_moves": 15616
+    }
+  },
+  {
+    "model": "aloha_under_arm",
+    "slicer": "cura",
+    "sha256": "f56d1a3712382457f34a52db70611633af1f0ba851912f7d6359dc1fec9dafa1",
+    "has_width_tag": false,
+    "first_large_m83_arc": null,
+    "layer_markers": 643,
+    "translated": {
+      "incomplete": false,
+      "layers": 643,
+      "part_moves": 1162866,
+      "spatial": null,
+      "start_ended": true,
+      "support_moves": 106959
+    }
+  },
+  {
+    "model": "aloha_under_arm",
+    "slicer": "orca",
+    "sha256": "b2d3150a988158ee1447d9eb74d97ab5530d73d97ddf8e92316dd6f5e950a69c",
+    "has_width_tag": true,
+    "first_large_m83_arc": {
+      "byte_offset": 6264,
+      "radius_mm": 1324.230443
+    },
+    "layer_markers": 643,
+    "translated": {
+      "incomplete": false,
+      "layers": 643,
+      "part_moves": 620673,
+      "spatial": null,
+      "start_ended": true,
+      "support_moves": 339246
+    }
+  },
+  {
+    "model": "amazing_top_shell",
+    "slicer": "prusa",
+    "sha256": "0096af7d57a154eb497f577feb0cd8e82142f7689d185473c81e9f2cb9c8c557",
+    "has_width_tag": true,
+    "first_large_m83_arc": {
+      "byte_offset": 1601933,
+      "radius_mm": 1119.079211
+    },
+    "layer_markers": 403,
+    "translated": {
+      "incomplete": false,
+      "layers": 403,
+      "part_moves": 346215,
+      "spatial": null,
+      "start_ended": true,
+      "support_moves": 46973
+    }
+  },
+  {
+    "model": "amazing_top_shell",
+    "slicer": "cura",
+    "sha256": "0d884368a3ca2dc52e41ebaf35584447342f4b6aeeae3d8004ba1bf27b808e54",
+    "has_width_tag": false,
+    "first_large_m83_arc": null,
+    "layer_markers": 283,
+    "translated": {
+      "incomplete": false,
+      "layers": 283,
+      "part_moves": 327357,
+      "spatial": null,
+      "start_ended": true,
+      "support_moves": 127050
+    }
+  },
+  {
+    "model": "amazing_top_shell",
+    "slicer": "orca",
+    "sha256": "bdb6e70216a4259c3d239da794b0be0adcbb2d0080d65dbdb9cac9c3355fcbad",
+    "has_width_tag": true,
+    "first_large_m83_arc": {
+      "byte_offset": 235474,
+      "radius_mm": 1325.687151
+    },
+    "layer_markers": 283,
+    "translated": {
+      "incomplete": false,
+      "layers": 283,
+      "part_moves": 724674,
+      "spatial": null,
+      "start_ended": true,
+      "support_moves": 495927
+    }
+  },
+  {
+    "model": "amazing_palm_shell",
+    "slicer": "prusa",
+    "sha256": "36a0f50fa35bf3dbb17403abd0f07bebd43a4d37048f7327dba954f01fc1491e",
+    "has_width_tag": true,
+    "first_large_m83_arc": {
+      "byte_offset": 20691249,
+      "radius_mm": 1510.006854
+    },
+    "layer_markers": 939,
+    "translated": {
+      "incomplete": false,
+      "layers": 939,
+      "part_moves": 538876,
+      "spatial": null,
+      "start_ended": true,
+      "support_moves": 80343
+    }
+  },
+  {
+    "model": "amazing_palm_shell",
+    "slicer": "cura",
+    "sha256": "c94422d09cf50e04ab7f246b0297b67159f233b3a070a5015ce3dc5049cfa53b",
+    "has_width_tag": false,
+    "first_large_m83_arc": null,
+    "layer_markers": 664,
+    "translated": {
+      "incomplete": false,
+      "layers": 664,
+      "part_moves": 723317,
+      "spatial": null,
+      "start_ended": true,
+      "support_moves": 400769
+    }
+  },
+  {
+    "model": "amazing_palm_shell",
+    "slicer": "orca",
+    "sha256": "bb5e8d07ee1866dda05b8c2b8acb0ebb89c9e67e7f5fb7440940256269f892ec",
+    "has_width_tag": true,
+    "first_large_m83_arc": {
+      "byte_offset": 240542,
+      "radius_mm": 1526.792412
+    },
+    "layer_markers": 664,
+    "translated": {
+      "incomplete": false,
+      "layers": 664,
+      "part_moves": 830641,
+      "spatial": null,
+      "start_ended": true,
+      "support_moves": 511238
+    }
+  },
+  {
+    "model": "so_arm_springy_trigger",
+    "slicer": "prusa",
+    "sha256": "a6c5036d66757accd98d4f78d7f46dbdada7ab7f0dda05043d0eb05dac16748f",
+    "has_width_tag": true,
+    "first_large_m83_arc": null,
+    "layer_markers": 364,
+    "translated": {
+      "incomplete": false,
+      "layers": 364,
+      "part_moves": 107414,
+      "spatial": {
+        "first_layer_contact_mm2": 299.80555555555554,
+        "first_layer_islands": 2,
+        "first_unsupported_layer": null,
+        "islands_without_brim": null,
+        "model_bounds_mm": [
+          [
+            156.6190005,
+            203.2719995
+          ],
+          [
+            142.9420005,
+            217.05499949999998
+          ]
+        ],
+        "model_size_mm": [
+          46.652998999999994,
+          74.11299899999997,
+          30.0
+        ],
+        "objects": [],
+        "smallest_island_mm2": 69.61111111111111,
+        "unsupported_islands": null
+      },
+      "start_ended": true,
+      "support_moves": 5840
+    }
+  },
+  {
+    "model": "so_arm_springy_trigger",
+    "slicer": "cura",
+    "sha256": "4cbdeaf103833c9958e48931a10527bff34ab2fb983b0bf34e6e4b0924c24630",
+    "has_width_tag": false,
+    "first_large_m83_arc": null,
+    "layer_markers": 299,
+    "translated": {
+      "incomplete": false,
+      "layers": 299,
+      "part_moves": 179783,
+      "spatial": null,
+      "start_ended": true,
+      "support_moves": 35350
+    }
+  },
+  {
+    "model": "so_arm_springy_trigger",
+    "slicer": "orca",
+    "sha256": "2a303d43be49dab756f847f8e82c4a76b50e64839b54d5daf001571324ce42fb",
+    "has_width_tag": true,
+    "first_large_m83_arc": {
+      "byte_offset": 96551,
+      "radius_mm": 1280.944887
+    },
+    "layer_markers": 299,
+    "translated": {
+      "incomplete": false,
+      "layers": 299,
+      "part_moves": 123845,
+      "spatial": null,
+      "start_ended": true,
+      "support_moves": 35891
+    }
+  },
+  {
+    "model": "aloha_gripper_jaw",
+    "slicer": "prusa",
+    "sha256": "56b450a093fedc21510b8d81ed172a9a3198a8f46e39af3d04bcc1b8713c4184",
+    "has_width_tag": true,
+    "first_large_m83_arc": null,
+    "layer_markers": 649,
+    "translated": {
+      "incomplete": false,
+      "layers": 649,
+      "part_moves": 259046,
+      "spatial": {
+        "first_layer_contact_mm2": 136.77777777777777,
+        "first_layer_islands": 1,
+        "first_unsupported_layer": null,
+        "islands_without_brim": null,
+        "model_bounds_mm": [
+          [
+            168.84401626979405,
+            191.1459995
+          ],
+          [
+            134.01100050000002,
+            225.9939995
+          ]
+        ],
+        "model_size_mm": [
+          22.301983230205934,
+          91.98299899999998,
+          48.0
+        ],
+        "objects": [],
+        "smallest_island_mm2": 136.77777777777777,
+        "unsupported_islands": null
+      },
+      "start_ended": true,
+      "support_moves": 11485
+    }
+  },
+  {
+    "model": "aloha_gripper_jaw",
+    "slicer": "cura",
+    "sha256": "f1d19ba2cbe27b537e7cd81a6cca01747a772d02d2ad39704ec9f63cb4806d16",
+    "has_width_tag": false,
+    "first_large_m83_arc": null,
+    "layer_markers": 479,
+    "translated": {
+      "incomplete": false,
+      "layers": 479,
+      "part_moves": 422498,
+      "spatial": null,
+      "start_ended": true,
+      "support_moves": 131992
+    }
+  },
+  {
+    "model": "aloha_gripper_jaw",
+    "slicer": "orca",
+    "sha256": "6904a1090270912e2bac43b7fb4b3485a57d0e47d6ad5517deda53da1e115848",
+    "has_width_tag": true,
+    "first_large_m83_arc": {
+      "byte_offset": 1341119,
+      "radius_mm": 1257.325054
+    },
+    "layer_markers": 479,
+    "translated": {
+      "incomplete": false,
+      "layers": 479,
+      "part_moves": 247839,
+      "spatial": null,
+      "start_ended": true,
+      "support_moves": 84075
+    }
+  },
+  {
+    "model": "moveo_fan_module",
+    "slicer": "prusa",
+    "sha256": "4dd18c991d5df1cc52a0f88421ab1f7d921b5902bd40a737a434df1e3db267ec",
+    "has_width_tag": true,
+    "first_large_m83_arc": null,
+    "layer_markers": 918,
+    "translated": {
+      "incomplete": false,
+      "layers": 918,
+      "part_moves": 886208,
+      "spatial": null,
+      "start_ended": true,
+      "support_moves": 7868
+    }
+  },
+  {
+    "model": "moveo_fan_module",
+    "slicer": "cura",
+    "sha256": "a730d801a41d8b3d487c4a5da02507d08dc1d122219aa2d24739a4608e2441b7",
+    "has_width_tag": false,
+    "first_large_m83_arc": null,
+    "layer_markers": 879,
+    "translated": {
+      "incomplete": false,
+      "layers": 879,
+      "part_moves": 770946,
+      "spatial": null,
+      "start_ended": true,
+      "support_moves": 72855
+    }
+  },
+  {
+    "model": "moveo_fan_module",
+    "slicer": "orca",
+    "sha256": "0d20c0ee21425346957c9d6864b4faef684124052d2a7d41265478f6e126c7a8",
+    "has_width_tag": true,
+    "first_large_m83_arc": {
+      "byte_offset": 350238,
+      "radius_mm": 1424.572627
+    },
+    "layer_markers": 879,
+    "translated": {
+      "incomplete": false,
+      "layers": 879,
+      "part_moves": 398771,
+      "spatial": null,
+      "start_ended": true,
+      "support_moves": 174927
+    }
+  },
+  {
+    "model": "moveo_articulation",
+    "slicer": "prusa",
+    "sha256": "f9a32df29c0beda9f134ea6009a2ca897752136682b34f7b767026d47079f307",
+    "has_width_tag": true,
+    "first_large_m83_arc": null,
+    "layer_markers": 803,
+    "translated": {
+      "incomplete": false,
+      "layers": 803,
+      "part_moves": 2731428,
+      "spatial": null,
+      "start_ended": true,
+      "support_moves": 12580
+    }
+  },
+  {
+    "model": "moveo_articulation",
+    "slicer": "cura",
+    "sha256": "9029cedf891325c022e01de363ef14c5fdba685c7d1391ba120674f61e854346",
+    "has_width_tag": false,
+    "first_large_m83_arc": null,
+    "layer_markers": 752,
+    "translated": {
+      "incomplete": false,
+      "layers": 752,
+      "part_moves": 953310,
+      "spatial": null,
+      "start_ended": true,
+      "support_moves": 72204
+    }
+  },
+  {
+    "model": "moveo_articulation",
+    "slicer": "orca",
+    "sha256": "eac7e688578c3f00a2b4f37a6b94aebc948ce38d1aebc99a81efeb73b1561cfd",
+    "has_width_tag": true,
+    "first_large_m83_arc": {
+      "byte_offset": 424018,
+      "radius_mm": 1290.879054
+    },
+    "layer_markers": 752,
+    "translated": {
+      "incomplete": false,
+      "layers": 752,
+      "part_moves": 1027982,
+      "spatial": null,
+      "start_ended": true,
+      "support_moves": 427974
+    }
+  }
+]
