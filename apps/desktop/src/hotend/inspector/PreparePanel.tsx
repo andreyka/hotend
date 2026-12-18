@@ -27,8 +27,11 @@ import { S } from "../strings";
 import { useStudioUi } from "../ui";
 import { blockingMessage, prepareAdvice, sliceFailure } from "../verdict";
 import { SplitCopy } from "./SplitCopy";
+import { ToolpathDetails } from "./ToolpathDetails";
 
-export type Way = { key: string; turned: string; overhang: number; contact: number; height: number };
+export type Way = { key: string; turned: string; overhang: number; contact: number; height: number;
+  recommended: boolean; limit: string | null;
+};
 
 const AXES: [string, readonly [number, number, number]][] = [
   ["+x", [1, 0, 0]],
@@ -61,6 +64,9 @@ export function waysOf(orientation: Pick<Orientation, "candidates">): Way[] {
         overhang: number(candidate.overhang),
         contact: number(candidate.contact),
         height: number(candidate.height),
+        recommended: candidate.recommended === true && candidate.fits_reach !== false && candidate.above_preferred_height !== true,
+        limit: candidate.fits_reach === false ? S.prepare.beyondReach :
+          candidate.above_preferred_height === true ? S.prepare.beyondHeight : null,
       },
     ];
   });
@@ -104,12 +110,12 @@ function Turn({ orientation, busy }: { orientation: Orientation; busy: boolean }
             void layOut({ orientations: { [orientation.part]: value } });
           }}
         >
-          {ways.map((way, index) => (
-            <RadioRow key={way.key} value={way.key}>
+          {ways.map((way) => (
+            <RadioRow key={way.key} value={way.key} disabled={way.limit === S.prepare.beyondReach}>
               <span className="flex flex-wrap items-center gap-x-2">
                 <span className="t-ui-strong">{wayName(way)}</span>
-                {/* The list is best first: the first way is the one Hotend would take. */}
-                {index === 0 ? <Badge tone="ok">{S.prepare.recommended}</Badge> : null}
+                {way.limit ? <Badge tone="warn">{way.limit}</Badge> : null}
+                {way.recommended ? <Badge tone="ok">{S.prepare.recommended}</Badge> : null}
               </span>
               <span className="block text-app-text-2">
                 {supportWord(way.overhang)} · <span className="num whitespace-nowrap">{S.prepare.tall(`${plain(way.height, 1)} mm`)}</span>
@@ -203,6 +209,10 @@ function PlateSection() {
       <ul className="space-y-3 pt-1">
         {preparation.orientations.map((orientation) => {
           const unplaced = preparation.unplaced.filter((piece) => piece.part === orientation.part);
+          const angles = new Set(preparation.plates.find((p) => p.index === plate)?.items
+            .filter((item) => item.part === orientation.part)
+            .map((item) => item.spin_deg ?? (item.quarter_turn ? 90 : 0))
+            .filter((angle) => angle !== 0));
           return (
             <li
               key={orientation.part}
@@ -251,6 +261,9 @@ function PlateSection() {
                   />
                 </div>
               </div>
+              {[...angles].map((angle) => (
+                <p key={angle} className="t-caption num text-app-text-2">{S.prepare.spin(plain(angle, 1))}</p>
+              ))}
               {unplaced.length > 0 ? (
                 <div className="flex gap-2 py-0.5" role="alert">
                   <StatusIcon kind="problem" className="mt-px" />
@@ -398,6 +411,7 @@ function SliceSection() {
                 {summary.slicer.version ? ` ${summary.slicer.version}` : ""}
               </p>
               <div className="flex flex-col items-start gap-1 pt-1">
+                {!stale && !slicing && !standIn && summary.toolpath ? <ToolpathDetails paths={summary.toolpath} /> : null}
                 {summary.warnings
                   .filter((warning) => !quiet.has(warning.code))
                   .map((warning) =>

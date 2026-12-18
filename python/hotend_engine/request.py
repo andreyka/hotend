@@ -64,6 +64,7 @@ class Nozzle(_Open):
 
 
 class Printer(_Open):
+    preferred_height_mm: float | None = Field(default=None, gt=0, allow_inf_nan=False)
     id: str
     nozzles: tuple[Nozzle, ...] = ()
 

@@ -237,7 +237,7 @@ def test_build_volume_fails_when_no_nozzle_reaches():
 def test_build_volume_reach_comes_from_the_request():
     small = {"printer": {"id": "mini", "nozzles": [
         {"id": 0, "diameter": 0.4, "reach": {"x": [0, 100], "y": [0, 100], "z": [0, 100]}}]}}
-    result = one(fits_build_volume, Box(120, 20, 20), context=small)
+    result = one(fits_build_volume, Box(120, 30, 20), context=small)
     assert result.status == "fail"
     assert "too large for the nozzle 0 by 20.0 mm in X (reach 100 x 100 x 100 mm)" in result.message
     assert one(fits_build_volume, Box(90, 20, 20), context=small).status == "pass"
@@ -262,20 +262,20 @@ def test_build_volume_of_the_prepared_plate_keeps_the_margin_of_the_plate():
     assert result.message == ("Fits the main nozzle's reach with 2.0 mm to spare in Y beyond "
                               "the 2 mm kept free at each edge of the bed.")
     # 254 x 254 mm is inside the bare reach and on no plate, whichever way up.
-    result = prepared_volume(Box(254, 254, 5))
+    result = prepared_volume(Box(254, 254, 110))
     assert result.status == "fail" and result.severity == "error"
     assert "too large for the main nozzle whichever way up it is printed (by 2.0 mm in X as " \
            "modelled; reach 256 x 256 x 260 mm less the 2 mm kept free at each edge" in (
                result.message)
     assert not any(n["fits"] for n in result.data["nozzles"])
     # Judged as modelled, the same part is compared with the bare reach, as it always was.
-    assert one(fits_build_volume, Box(254, 254, 5)).status == "warn"
+    assert one(fits_build_volume, Box(254, 254, 110)).status == "warn"
 
 
 def test_build_volume_of_the_prepared_plate_passes_a_part_that_fits_another_way_up():
     # 258 mm is longer than the bed but stands inside the main nozzle's 260 mm of height;
     # the auxiliary nozzle has 256 mm of height, so it cannot print it at all.
-    result = prepared_volume(Box(258, 20, 20, align=BOTTOM))
+    result = prepared_volume(Box(258, 110, 110, align=BOTTOM))
     assert result.status == "warn"
     assert result.message.startswith("Fits the main nozzle's reach when printed turned onto "
                                      "its +X side with 2.0 mm to spare in Z. It is too large "
@@ -286,7 +286,7 @@ def test_build_volume_of_the_prepared_plate_passes_a_part_that_fits_another_way_
     assert result.data["orientation"]["turned"] == "onto its +X side"
     assert "as modelled it does not fit" in result.data["orientation"]["explanation"]
     # Judged as modelled it is simply too long.
-    assert one(fits_build_volume, Box(258, 20, 20, align=BOTTOM)).status == "fail"
+    assert one(fits_build_volume, Box(258, 110, 110, align=BOTTOM)).status == "fail"
 
 
 @pytest.mark.parametrize("size", [

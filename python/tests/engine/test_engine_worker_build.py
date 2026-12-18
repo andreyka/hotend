@@ -322,9 +322,9 @@ def test_too_big_is_a_check_error_with_artifacts(builds):
     assert result["error"] is None
     check = job.check("fits_build_volume", "beam")
     assert check["status"] == "fail" and check["severity"] == "error"
-    assert "300.0 x 20.0 x 20.0 mm" in check["message"]
-    assert "main nozzle by 44.0 mm in X" in check["message"]
-    assert "auxiliary nozzle by 64.5 mm in X" in check["message"]
+    assert "380.0 x 20.0 x 20.0 mm" in check["message"]
+    assert "main nozzle by 124.0 mm in X" in check["message"]
+    assert "auxiliary nozzle by 144.5 mm in X" in check["message"]
     assert all(not n["fits"] for n in check["data"]["nozzles"])
     # the model is still there to look at
     assert (job.dir / result["artifacts"]["mesh"]).is_file()

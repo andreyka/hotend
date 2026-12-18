@@ -767,7 +767,14 @@ impl Modeler {
 
     /// The calibration table of the printer in the settings.
     pub fn calibration(&self) -> Result<Calibration, ModelingError> {
-        let settings = self.settings()?;
+        self.calibration_for(&self.settings()?)
+    }
+
+    /// Read against the same settings snapshot as the plate plan.
+    pub(super) fn calibration_for(
+        &self,
+        settings: &crate::settings::Settings,
+    ) -> Result<Calibration, ModelingError> {
         settings.validate().map_err(invalid)?;
         let path = self.calibration_file(&settings.printer_id);
         let table = match std::fs::symlink_metadata(&path) {
@@ -781,7 +788,7 @@ impl Modeler {
             _ => None,
         };
         Ok(Calibration {
-            printer_id: settings.printer_id,
+            printer_id: settings.printer_id.clone(),
             table,
         })
     }

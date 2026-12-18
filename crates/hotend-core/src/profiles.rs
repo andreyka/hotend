@@ -241,6 +241,11 @@ impl PrinterProfile {
     /// every nozzle `nozzle_mm` wide ([`fitted_nozzle_diameter`]).
     pub fn engine_context(&self, nozzle_mm: f64) -> PrinterContext {
         PrinterContext {
+            preferred_height_mm: printer_layer_profile(&self.id).and_then(|profile| {
+                profile
+                    .start_routine()
+                    .map(|routine| routine.clear_up_to_mm)
+            }),
             id: self.id.clone(),
             nozzles: self
                 .nozzles

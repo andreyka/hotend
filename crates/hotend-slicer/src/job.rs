@@ -95,6 +95,9 @@ pub struct Extent {
 /// `None` (JSON `null`) and has a warning; it is never estimated.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SliceResult {
+    /// Advisory, derived from the same sliced file that passed settings verification.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub toolpath: Option<hotend_core::slicer::ToolpathAssessment>,
     /// Always `ok`: a slice that failed is an error, not a result.
     pub status: String,
     /// The sliced file, relative to the job folder.

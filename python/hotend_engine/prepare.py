@@ -34,8 +34,8 @@ it cannot print: nothing flat on the bed, or the part does not fit the nozzle's 
 way. Then the best-scoring candidate is used and the sentence says so. The weights are
 general FDM practice, not measurements.
 
-**Fitting the reach** is one rule, `reach_spare`: a piece fits when its footprint, as it lies
-or a quarter turn about Z further, is inside the X and Y reach less `margin` on each side,
+**Fitting the reach** is one rule, `bed_turn`: a piece fits when its footprint, after
+rotation about Z, is inside the X and Y reach less `margin` on each side,
 and its height is inside the Z reach. Only candidates that fit are scored against each other
 (all of them when none fits), so a part that is too long as modelled is stood another way up
 when that fits. The orientation choice, the plating and the `fits_build_volume` check of a
@@ -43,8 +43,9 @@ build that judges the prepared plate all use this rule.
 
 **Plating.** A deterministic shelf layout: the turned parts, largest footprint depth first,
 are put in rows from the front left of the bed with `gap` between them and `margin` to the
-edge of the reach of the nozzle that prints each part. A part is turned a quarter turn about
-Z when it only fits that way. When a row does not fit the plate a new plate is started; a
+edge of the reach of the nozzle that prints each part. Prefer axis-aligned layouts. If neither
+axis fits, search the projected convex hull for a better angle and confirm it on the solid.
+When a row does not fit the plate a new plate is started; a
 part that fits no empty plate is reported as unplaced. This is not a nesting optimiser.
 
 **Room for the brim.** The caller may ask for a `clearance`: the widest brim of the
@@ -80,6 +81,7 @@ from typing import Any
 
 import numpy as np
 
+from .bed_angle import BedTurn, best_yaw, free_spans, rotation_about_z
 from .parts import NamedPart
 from .tessellate import PartMesh, Tessellation
 
@@ -145,10 +147,6 @@ def rotation_to_up(up: np.ndarray) -> np.ndarray:
     axis = axis / sin
     k = np.array([[0.0, -axis[2], axis[1]], [axis[2], 0.0, -axis[0]], [-axis[1], axis[0], 0.0]])
     return np.eye(3) + sin * k + (1.0 - cos) * (k @ k)
-
-
-def quarter_turn() -> np.ndarray:
-    return np.array([[0.0, -1.0, 0.0], [1.0, 0.0, 0.0], [0.0, 0.0, 1.0]])
 
 
 def location_of(rotation: np.ndarray, translation: np.ndarray) -> Any:
@@ -341,7 +339,7 @@ def reach_spare(size: tuple[float, float, float],
     """What is left of `room` around a piece of `size` (x, y, z as it stands on the bed):
     ((spare x, spare y, spare z), quarter turn). The piece may be turned a quarter turn
     about Z; that is reported only when it fits that way and no other. A negative spare is
-    what the piece is too large by. This is the one rule for "fits the reach" (module doc)."""
+    what the piece is too large by along the original axes. See bed_turn for diagonal fit."""
     width, depth, height = size
     lying = (room[0] - width, room[1] - depth, room[2] - height)
     turned = (room[0] - depth, room[1] - width, room[2] - height)
@@ -355,12 +353,37 @@ def spare_fits(spare: tuple[float, float, float]) -> bool:
     return min(spare) >= -REACH_TOLERANCE_MM
 
 
-def _fits_reach(measures: dict, reach_size: tuple[float, float, float] | None,
-                margin: float) -> bool:
-    if reach_size is None:
-        return True
-    size = (*measures["footprint"], measures["height"])
-    return spare_fits(reach_spare(size, reach_room(reach_size, margin))[0])
+def bed_turn(size: tuple[float, float, float], room: tuple[float, float, float],
+             shape: Any, points: np.ndarray | None, *, up: np.ndarray | None = None,
+             long_on_x: bool = False) -> BedTurn | None:
+    """Keep axis-aligned poses when possible. Otherwise find a diagonal using the whole
+    projection, including upper layers. Recheck the proposed pose against the B-rep.
+    Only the orientation scorer passes `up`: its size is already turned but the solid
+    and points are still as drawn. Plating passes the solid resting at the origin.
+    """
+    width, depth, height = size
+    if min(room) <= 0 or height > room[2] + REACH_TOLERANCE_MM:
+        return None
+    spare, quarter = reach_spare(size, room)
+    if spare_fits(spare):
+        if quarter or (long_on_x and depth > width and depth <= room[0] + REACH_TOLERANCE_MM):
+            return BedTurn(90., depth, width, (-depth, 0.))
+        return BedTurn(0., width, depth)
+    if max(width, depth) > math.hypot(*room[:2]) + 2 * REACH_TOLERANCE_MM:
+        return None
+    if points is None:
+        points = np.asarray([tuple(v) for v in shape.vertices()], dtype=float).reshape(-1, 3)
+    rotation = rotation_to_up(up) if up is not None else np.eye(3)
+    angle = best_yaw(points @ rotation[:2].T, room[:2])
+    if angle is None:
+        return None
+    spin = rotation_about_z(angle)
+    turned = location_of(spin @ rotation, np.zeros(3)) * shape
+    box = turned.bounding_box()
+    w, d, h = tuple(box.size)
+    if not spare_fits((room[0] - w, room[1] - d, room[2] - h)):
+        return None
+    return BedTurn(angle, w, d, tuple(box.min)[:2])
 
 
 @dataclass
@@ -449,6 +472,8 @@ def choose_orientation(
     reach_size: tuple[float, float, float] | None = None,
     margin: float = 0.0,
     pinned: bool = False,
+    preferred_height_mm: float | None = None,
+    *, allow_diagonal: bool = True,
 ) -> Choice:
     """Measure and score the candidates of one part and pick one (module doc).
 
@@ -465,8 +490,16 @@ def choose_orientation(
                 return known
         measures = geometry.measure(up, threshold, fit)
         score, terms = score_of(measures)
+        size = (*measures["footprint"], measures["height"])
+        fits = True
+        if reach_size is not None:
+            room = reach_room(reach_size, margin)
+            if allow_diagonal:
+                fits = bed_turn(size, room, geometry.part.shape, geometry.points, up=up) is not None
+            else:
+                fits = spare_fits(reach_spare(size, room)[0])  # legacy frozen split plans
         candidate = {"up": up, "source": source, "measures": measures, "score": score,
-                     "terms": terms, "fits": _fits_reach(measures, reach_size, margin),
+                     "terms": terms, "fits": fits,
                      "order": len(candidates)}
         candidates.append(candidate)
         return candidate
@@ -474,21 +507,32 @@ def choose_orientation(
     modelled = add(np.array([0.0, 0.0, 1.0]), "as_modelled")
     for up in geometry.stand_directions():
         add(up, "face")
-    asked = None
-    if preferred is not None:
-        asked = add(np.array(preferred, dtype=float), "preferred")
 
-    fitting = [c for c in candidates if c["fits"]] or candidates
+    def over_height(candidate: dict) -> bool:
+        return (preferred_height_mm is not None
+                and candidate["measures"]["height"] > preferred_height_mm)
+
+    fitting = [c for c in candidates if c["fits"]]
+    # The verified slicer height can be lower than the gantry height. Prefer a pose
+    # within it but never claim physical fit based on this hint, or bypass a blocker.
+    fitting = [c for c in fitting if not over_height(c)] or fitting or candidates
     best = min(fitting, key=lambda c: (c["score"], -c["measures"]["contact"], c["order"]))
     # Identity, not equality: the candidates hold arrays, which do not compare to a bool.
     if any(c is modelled for c in fitting) and modelled["score"] <= best["score"] + KEEP_MARGIN:
         best = modelled
+    # A forced pose only changes the selection. Keep the automatic recommendation
+    # available in the turn picker, even when its raw score is not the lowest.
+    recommended = best if best["fits"] and not over_height(best) else None
     overridden = None
-    if asked is not None:
+    asked = None
+    if preferred is not None:
+        asked = add(np.array(preferred, dtype=float), "preferred")
         if pinned:
             best = asked
         elif not asked["fits"] and any(c["fits"] for c in candidates):
             overridden = "does not fit the nozzle's reach"
+        elif preferred_by == "the model" and over_height(asked) and recommended is not None:
+            overridden = f"exceeds the verified slicer height of {preferred_height_mm:g} mm"
         elif asked["measures"]["contact"] < 1.0 and best["measures"]["contact"] >= 1.0:
             overridden = "leaves nothing flat on the bed"
         else:
@@ -498,13 +542,17 @@ def choose_orientation(
         source = "preferred"
     elif best is modelled:
         source = "as_modelled"
-    ranked = sorted(candidates, key=lambda c: (c["score"], c["order"]))
+    ranked = sorted(candidates, key=lambda c: (
+        c is not recommended, c is not best, not c["fits"] or over_height(c),
+        c["score"], c["order"]))
     choice = Choice(
         part=geometry.part.name, up=best["up"], source=source, measures=best["measures"],
         score=best["score"], terms=best["terms"], as_modelled=modelled["measures"],
         candidates=[
             {"up": [float(v) for v in c["up"]], "turned": describe_up(c["up"]),
              "source": c["source"], "score": c["score"], "fits_reach": c["fits"],
+             "recommended": c is recommended,
+             **({"above_preferred_height": True} if over_height(c) else {}),
              "contact": c["measures"]["contact"], "overhang": c["measures"]["overhang"],
              "height": c["measures"]["height"], "fit_overhang": c["measures"]["fit_overhang"],
              "weak_snaps": len(c["measures"]["weak_snaps"])}
@@ -573,6 +621,7 @@ class Placed:
     low: tuple[float, float, float]
     high: tuple[float, float, float]
     quarter_turn: bool
+    spin_deg: float = 0.0
     # How far the plate's pieces were moved together after the shelf layout (`anchor`).
     offset: tuple[float, float] = (0.0, 0.0)
     # The room kept round the pieces of its plate: the request's clearance, or the brim's
@@ -584,6 +633,7 @@ class Placed:
             "name": self.item.name, "part": self.item.part, "copy": self.item.copy,
             "nozzle_id": None if self.item.nozzle is None else self.item.nozzle.id,
             "quarter_turn": self.quarter_turn,
+            "spin_deg": self.spin_deg or None,
             # 3 x 4, row by row: plate coordinates = R * model coordinates + t.
             "transform": [float(v) for row in range(3)
                           for v in (*self.rotation[row], self.translation[row])],
@@ -642,9 +692,11 @@ def lay_out(items: list[Item], gap: float, margin: float, clearance: float = 0.0
         # there were none, centre them, and keep that when nothing touches a zone.
         slots, unplaced, alone = _shelf(items, gap, margin, clearance, (), supports_room)
         offsets = offsets_of(slots, ())
-        if any(_touches((x + offsets[number][0], y + offsets[number][1]),
-                        (x + offsets[number][0] + width, y + offsets[number][1] + depth), zone)
-               for _, number, x, y, width, depth, _ in slots for zone in keepouts):
+        if alone or any(
+            _touches((x + offsets[number][0], y + offsets[number][1]),
+                     (x + offsets[number][0] + width, y + offsets[number][1] + depth), zone)
+            for _, number, x, y, width, depth, _ in slots for zone in keepouts
+        ):
             slots = None
     if slots is None:
         slots, unplaced, alone = _shelf(items, gap, margin, clearance, keepouts,
@@ -675,16 +727,15 @@ def lay_out(items: list[Item], gap: float, margin: float, clearance: float = 0.0
         # The piece itself lies `room` inside its grown footprint.
         x, y = x + room + offset[0], y + room + offset[1]
         width, depth = width - 2 * room, depth - 2 * room
-        spin = quarter_turn() if turned else np.eye(3)
-        # A quarter turn about the origin puts the footprint at x from -(its depth) to 0.
-        shift = np.array([x + (item.size[1] if turned else 0.0), y, 0.0])
+        spin = rotation_about_z(turned.angle)
+        shift = np.array([x - turned.low[0], y - turned.low[1], 0.0])
         mesh = None if item.mesh is None else transformed_mesh(item.mesh, spin, shift, item.name)
         placed.append((index, Placed(
             item=item, plate=number, rotation=spin @ item.rotation,
             translation=spin @ item.translation + shift,
             shape=location_of(spin, shift) * item.shape, mesh=mesh,
-            low=(x, y, 0.0), high=(x + width, y + depth, item.size[2]), quarter_turn=turned,
-            offset=offset, clearance=room,
+            low=(x, y, 0.0), high=(x + width, y + depth, item.size[2]),
+            quarter_turn=turned.angle == 90., spin_deg=turned.angle, offset=offset, clearance=room,
         )))
     placed.sort(key=lambda entry: (entry[1].plate, entry[0]))
     return [entry for _, entry in placed], unplaced
@@ -703,7 +754,9 @@ def _shelf(items: list[Item], gap: float, margin: float, clearance: float,
                        -max(items[i].size[0], items[i].size[1]), i),
     )
     # (index, plate, x, y, width, depth, turned): where each piece's grown footprint lies.
-    slots: list[tuple[int, int, float, float, float, float, bool]] = []
+    slots: list[tuple[int, int, float, float, float, float, BedTurn]] = []
+    turns: dict[tuple, BedTurn | None] = {}
+    free: dict[tuple, list] = {}
     unplaced: list[dict] = []
     # The row being filled: where the next piece goes in X, where the row starts in Y and
     # how deep its deepest piece is. -inf stands for "at the low edge of the reach".
@@ -722,31 +775,51 @@ def _shelf(items: list[Item], gap: float, margin: float, clearance: float,
                              "cause": NO_REACH})
             continue
         x_low, x_high, y_low, y_high, z_room = room
-        height = item.size[2]
 
-        def lying(grow: float, item: Item = item, room: tuple = room) -> tuple:
-            """(width, depth, turned, fits) of the footprint grown by `grow`: lying along
-            X by default; a quarter turn when it only fits the other way."""
-            x_low, x_high, y_low, y_high, _ = room
-            width, depth = item.size[0] + 2 * grow, item.size[1] + 2 * grow
-            turned = width < depth
-            if turned:
-                width, depth = depth, width
-            # The height is judged apart (below): the brim grows the footprint only.
-            spare, quarter = reach_spare((width, depth, 0.0),
-                                         (x_high - x_low, y_high - y_low, 0.0))
-            if quarter:
-                width, depth, turned = depth, width, not turned
-            return width, depth, turned, spare_fits(spare)
+        def lying(grow: float, x_span: float = x_high - x_low,
+                  y_span: float = y_high - y_low, item: Item = item, z_span: float = z_room
+                  ) -> BedTurn | None:
+            # The allowance is added after rotation. Copies share the same turned solid.
+            available = (x_span - 2 * grow, y_span - 2 * grow, z_span)
+            key = (id(item.shape), item.size, available)
+            if key not in turns:
+                points = item.mesh.vertices if item.mesh is not None else None
+                turns[key] = bed_turn(item.size, available, item.shape, points, long_on_x=True)
+            return turns[key]
+
+        def beside_zones(grow: float, lying=lying, room=room) -> BedTurn | None:
+            turn = lying(grow)
+            if not keepouts or turn is None:
+                return turn
+            if room not in free:
+                free[room] = free_spans(room, keepouts, KEEPOUT_SLACK_MM)
+            if any(turn.width + 2 * grow <= x + REACH_TOLERANCE_MM
+                   and turn.depth + 2 * grow <= y + REACH_TOLERANCE_MM
+                   for x, y in free[room]):
+                return turn
+            for x, y in free[room]:
+                retry = lying(grow, x, y)
+                if retry is not None:
+                    return retry
+            return None
 
         # The footprint grown by the clearance is what is laid out.
-        width, depth, turned, lies = lying(clearance)
-        if not lies or height > z_room + REACH_TOLERANCE_MM:
-            tall = height > z_room + REACH_TOLERANCE_MM
-            if brim_room is not None and not tall and lying(brim_room)[3]:
+        turned = beside_zones(clearance)
+        if turned is None:
+            if brim_room is not None and beside_zones(brim_room) is not None:
                 alone.append(index)
                 continue
-            bare = clearance > 0.0 and not tall and lying(0.0)[3]
+            bare = clearance > 0.0 and beside_zones(0.0) is not None
+            if lying(clearance) is not None:
+                unplaced.append({
+                    "name": item.name, "part": item.part, "copy": item.copy,
+                    "reason": (
+                        f"it is {item.size[0]:.1f} x {item.size[1]:.1f} mm as turned for "
+                        f"printing and finds no room beside the bed's keep-out zones "
+                        f"({room_words})"),
+                    "cause": CLEARANCE if bare else KEEPOUT,
+                })
+                continue
             unplaced.append({
                 "name": item.name, "part": item.part, "copy": item.copy,
                 "reason": (
@@ -757,6 +830,7 @@ def _shelf(items: list[Item], gap: float, margin: float, clearance: float,
                 "cause": CLEARANCE if bare else TOO_LARGE,
             })
             continue
+        width, depth = turned.width + 2 * clearance, turned.depth + 2 * clearance
 
         def spot(cursor: float, row: float, width: float = width, depth: float = depth,
                  room: tuple = room) -> tuple[float, float] | None:
@@ -800,27 +874,10 @@ def _shelf(items: list[Item], gap: float, margin: float, clearance: float,
         else:
             found = empty_row(row_y)  # nothing lies on this plate yet
         if found is None:
-            # Only a keep-out zone can leave no room on an empty plate. The row in hand
-            # stays as it is for the pieces that follow. Would the piece have lain there
-            # without its clearance?
-            def lies_with(room_mm: float, spot=spot) -> bool:
-                room_width, room_depth, _, _ = lying(room_mm)
-                return empty_row(
-                    -math.inf, lambda cursor, row, grown_width=room_width, grown_depth=room_depth:
-                    spot(cursor, row, grown_width, grown_depth)) is not None
-
-            if brim_room is not None and lies_with(brim_room):
-                alone.append(index)
-                continue
-            bare = clearance > 0.0 and lies_with(0.0)
-            unplaced.append({
-                "name": item.name, "part": item.part, "copy": item.copy,
-                "reason": (
-                    f"it is {item.size[0]:.1f} x {item.size[1]:.1f} mm as turned for "
-                    f"printing and finds no room beside the bed's keep-out zones "
-                    f"({room_words})"),
-                "cause": CLEARANCE if bare else KEEPOUT,
-            })
+            # A free span never grants permission to bypass the final placement check.
+            unplaced.append({"name": item.name, "part": item.part, "copy": item.copy,
+                             "reason": "no verified position clear of the keep-out zones",
+                             "cause": KEEPOUT})
             continue
         x, y = found
         if row_depth == 0.0:

@@ -390,54 +390,17 @@ fn fits(
     table: Option<&Value>,
     profile: Option<&crate::profiles::PrinterProfile>,
 ) -> String {
-    const QUANTITIES: [&str; 5] = [
-        "hole_offset",
-        "peg_offset",
-        "xy_shrink",
-        "z_shrink",
-        "min_clearance",
-    ];
-    let guessed =
-        "fits = guessed: not calibrated for this printer and material (judgment)".to_owned();
-    let Some(table) = table.filter(|table| table["printer_id"] == settings.printer_id.as_str())
-    else {
-        return guessed;
-    };
-    let main = profile
-        .and_then(|profile| profile.main_nozzle())
-        .map(|nozzle| nozzle.id);
-    let entry = table["entries"].as_array().and_then(|entries| {
-        entries.iter().find(|entry| {
-            entry["material"] == settings.material.id.as_str()
-                && main.is_none_or(|main| entry["nozzle_id"].as_i64() == Some(main))
-        })
+    let matching = profile.zip(table).and_then(|(profile, table)| {
+        crate::modeling::fit_evidence::FitEvidence::matching(settings, profile, table)
     });
-    let Some(entry) = entry else {
-        return guessed;
+    let Some((count, Some(last))) = matching.as_ref().map(|fit| fit.summary()) else {
+        return "fits = guessed: not calibrated for this printer and material (judgment)"
+            .to_owned();
     };
-    let measured: Vec<&str> = QUANTITIES
-        .iter()
-        .filter_map(|quantity| {
-            let value = &entry[*quantity];
-            matches!(
-                value["provenance"].as_str(),
-                Some("calibrated" | "measured")
-            )
-            .then(|| value["measured_at"].as_str().and_then(date))
-            .flatten()
-        })
-        .collect();
-    let Some(last) = measured.iter().max() else {
-        return guessed;
-    };
-    if measured.len() == QUANTITIES.len() {
+    if count == 5 {
         format!("fits = calibrated on {last} (measured)")
     } else {
-        format!(
-            "fits = partly calibrated: {} of {} values, last on {last} (measured)",
-            measured.len(),
-            QUANTITIES.len()
-        )
+        format!("fits = partly calibrated: {count} of 5 values, last on {last} (measured)")
     }
 }
 

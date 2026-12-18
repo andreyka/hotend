@@ -2,7 +2,7 @@
 
 from build123d import *
 
-PARAMS = {"length": {"default": 300.0, "min": 260.0, "max": 400.0, "provenance": "style"}}
+PARAMS = {"length": {"default": 380.0, "min": 260.0, "max": 400.0, "provenance": "style"}}
 
 
 def build(p, ctx):

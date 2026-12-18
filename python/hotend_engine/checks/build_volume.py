@@ -6,8 +6,8 @@ anywhere on the bed and be turned about Z.
 
 What is compared depends on who prints the part (`checks.orientation`):
 
-- `as_modelled` (the default): the part's bounding box as drawn, or a quarter turn about Z
-  further, against the full reach. That is all a caller that does not run print preparation
+- `as_modelled` (the default): the part lying as drawn, allowing rotation about Z
+  against the full reach. That is all a caller that does not run print preparation
   can be told.
 - `prepared`: the part the way print preparation prints it. For every nozzle the orientation
   is chosen exactly as the `prepare` op chooses it for a part given to that nozzle, the part
@@ -17,7 +17,7 @@ What is compared depends on who prints the part (`checks.orientation`):
   passes, and the message says how it is printed; one that fits the bare reach but not the
   margin fails.
 
-Both use `prepare.reach_spare`, the one rule for "fits the reach".
+Both use `prepare.bed_turn`, the one rule for "fits the reach".
 """
 
 from __future__ import annotations
@@ -31,14 +31,20 @@ def _nozzle_name(nozzle) -> str:
     return f"{nozzle.role} nozzle" if nozzle.role else f"nozzle {nozzle.id}"
 
 
-def _row(nozzle, spare: tuple[float, float, float], quarter: bool) -> dict:
+def _row(nozzle, part, mesh, size: tuple, room: tuple) -> dict:
+    turn = prepare.bed_turn(size, room, part.shape, mesh.vertices if mesh is not None else None)
+    width, depth, height = size
+    if turn is not None:
+        width, depth = turn.width, turn.depth
+    spare = (room[0] - width, room[1] - depth, room[2] - height)
     return {
         "nozzle_id": nozzle.id,
         "role": nozzle.role,
         "name": _nozzle_name(nozzle),
         "reach": list(nozzle.reach.size),
-        "fits": prepare.spare_fits(spare),
-        "needs_quarter_turn": quarter,
+        "fits": turn is not None,
+        "needs_quarter_turn": turn is not None and turn.angle == 90.0,
+        **({"spin_deg": turn.angle} if turn is not None and turn.angle else {}),
         "spare": list(spare),
     }
 
@@ -59,21 +65,19 @@ def fits_build_volume(env: CheckEnv, part: NamedPart) -> CheckResult:
     for nozzle in nozzles:
         room = prepare.reach_room(nozzle.reach.size, margin)
         if not as_prepared:
-            rows.append(_row(nozzle, *prepare.reach_spare(drawn, room)))
+            mesh = env.mesh(part) if env.tessellation is not None else None
+            rows.append(_row(nozzle, part, mesh, drawn, room))
             continue
-        choice = env.prepared(part, nozzle)[2]
-        # Not turned, it has the size it was drawn with (and no second bounding box).
-        size = (drawn if prepare.describe_up(choice.up) == "as modelled"
-                else env.prepared_size(part, nozzle))
-        row = _row(nozzle, *prepare.reach_spare(size, room))
+        moved, mesh, choice = env.prepared(part, nozzle)
+        size = env.prepared_size(part, nozzle)
+        row = _row(nozzle, moved, mesh, size, room)
         row.update({"source": choice.source, "up": [float(v) for v in choice.up],
                     "turned": prepare.describe_up(choice.up), "size": list(size)})
-        as_drawn = prepare.reach_spare(drawn, room)[0]
-        if not row["fits"] and not prepare.spare_fits(as_drawn):
+        if not row["fits"] and not choice.modelled_fits_reach:
             # No way up fits (the choice takes one that fits whenever there is one). Say
             # by how much the part as drawn is too large: that is the size the user knows.
-            row.update({"spare": list(as_drawn), "needs_quarter_turn": False,
-                        "turned": "as modelled"})
+            row.update({"spare": list(prepare.reach_spare(drawn, room)[0]),
+                        "needs_quarter_turn": False, "turned": "as modelled"})
         rows.append(row)
     data = {"size": list(drawn), "margin": margin, "nozzles": rows}
     main = printer.main_nozzle
@@ -94,6 +98,8 @@ def fits_build_volume(env: CheckEnv, part: NamedPart) -> CheckResult:
         how = row.get("turned", "as modelled")
         ways = ([] if how == "as modelled" else [f"printed turned {how}"]) + (
             ["turned a quarter turn on the bed"] if row["needs_quarter_turn"] else [])
+        if row.get("spin_deg") and not row["needs_quarter_turn"]:
+            ways.append(f"rotated {row['spin_deg']:.2f}° on the bed")
         # The margin is kept in X and Y only; say so when that is where the part is tight.
         edge = f" beyond {kept}" if as_prepared and axis < 2 else ""
         return (f"Fits the {row['name']}'s reach{' when ' if ways else ''}{' and '.join(ways)} "

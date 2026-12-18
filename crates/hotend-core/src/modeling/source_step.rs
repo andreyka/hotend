@@ -18,7 +18,7 @@ const SIGNATURE: &str = "# Hotend STEP SHA-256 ";
 const SPLIT_SEED: &str = r#"PARAMS = {}
 
 def build(p, ctx):
-    return ctx.split_for_print(planning_nozzle=PLAN)
+    return ctx.split_for_print(planning_nozzle=PLAN, planning_version=2)
 "#;
 
 const SEED: &str = r#"PARAMS = {}
@@ -588,7 +588,7 @@ def build(p,ctx):
 PARAMS = {}
 def build(p,ctx):
     beam = Box(900, 10, 10) - Pos(-111.5, 0, 0) * Cylinder(2, 12)
-    return {"beam": beam, "post": Pos(600, 0, 0) * Box(258, 5, 5)}
+    return {"beam": beam, "post": Pos(600, 0, 0) * Box(258, 110, 110)}
 "#;
         let built = core
             .model_build(&original, None, model, Default::default(), "Assembly")
@@ -609,7 +609,7 @@ def build(p,ctx):
         assert_eq!(first.result.parts.len(), 2);
         assert_eq!(first.result.parts[0].name, "source_1");
         assert_eq!(first.result.parts[1].name, "source_2");
-        let volume = 96450. - 40. * std::f64::consts::PI;
+        let volume = 900. * 10. * 10. + 258. * 110. * 110. - 40. * std::f64::consts::PI;
         assert!((first.result.parts.iter().map(|p| p.volume).sum::<f64>() - volume).abs() < 1e-4);
         let mut text = String::new();
         crate::review::bore_positions(&mut text, &first.result.bore_inventory);
@@ -618,6 +618,7 @@ def build(p,ctx):
             "{text}"
         );
         // The 258 mm post fits the main nozzle only when turned upright.
+        // Both sides are 110 mm wide so even a 45° resting pose needs 260.2 mm.
         // The shorter auxiliary reach still warrants a warning.
         // Import and a later check of the same source must agree on its orientation.
         let post_fit = |result: &crate::engine::EngineResult| {

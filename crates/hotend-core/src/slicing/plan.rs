@@ -39,7 +39,8 @@ impl Slicing {
             return Ok(None);
         }
         // What the print review shows of the plan, in this order: that supports are on, and
-        // the note on a flexible material whose hardness is not stated.
+        // the note on a flexible material whose hardness is not stated, the measured fit
+        // at the first layer and any discrepancy with the current AMS report.
         let plan = &current.computed.plan;
         let supports = plan
             .decision(hotend_settings::model::Field::SupportsEnabled)
@@ -50,7 +51,17 @@ impl Slicing {
             .iter()
             .find(|note| note.code == "flexible_hardness_unstated")
             .map(|note| (note.code, note.sentence.clone()));
-        let shown = supports.into_iter().chain(hardness).collect();
+        let spool = self
+            .modeler
+            .printer_status()
+            .as_ref()
+            .and_then(|status| current.spool_warning(status, crate::util::now_ms()));
+        let shown = supports
+            .into_iter()
+            .chain(hardness)
+            .chain(current.fit_warning())
+            .chain(spool)
+            .collect();
         Ok(Some((current.computed.sha256.clone(), shown)))
     }
 

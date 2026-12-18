@@ -1797,8 +1797,12 @@ async fn the_real_bambu_studio_takes_a_block_just_under_the_tall_height_to_revie
         .await
         .unwrap();
     core.print_cancel(&job.id).await.unwrap();
-    // 144.0 mm: blocked by the plan; the real program is not started.
+    // The automatic pose can turn the block down. Pin it upright to test the
+    // refusal at 144.0 mm before the real program starts.
     let tall = build(144.0).await;
+    let mut upright = hotend_core::PrepareOptions::default();
+    upright.orientations.insert("block".into(), "+z".into());
+    core.prepare_run(&tall, None, upright).await.unwrap();
     let plan = core.print_plan_get(&tall, None, None).await.unwrap();
     assert_eq!(plan.blocked.unwrap().code, "tall_part_unmeasured");
     let error = core

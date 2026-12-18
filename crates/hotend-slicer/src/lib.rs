@@ -61,6 +61,7 @@ pub mod settings;
 pub mod settings_check;
 pub mod slicer;
 pub mod system;
+mod toolpath;
 pub mod version;
 
 pub use crate::backend::{

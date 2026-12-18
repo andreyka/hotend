@@ -642,6 +642,9 @@ pub struct PlateItem {
     pub copy: u32,
     pub nozzle_id: i64,
     pub quarter_turn: bool,
+    /// Additional counterclockwise placement rotation about the bed normal.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub spin_deg: Option<Num>,
     /// 12 numbers, a 3 x 4 matrix row by row: plate = R * model + t.
     pub transform: Vec<Num>,
     pub bbox: BBox,
@@ -1441,8 +1444,33 @@ pub struct SliceBed {
     pub temperature_c: Option<Num>,
 }
 
+/// Optional, advisory manufacturing evidence from the actual sliced toolpaths.
+#[derive(Debug, Serialize, Deserialize, Type)]
+pub struct ToolpathAssessment {
+    /// Estimated union of model beads touching the bed, excluding brim and support.
+    pub first_layer_contact_mm2: Option<Num>,
+    pub first_layer_islands: Option<u32>,
+    pub smallest_island_mm2: Option<Num>,
+    /// None without a generated brim or when coverage could not be assessed.
+    pub islands_without_brim: Option<u32>,
+    pub unsupported_islands: Option<u32>,
+    pub first_unsupported_layer: Option<u32>,
+    /// Overall envelope in bed axes, not nominal part dimensions or physical measurements.
+    pub model_size_mm: Option<[Num; 3]>,
+    pub planned_size_mm: Option<[Num; 3]>,
+    pub pieces_expected: u32,
+    /// Uniquely matched pieces. A single piece can be checked by its overall envelope.
+    pub pieces_compared: u32,
+    /// Maximum absolute size discrepancy over compared pieces, by axis.
+    pub max_size_delta_mm: Option<[Num; 3]>,
+    /// Worst discrepancy in the X/Y envelope centres, measured along either axis.
+    pub max_position_delta_mm: Option<Num>,
+}
+
 #[derive(Debug, Serialize, Deserialize, Type)]
 pub struct SliceSummary {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub toolpath: Option<ToolpathAssessment>,
     pub status: String,
     pub output: String,
     pub sha256: String,

@@ -1327,11 +1327,15 @@ impl Slicer {
             }
             _ => None,
         };
+        let toolpath = proof.as_ref().and_then(|report| {
+            crate::toolpath::assess(job, report.spatial.as_ref(), &mut warnings)
+        });
         let proof_ms = proof
             .as_ref()
             .map(|_| u64::try_from(proof_started.elapsed().as_millis()).unwrap_or(u64::MAX));
         Ok((
             SliceResult {
+                toolpath,
                 status: "ok".to_owned(),
                 output: relative,
                 sha256,

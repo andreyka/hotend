@@ -564,6 +564,9 @@ pub struct PlateItem {
     pub copy: u32,
     pub nozzle_id: i64,
     pub quarter_turn: bool,
+    /// Additional counterclockwise placement rotation about the bed normal.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub spin_deg: Option<f64>,
     /// 12 numbers, a 3 x 4 matrix row by row: plate = R * model + t.
     pub transform: Vec<f64>,
     /// The piece's box in plate coordinates.
@@ -1445,6 +1448,9 @@ impl EngineResult {
             for item in &plate.items {
                 if !is_piece_name(&item.name)
                     || !is_piece_name(&item.part)
+                    || item
+                        .spin_deg
+                        .is_some_and(|angle| !angle.is_finite() || angle.abs() > 360.0)
                     || item.transform.len() != 12
                     || item.transform.iter().any(|v| !v.is_finite())
                 {

@@ -253,6 +253,7 @@
       "copy": "count",
       "nozzle_id": "integer",
       "quarter_turn": "bool",
+      "spin_deg": "number|null?",
       "transform": "[number;12]",
       "bbox": "@bbox"
     },

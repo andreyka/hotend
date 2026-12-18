@@ -1040,6 +1040,20 @@ fn supports_at_edge(summary: &SliceSummary) -> Option<LintFinding> {
     slice_notice(summary, crate::slicer::SUPPORTS_AT_EDGE)
 }
 
+/// Carry only the bounded set of actionable, locally generated geometry warnings into
+/// the confirmation dialog. Older summaries and stand-in slices have no such evidence.
+fn toolpath_notices(summary: &SliceSummary) -> impl Iterator<Item = LintFinding> + '_ {
+    [
+        "toolpath_dimensions",
+        "toolpath_support_gap",
+        "toolpath_brim_gap",
+        "toolpath_partial",
+        "toolpath_unavailable",
+    ]
+    .into_iter()
+    .filter_map(|code| slice_notice(summary, code))
+}
+
 /// A warning of the slice, by its code, as a finding of the review.
 fn slice_notice(summary: &SliceSummary, code: &str) -> Option<LintFinding> {
     let warning = summary
@@ -1792,7 +1806,7 @@ impl PrintService {
             warnings: review_warnings(
                 supports_at_edge(&summary),
                 built_for_other,
-                checked.lint().findings.iter().map(Into::into),
+                toolpath_notices(&summary).chain(checked.lint().findings.iter().map(Into::into)),
                 nozzle_size_assumed(checked.declared(), &record.job),
             )
             .into_iter()

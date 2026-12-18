@@ -176,6 +176,10 @@ pub struct EngineContext {
 /// The printer as the engine's checks need it.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct PrinterContext {
+    /// A verified start-routine height to prefer among physically reachable placements.
+    /// This does not replace the printer's hard reach or the final per-plan checks.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub preferred_height_mm: Option<f64>,
     pub id: String,
     pub nozzles: Vec<NozzleContext>,
 }

@@ -53,6 +53,7 @@ impl SliceBackend for OfflineSlicer {
                     name: "offline".into(),
                     version: "1".into(),
                 },
+                toolpath: None,
                 proof_ms: None,
             })
         })

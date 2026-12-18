@@ -490,6 +490,7 @@ impl SliceBackend for FakeSlicer {
                     version: "1".into(),
                 },
                 // A real slicer reports how long its proof took.
+                toolpath: None,
                 proof_ms: Some(3),
             })
         })
@@ -2124,10 +2125,24 @@ async fn a_tall_plate_is_blocked_and_the_same_part_turned_down_is_planned() {
         .await
         .unwrap();
     assert!(built.version.is_some(), "{:?}", built.result.error);
-    let standing = core
+    // The recipe suggests standing both halves on end. A lower pose is now automatic.
+    let automatic = core
         .prepare_run(&project.id, None, Default::default())
         .await
         .unwrap();
+    assert!(!automatic.plates.is_empty() && automatic.unplaced.is_empty());
+    assert!(
+        automatic
+            .plates
+            .iter()
+            .flat_map(|p| &p.items)
+            .all(|item| item.bbox.max[2] - item.bbox.min[2] <= 143.8)
+    );
+    // A deliberate user override should still trigger the existing start-routine guard.
+    let mut upright = hotend_core::PrepareOptions::default();
+    upright.orientations.insert("left".into(), "+x".into());
+    upright.orientations.insert("right".into(), "-x".into());
+    let standing = core.prepare_run(&project.id, None, upright).await.unwrap();
     let tallest = standing.plates[0]
         .items
         .iter()
@@ -2195,6 +2210,7 @@ impl SliceBackend for PieceSlicer {
                     name: "fake".into(),
                     version: "1".into(),
                 },
+                toolpath: None,
                 proof_ms: None,
             })
         })

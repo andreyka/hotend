@@ -931,9 +931,11 @@ measured), `overhangs` (area steeper than the material's limit without support),
 on the solids; the joint can be assembled; the fit keeps its class across the printer's spread:
 section 4.4), `parameter_ranges` (from the range sampler, when asked).
 
-`fits_build_volume` and the plating share one rule for "fits the reach"
-(`hotend_engine.prepare.reach_spare`): the piece's footprint, as it lies or a quarter turn
-about Z further, is inside the X and Y reach less a margin on each side, and its height is
+`fits_build_volume` and layout share `hotend_engine.prepare.bed_turn`. The piece can
+rotate in the bed plane. The planner first tries the original axes and a quarter turn.
+If both fail, it searches further angles using the projected convex hull and verifies
+the proposed rotation against the solid. The box of the rotated part must fit within
+the X and Y reach less a margin on each side, and its height must be
 inside the Z reach. With `checks.orientation` = `as_modelled` the check holds the part's
 bounding box as drawn against the full reach (margin 0): all that can be said to a caller
 that does not run print preparation. With `prepared` it chooses, for every nozzle, the
@@ -945,7 +947,7 @@ is printed; one that fits the bare reach but not the margin fails. A brim (`clea
 not known to a build; a piece that has no room for it is reported by `prepare` with cause
 `clearance`. `pass`: every nozzle fits; `warn`: some do; `fail`: none. `data`: `size` (as
 drawn), `margin`, `nozzles` (per nozzle `nozzle_id`, `role`, `name`, `reach`, `fits`,
-`needs_quarter_turn`, `spare` = [x, y, z] left over, negative where it is too large; with
+`needs_quarter_turn`, optional `spin_deg` for a diagonal, `spare` = [x, y, z] left over, negative where it is too large; with
 `prepared` also `source`, `up`, `turned` and `size` as printed; when no way up fits, `spare`
 and `turned` are those of the part as modelled) and, with `prepared`, `orientation` as for
 `overhangs` (the main nozzle's).
@@ -1057,6 +1059,11 @@ none: the plate thumbnails below are drawn only when it is named). The job folde
 `model.parts.json` of the build and, when the build had one, the same calibration file: the
 cards are rebuilt with it to find the mating faces.
 
+The optional `context.printer.preferred_height_mm` is the verified start-routine
+height to prefer when another reachable pose is available. A model hint can yield
+to it. A manual orientation still goes through the final plan's height check.
+Inspection, build and layout use this same printer context.
+
 Orientation, per part. Candidates: the part as modelled, every direction in which a planar face
 of at least 20 mm2 on the outside of the part can lie on the bed, and the orientation asked for.
 Each is measured on the B-rep (planar faces exactly) and the tessellation (curved faces):
@@ -1079,8 +1086,9 @@ in the result so that the choice can be checked.
 Plating: a deterministic shelf layout, not a nesting optimiser. The turned pieces, deepest
 footprint first, are put in rows from the front left, `gap` apart, each inside the reach of the
 nozzle that prints it less `margin` (so a piece of an auxiliary nozzle whose reach starts at
-X = 20.5 never lies left of 20.5 + margin). A piece is turned a quarter turn about Z when it
-only fits that way. When a row does not fit, a new plate is started; a piece that fits no empty
+X = 20.5 never lies left of 20.5 + margin). The search includes diagonal placements
+with the requested clearance and retries in free rectangles around keepouts.
+When a row does not fit, a new plate is started. A piece that fits no empty
 plate is listed in `unplaced` with the reason.
 
 Result (besides `protocol`, `op`, `status`, `error`, `timings`):
@@ -1091,10 +1099,11 @@ Result (besides `protocol`, `op`, `status`, `error`, `timings`):
   and as modelled), `preferred_by` (`the request`, `the model` or null), `overridden` (why an
   asked orientation was not used, or null), `candidates` (the eight best: `up`, `turned`,
   `source`, `score`, `fits_reach`, `contact`, `overhang`, `height`, `fit_overhang`,
-  `weak_snaps`), `explanation` (one plain sentence), `copies`, `nozzle_id`.
+  `weak_snaps`, `recommended` and optional `above_preferred_height`), `explanation` (one plain sentence), `copies`, `nozzle_id`.
 - `plates`: one per plate: `index` (from 1), `size` ([x, y] of the bed area the nozzles reach),
   `items` (one per piece: `name` = the part's name, or `<part>.<n>` when it has copies; `part`,
-  `copy`, `nozzle_id`, `quarter_turn`, `transform` = 12 numbers, a 3 x 4 matrix row by row
+  `copy`, `nozzle_id`, `quarter_turn` (exactly 90 degrees), optional `spin_deg` (additional
+  counterclockwise bed rotation, null at zero), `transform` = 12 numbers, a 3 x 4 matrix row by row
   with plate = R * model + t, and `bbox` `min`/`max` on the plate), and the artefacts, at fixed
   paths: `threemf` = `plates/<index>/plate.3mf` (one object per piece, named as the item, in
   millimetres, already in plate coordinates, meshed as the export op's 3MF) and `views` =
@@ -3628,10 +3637,21 @@ the sliced file: a total time or filament weight that differs by more than round
 warning `summary_disagrees` (the file's numbers are used), a plate without an entry
 `result_incomplete`, a `warning_message` the warning `slicer_warning`.
 
+For real Bambu slices with a verified settings plan, the optional `toolpath` record
+contains advisory evidence from the same G-code. All lengths use mm in bed axes.
+`planned_size_mm` and `model_size_mm` are overall XYZ bounds of the layout and the
+estimated deposited model (no supports or brim). `pieces_expected`, `pieces_compared`,
+`max_size_delta_mm` (absolute XYZ) and `max_position_delta_mm` (largest XY centre
+shift along either axis) describe matched pieces. `first_layer_contact_mm2`,
+`first_layer_islands`, `smallest_island_mm2`, `islands_without_brim`,
+`unsupported_islands` and `first_unsupported_layer` describe estimated contact and
+layer connectivity. Null means unassessed or inapplicable. Older or simulated jobs
+omit this record. See the [measurement limits](../benchmarks/manufacturing/README.md).
+
 **SliceResult.** `{ "status": "ok", "output": "output/plate_1.gcode.3mf", "sha256", "time_s",
 "filament": [{"slot", "grams", "metres", "nozzle_id"}], "layers", "bed": {"id", "plate_type",
 "temperature_c"} | null, "nozzle_temperature_c", "extent": {"x": [low, high], "y", "z", "source"}
-| null, "warnings": [{"code", "message"}], "slicer": {"name", "version"} }`. `output` is relative
+| null, "toolpath"?: {...}, "warnings": [{"code", "message"}], "slicer": {"name", "version"} }`. `output` is relative
 to the job folder. `time_s`, `layers`, `grams` and `metres` are `null` when the sliced file does
 not state them, each with a warning (`time_unknown`, `layers_unknown`, `filament_use_unknown`,
 `summary_missing`, `summary_ambiguous`, `slice_info_missing`, `slice_info_unreadable`); a value

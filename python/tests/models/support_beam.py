@@ -13,7 +13,9 @@ PRINT = {"beam": {"up": "+z"}}
 
 def build(p, ctx):
     bottom = (Align.CENTER, Align.CENTER, Align.MIN)
-    base = Box(p["length"], 30.0, 3.0, align=bottom)
+    # A 225 x 30 beam now fits diagonally with its support margin. At 100 mm
+    # wide the long beam genuinely requires the reduced margin, even at 45°.
+    base = Box(p["length"], 100.0, 3.0, align=bottom)
     wall = Pos(0, -12.0, 0) * Box(p["length"], 6.0, 30.0, align=bottom)
     shelf = Pos(0, -5.0, 20.0) * Box(p["length"], 8.0, 3.0, align=bottom)
     return {"beam": base + wall + shelf}

@@ -32,6 +32,7 @@ use crate::util::{is_model_name, sha256_hex};
 mod baseline;
 mod export;
 pub(crate) mod features;
+pub(crate) mod fit_evidence;
 mod inspection;
 mod plan;
 pub(crate) mod planner;

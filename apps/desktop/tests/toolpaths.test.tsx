@@ -1,0 +1,46 @@
+import { cleanup, render, screen } from "@testing-library/react";
+import { afterEach, expect, it } from "vitest";
+import { waysOf } from "@/hotend/inspector/PreparePanel";
+import { ToolpathDetails } from "@/hotend/inspector/ToolpathDetails";
+import type { ToolpathAssessment } from "@/lib/core";
+
+afterEach(cleanup);
+
+const assessment: ToolpathAssessment = {
+  first_layer_contact_mm2: 43.2,
+  first_layer_islands: 2,
+  smallest_island_mm2: 7,
+  islands_without_brim: null,
+  unsupported_islands: 1,
+  first_unsupported_layer: 28,
+  model_size_mm: [40, 20, 8.2],
+  planned_size_mm: [40, 20, 8],
+  pieces_expected: 2,
+  pieces_compared: 1,
+  max_size_delta_mm: [0, 0, 0.2],
+  max_position_delta_mm: 0.01,
+};
+
+it("shows contact, a suspicious layer and incomplete coverage separately", () => {
+  render(<ToolpathDetails paths={assessment} />);
+  expect(screen.getByText(/43 mm² across 2 patches/)).toBeTruthy();
+  expect(screen.getByText(/first on layer 28/)).toBeTruthy();
+  expect(screen.getByText(/1 of 2 pieces compared/)).toBeTruthy();
+  expect(screen.getByText("40 × 20 × 8.2 mm")).toBeTruthy();
+  expect(screen.queryByText(/without nearby brim/)).toBeNull();
+});
+
+it("does not turn unknown layer coverage into zero risk", () => {
+  render(<ToolpathDetails paths={{ ...assessment, unsupported_islands: null, first_unsupported_layer: null }} />);
+  expect(screen.getByText("Could not measure")).toBeTruthy();
+});
+
+it("takes the recommendation from the planner and rejects an unreachable suggestion", () => {
+  const ways = waysOf({ candidates: [
+    { up: [1,0,0], fits_reach: false, recommended: true },
+    { up: [0,1,0], fits_reach: true, above_preferred_height: true },
+    { up: [0,0,1], fits_reach: true, recommended: true },
+  ] });
+  expect(ways.map(w => w.recommended)).toEqual([false, false, true]);
+  expect(ways.map(w => w.limit)).toEqual(["Outside printer reach","Above verified print height",null]);
+});

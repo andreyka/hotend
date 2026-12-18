@@ -439,7 +439,9 @@ the plan (and makes older slices stale, as a new baseline does). The plan view n
 floor comes from in fixed words read from the history when the view is made: "print history
 (LVL-HIST): 2 reports that a print did not stick or lifted on this printer, plate and
 material, the newest on 2026-12-01", or "print history (LVL-HIST)" when the history cannot be
-read.
+read. The plan view states the minimum level from adhesion reports (`adhesion_history`).
+An absent floor means those reports impose no minimum (`no_adhesion_floor`). A successful
+print may still exist in the history.
 
 On a plate with `fit_at_bed` entries (FIT-5), level 1 raises only the first layer's bed
 temperature; the other layers keep the level 0 value and are raised at level 2 only. A product
@@ -498,7 +500,8 @@ card that allows only the outside holder of the main nozzle (TPU), is that holde
 The person's choice wins over a report: when they chose the stored position while the printer
 reported there what it reports now (`spool.seen_when_chosen`, kept by the core), the core
 hands the rules no reading and the plan is the plan of the stored position. Once the report
-for that position changes, the reading counts again.
+for that position changes, the reading counts again. A change of printer or material
+clears a previous position override, even if the slot number stays the same.
 
 A slice is checked against the plate's plan (the confirm, the proposal, the newest slice)
 with the reading its record keeps. A slice made without one is checked without one, whatever
@@ -510,6 +513,12 @@ position not yet reported is never taken for empty. Tests
 `a_tpu_slice_read_from_the_printer_is_confirmed_after_a_newer_report_and_a_real_change_is_not`
 and `a_slice_made_without_a_reading_stays_the_plan_when_the_printer_reports_later`
 (`hotend-slicer`, stand-in slicer and printer).
+
+At review, even a slice made offline gets a separate comparison between its planned AMS
+slot and a fresh, complete report for this printer. The warning `check_ams_material` calls
+out a different family, unknown material, empty slot or missing slot. The check preserves
+the selected slot and slice hash. Outside holders have their own review. No printer report
+is required and a stale or incomplete report cannot establish a material match.
 
 FEED-1 still holds after it: a TPU spool the reading or the settings put elsewhere is planned
 on the main nozzle's outside holder. Without a reading the plan is byte for byte the plan of
@@ -593,8 +602,20 @@ first_layer_line_width_mm, elephant_foot_mm, outer_wall_cap_mm_s, first_layer_be
 layers_bed_c, brim_gap_mm, material_id, nozzle_id}`; every number is checked against its hard
 range when the signature is built, and `sha256()` hashes its canonical JSON.
 `RuleBook::expected_signature(&plan)` gives the signature the sliced file of a plan must state
-(the plan's values, with the baseline for the fields the plan leaves unset). The export builds
-the stored signature from the proof's parsed values, not from the plan.
+(the plan's values, with the baseline for the fields the plan leaves unset). A signature needs
+verified values parsed from an actual gauge slice. The current gauge export records no such
+signature, so the core leaves the rules' optional `calibration` input unset.
+
+The design brief and print plan both read the dimensional calibration from
+`hotend_fit.calibration` for the same printer ID, material ID, main nozzle ID and fitted
+diameter (within 0.000001 mm). The plan note `gauge_measurements` gives the dated measured
+or calibrated quantities only. The hole and peg diameter changes are measured minus drawn,
+respectively −2 and +2 times the per-side offset. Their spreads are twice the corresponding
+offset sigmas. A single reading retains an estimated spread. A first-layer mating surface
+with a corresponding hole or peg measurement triggers `fit_on_first_layer` in the plan and
+print review. This describes the gauge. It cannot guarantee fit under a different plate,
+orientation or profile. These advisory readings leave the stored settings and slice hash
+unchanged and never apply a second dimensional correction.
 
 A product plan with a `calibration` for the same material and nozzle sets elephant foot, first
 layer height and first layer line width to the recorded values (`source: calibration`, rule

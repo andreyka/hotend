@@ -74,6 +74,7 @@ impl SliceBackend for Figures {
                     name: "double".into(),
                     version: "1".into(),
                 },
+                toolpath: None,
                 proof_ms: None,
             })
         })

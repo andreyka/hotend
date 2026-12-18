@@ -115,16 +115,16 @@ def test_an_asked_orientation_that_cannot_print_is_overridden_and_said():
     assert choice.sentence.endswith(
         "; the model asked for another orientation, which leaves nothing flat on the bed.")
 
-    # Lying along X it is 300 mm long: beyond the 256 mm reach, whichever way it is turned.
-    beam = Box(20, 20, 300, align=BOTTOM)
+    # Lying along X it is 380 mm long: beyond the 256 mm reach, whichever way it is turned.
+    beam = Box(20, 20, 380, align=BOTTOM)
     choice = choose(beam, preferred=(1.0, 0.0, 0.0), preferred_by="the request",
                     reach_size=(256.0, 256.0, 400.0), margin=2.0)
     assert choice.overridden == "does not fit the nozzle's reach"
-    assert choice.source == "as_modelled" and choice.measures["height"] == pytest.approx(300.0)
+    assert choice.source == "as_modelled" and choice.measures["height"] == pytest.approx(380.0)
     assert "the request asked for another orientation" in choice.sentence
 
 
-@pytest.mark.parametrize(("size", "height"), [((254, 20, 5), 254.0), ((258, 20, 20), 258.0)])
+@pytest.mark.parametrize(("size", "height"), [((254, 110, 110), 254.0), ((258, 110, 110), 258.0)])
 def test_a_part_that_fits_only_another_way_up_is_stood_that_way(size, height):
     # Lying down it is longer than the 256 mm bed less 2 mm at each edge, either way round;
     # standing on its end it is inside the 260 mm of height. (The as-modelled candidate is
@@ -135,12 +135,12 @@ def test_a_part_that_fits_only_another_way_up_is_stood_that_way(size, height):
     assert candidate(choice, "as_modelled")["fits_reach"] is False
     assert choice.sentence.endswith("(as modelled it does not fit the nozzle's reach).")
     # With no margin asked for, 254 mm lies on the bed and the part stays as modelled.
-    flat = choose(Box(254, 20, 5, align=BOTTOM), reach_size=MAIN.reach.size, margin=0.0)
+    flat = choose(Box(254, 110, 110, align=BOTTOM), reach_size=MAIN.reach.size, margin=0.0)
     assert flat.source == "as_modelled" and flat.modelled_fits_reach
 
 
 def test_a_part_that_fits_no_way_up_keeps_its_best_score_and_says_it_does_not_fit():
-    choice = choose(Box(254, 254, 5, align=BOTTOM), reach_size=MAIN.reach.size, margin=2.0)
+    choice = choose(Box(254, 254, 110, align=BOTTOM), reach_size=MAIN.reach.size, margin=2.0)
     assert choice.source == "as_modelled" and not choice.fits_reach
     assert not any(c["fits_reach"] for c in choice.candidates)
 
@@ -248,7 +248,7 @@ def test_pieces_that_do_not_fit_one_plate_are_split_and_a_too_large_one_is_repor
     assert_apart_and_inside(placed, 5.0, 2.0)
 
     placed, unplaced = prepare.lay_out(
-        items(1, (300.0, 30.0, 5.0), MAIN, "long") + items(1, (30.0, 30.0, 300.0), MAIN, "tall")
+        items(1, (380.0, 30.0, 5.0), MAIN, "long") + items(1, (30.0, 30.0, 300.0), MAIN, "tall")
         + items(1, (30.0, 30.0, 5.0), MAIN, "fine"), gap=5.0, margin=2.0)
     assert [p.item.name for p in placed] == ["fine.1"]
     assert [u["name"] for u in unplaced] == ["long.1", "tall.1"]
@@ -450,32 +450,33 @@ def test_a_part_larger_than_the_reach_is_unplaced_and_fails_the_plate(plates):
     assert any("fit no plate" in w for w in result["warnings"])
 
 
-def test_a_plank_longer_than_the_bed_is_built_prepared_and_plated_standing(builds, plates):
+def test_a_plank_longer_than_the_bed_is_built_prepared_and_plated_diagonally(builds, plates):
     # The whole way of the product: a build that judges the prepared plate, then prepare.
-    build = ok(builds["plank_stands"])
+    build = ok(builds["plank_diagonal"])
     assert all(c["data"].get("could_not_run") is not True for c in build["checks"])
-    fit = builds["plank_stands"].check("fits_build_volume", "plank")
+    fit = builds["plank_diagonal"].check("fits_build_volume", "plank")
     assert fit["status"] == "pass"
-    assert fit["message"] == ("Fits the main nozzle's reach when printed turned onto its +X "
-                              "side with 6.0 mm to spare in Z.")
-    assert fit["data"]["orientation"]["turned"] == "onto its +X side"
+    assert "rotated 45.00° on the bed" in fit["message"]
+    assert fit["data"]["orientation"]["turned"] == "as modelled"
     for check_id in ("overhangs", "bed_contact"):
-        judged = builds["plank_stands"].check(check_id, "plank")
+        judged = builds["plank_diagonal"].check(check_id, "plank")
         assert judged["status"] == "pass", judged
-        assert judged["data"]["orientation"]["turned"] == "onto its +X side"
+        assert judged["data"]["orientation"]["turned"] == "as modelled"
 
-    result = ok(plates["prepare_plank_stands"])
+    result = ok(plates["prepare_plank_diagonal"])
     chosen = orientation(result, "plank")
     assert chosen["turned"] == fit["data"]["orientation"]["turned"]
     assert chosen["explanation"] == fit["data"]["orientation"]["explanation"]
-    assert "as modelled it does not fit the nozzle's reach" in chosen["explanation"]
     (plate,) = result["plates"]
     (item,) = plate["items"]
-    assert item["bbox"]["max"][2] == pytest.approx(254.0)
+    assert item["spin_deg"] == 45.0 and not item["quarter_turn"]
+    assert item["bbox"]["max"][2] == pytest.approx(8.0)
     assert result["unplaced"] == []
     assert next(c for c in result["checks"] if c["id"] == "plate_fit")["status"] == "pass"
-    (placed,) = read_3mf(plates["prepare_plank_stands"].dir / plate["threemf"]).values()
-    assert placed["max"][2] - placed["min"][2] == pytest.approx(254.0, abs=1e-3)
+    (placed,) = read_3mf(plates["prepare_plank_diagonal"].dir / plate["threemf"]).values()
+    footprint = (280 + 30) / np.sqrt(2)
+    assert np.subtract(placed["max"], placed["min"]) == pytest.approx(
+        (footprint, footprint, 8.0), abs=1e-3)
 
 
 def test_the_build_and_the_plate_agree_that_a_part_inside_the_bare_reach_does_not_fit(
@@ -557,13 +558,13 @@ def test_a_long_supported_piece_is_laid_out_alone_with_its_brims_room():
     `supports_room` (a request of before) it is unplaced as before, word for word; with it,
     it is laid out alone on a plate of its own, centred, with its brim's room only, after
     the pieces that fit with the whole room."""
-    piece = items(1, (225.0, 60.0, 20.0), MAIN)
+    piece = items(1, (225.0, 100.0, 20.0), MAIN)
     placed, unplaced = prepare.lay_out(piece, gap=5.0, margin=5.0, clearance=20.0,
                                        anchor=prepare.CENTRE)
     assert placed == []
     assert unplaced == [{
         "name": "p.1", "part": "p", "copy": 1, "cause": "clearance",
-        "reason": ("it is 225.0 x 60.0 x 20.0 mm as turned for printing, larger than the "
+        "reason": ("it is 225.0 x 100.0 x 20.0 mm as turned for printing, larger than the "
                    "main nozzle's reach of 246.0 x 246.0 x 260.0 mm (with a 5 mm margin and "
                    "20 mm of clearance around it)")}]
     small = items(3, (40.0, 30.0, 10.0), MAIN, "s")
@@ -581,17 +582,17 @@ def test_a_long_supported_piece_is_laid_out_alone_with_its_brims_room():
         assert alone.low[1] + alone.high[1] == pytest.approx(256.0)
         assert all(by_name[f"s.{n}"].clearance == 20.0 for n in (1, 2, 3))
     # Too large even with its brim's room only: unplaced as before, nothing about supports.
-    wide = items(1, (240.0, 60.0, 20.0), MAIN)
+    wide = items(1, (240.0, 100.0, 20.0), MAIN)
     placed, unplaced = prepare.lay_out(wide, gap=5.0, margin=5.0, clearance=20.0,
                                        anchor=prepare.CENTRE, supports_room=14.0)
     assert placed == []
     assert unplaced == [{
         "name": "p.1", "part": "p", "copy": 1, "cause": "clearance",
-        "reason": ("it is 240.0 x 60.0 x 20.0 mm as turned for printing, larger than the "
+        "reason": ("it is 240.0 x 100.0 x 20.0 mm as turned for printing, larger than the "
                    "main nozzle's reach of 246.0 x 246.0 x 260.0 mm (with a 5 mm margin and "
                    "20 mm of clearance around it)")}]
     # Two such pieces: one plate each.
-    placed, unplaced = prepare.lay_out(items(2, (225.0, 60.0, 20.0), MAIN), gap=5.0,
+    placed, unplaced = prepare.lay_out(items(2, (225.0, 100.0, 20.0), MAIN), gap=5.0,
                                        margin=5.0, clearance=20.0, anchor=prepare.CENTRE,
                                        supports_room=14.0)
     assert unplaced == []

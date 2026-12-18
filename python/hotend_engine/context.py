@@ -97,6 +97,7 @@ class BuildContext:
 
     def split_for_print(
         self, *, planning_nozzle: tuple[float, float, float, float] | None = None,
+        planning_version: int | None = None,
     ) -> dict[str, Any]:
         """Opt-in planar cuts of one oversized starting STEP, in its original frame.
 
@@ -105,8 +106,10 @@ class BuildContext:
         """
         from .subdivision import split_for_print
 
+        if planning_version not in (None, 1, 2):
+            raise ValueError("Unknown split planning version.")
         if planning_nozzle is None:
-            return split_for_print(self)
+            return split_for_print(self, legacy=planning_version == 1)
         # Freeze the planning inputs only. Worker checks and plate layout still
         # run independently with the actual current printer and nozzle.
         from dataclasses import replace
@@ -116,7 +119,10 @@ class BuildContext:
         x, y, z, diameter = planning_nozzle
         nozzle = Nozzle(id=0, role="main", diameter=diameter,
                         reach=Reach(x=(0.0, x), y=(0.0, y), z=(0.0, z)))
-        return split_for_print(replace(self, printer=Printer(id="plan", nozzles=(nozzle,))))
+        # Prior releases froze a nozzle but had no version argument. Rebuilding
+        # those scripts must not move or remove a seam after a planner upgrade.
+        frozen = replace(self, printer=Printer(id="plan", nozzles=(nozzle,)))
+        return split_for_print(frozen, legacy=planning_version in (None, 1))
 
     def component(self, component_id: str) -> Any:
         """A bought device by id (`ctx.component("sample_phone")`): its body as a reference,

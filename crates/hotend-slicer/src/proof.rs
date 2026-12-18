@@ -30,6 +30,9 @@
 //! a slicer-side data table (`profiles/bambu-gcode-facts.toml`) for now, because this crate does
 //! not depend on `hotend-printer`, where they belong.
 
+mod spatial;
+pub use spatial::{ModelEnvelope, SpatialEvidence};
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::Read;
 use std::sync::OnceLock;
@@ -250,6 +253,8 @@ pub struct ProofScan {
     /// The part's extruding moves from the commands: after the start routine's end marker and
     /// before the end routine's start marker.
     pub part: PartMoves,
+    /// Optional spatial measurements. These never waive a check.
+    pub spatial: Option<SpatialEvidence>,
     /// The stream was longer than the scan limit or could not be read to its end.
     pub incomplete: bool,
 }
@@ -298,6 +303,7 @@ pub struct PartMoves {
 struct State<'a> {
     facts: &'a GcodeFacts,
     scan: ProofScan,
+    spatial: Option<spatial::Tracker>,
     in_config: bool,
     config_started: bool,
     layer: u32,
@@ -378,6 +384,9 @@ impl State<'_> {
         if body == facts.layer_marker {
             self.layer = self.layer.saturating_add(1);
             self.scan.layers_seen = self.layer;
+            if let Some(spatial) = &mut self.spatial {
+                spatial.layer(self.layer, &self.scan.config);
+            }
             return;
         }
         if body == facts.start_end {
@@ -388,6 +397,9 @@ impl State<'_> {
         if body == facts.end_start {
             self.in_end = true;
             return;
+        }
+        if let Some(spatial) = &mut self.spatial {
+            spatial.comment(body);
         }
         if let Some(name) = body.strip_prefix(facts.feature_prefix.as_str()) {
             let name = name.trim();
@@ -402,6 +414,14 @@ impl State<'_> {
             self.feature_is_outer_wall = name == facts.outer_wall_feature;
             self.feature_is_overhang_wall = name == facts.overhang_wall_feature;
             self.feature_is_support = facts.support_features.iter().any(|known| known == name);
+            if let Some(spatial) = &mut self.spatial {
+                spatial.feature(
+                    name,
+                    self.feature_is_brim,
+                    self.feature_is_support,
+                    self.feature_is_outer_wall || self.feature_is_overhang_wall,
+                );
+            }
             return;
         }
         if in_header
@@ -443,23 +463,40 @@ impl State<'_> {
         }
         let mut params: [Option<f64>; 9] = [None; 9];
         const LETTERS: [char; 9] = ['X', 'Y', 'E', 'F', 'S', 'P', 'Z', 'I', 'J'];
-        for token in words.take(16) {
+        let mut ambiguous = false;
+        for token in words.by_ref().take(16) {
             let mut chars = token.chars();
             let Some(letter) = chars.next().map(|c| c.to_ascii_uppercase()) else {
                 continue;
             };
-            if let Some(index) = LETTERS.iter().position(|known| *known == letter)
-                && params[index].is_none()
-            {
+            if let Some(index) = LETTERS.iter().position(|known| *known == letter) {
+                if params[index].is_some() {
+                    ambiguous = true;
+                    continue;
+                }
                 params[index] = chars
                     .as_str()
                     .parse::<f64>()
                     .ok()
                     .filter(|value| value.is_finite() && value.abs() <= 100_000.0);
+                ambiguous |= params[index].is_none();
             }
         }
         let [x, y, e, f, s, p, z, i, j] = params;
-        match word.to_ascii_uppercase().as_str() {
+        let code = word.to_ascii_uppercase();
+        // The historic proof consumes the first readable value. Geometry must not
+        // silently inherit a position after an ambiguous move or unsupported frame.
+        if self.after_start
+            && !self.in_end
+            && (matches!(
+                code.as_str(),
+                "G18" | "G19" | "G20" | "G53" | "G68" | "G90.1"
+            ) || (matches!(code.as_str(), "G0" | "G1" | "G2" | "G3" | "G92")
+                && (ambiguous || words.next().is_some())))
+        {
+            self.spatial = None;
+        }
+        match code.as_str() {
             "M140" | "M190" => {
                 if let Some(s) = s.filter(|s| (0.0..=1000.0).contains(s)) {
                     self.bed_c = Some(s);
@@ -541,9 +578,22 @@ impl State<'_> {
                 };
                 let to = [step(from[0], x), step(from[1], y)];
                 self.at = to;
-                if extruded > 0.0 && (x.is_some() || y.is_some()) {
+                let clockwise = code == "G2";
+                let arc = clockwise || code == "G3";
+                let moved = x.is_some() || y.is_some();
+                if extruded > 0.0
+                    && self.after_start
+                    && !self.in_end
+                    && (moved || arc)
+                    && let Some(spatial) = &mut self.spatial
+                    && spatial
+                        .extrude(from, to, self.z, arc.then_some((clockwise, [i, j])))
+                        .is_none()
+                {
+                    self.spatial = None;
+                }
+                if extruded > 0.0 && moved {
                     if self.feature_is_support {
-                        let arc = matches!(word.to_ascii_uppercase().as_str(), "G2" | "G3");
                         self.support_span(from, to, arc.then_some([i, j]));
                     }
                     self.extruding_move();
@@ -711,6 +761,7 @@ pub fn scan<R: Read>(mut reader: R, facts: &GcodeFacts, limits: &ScanLimits) -> 
     let mut state = State {
         facts,
         scan: ProofScan::default(),
+        spatial: Some(spatial::Tracker::new()),
         in_config: false,
         config_started: false,
         layer: 0,
@@ -740,6 +791,9 @@ pub fn scan<R: Read>(mut reader: R, facts: &GcodeFacts, limits: &ScanLimits) -> 
         // A line over the cap keeps its first bytes, enough to name the key it holds.
         let text = String::from_utf8_lossy(line);
         let text = text.trim();
+        if too_long && state.after_start && !state.in_end {
+            state.spatial = None;
+        }
         match text.strip_prefix(';') {
             Some(body) => state.comment(body.trim(), start < limits.header_bytes, too_long),
             None if !too_long => {
@@ -787,6 +841,7 @@ pub fn scan<R: Read>(mut reader: R, facts: &GcodeFacts, limits: &ScanLimits) -> 
     }
     if !state.scan.incomplete {
         finish(&mut state, &mut line, too_long, line_start);
+        state.scan.spatial = state.spatial.and_then(spatial::Tracker::finish);
     }
     state.scan
 }
@@ -908,6 +963,9 @@ pub struct ProofReport {
     /// the support count; it warns, never fails). Set by the slicer, which knows the reach.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub support_edge: Option<SupportEdge>,
+    /// Predicted footprint and support proximity. Advisory only, independent of status.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub spatial: Option<SpatialEvidence>,
 }
 
 /// The smallest distance of any support extruding move to each limit of the reach, mm
@@ -1324,6 +1382,7 @@ pub fn judge(
             echo: Vec::new(),
             facts: Vec::new(),
             support_edge: None,
+            spatial: None,
         };
     }
 
@@ -1596,6 +1655,7 @@ pub fn judge(
         echo,
         facts: fact_rows,
         support_edge: None,
+        spatial: scan.spatial.clone(),
     }
 }
 

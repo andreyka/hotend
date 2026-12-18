@@ -32,11 +32,11 @@ def context(tmp_path, shape, settings=X2D_CONTEXT):
 
 
 @pytest.mark.parametrize("shape, axis, count", [
-    # 255 mm fits standing up on the X2D, even with the edge margin.
+    # 255 mm fits flat on a diagonal, even with the edge margin.
     (Box(510, 40, 8), 0, 2),
-    # Two 255 x 254 pieces cannot both keep the X/Y margin whichever way up.
-    (Box(510, 254, 10), 0, 3),
-    (Pos(42, -51, 8) * Box(10, 620, 30), 1, 3),
+    # A diagonal also works for the narrow edge of a large panel.
+    (Box(510, 254, 10), 0, 2),
+    (Pos(42, -51, 8) * Box(10, 620, 30), 1, 2),
     (Cylinder(8, 650), 2, 3),
 ])
 def test_fewest_equal_slabs_preserve_the_source_frame(tmp_path, shape, axis, count):
@@ -57,7 +57,7 @@ def test_fewest_equal_slabs_preserve_the_source_frame(tmp_path, shape, axis, cou
 
 
 def test_main_nozzle_fit_keeps_an_auxiliary_warning(tmp_path):
-    ctx = context(tmp_path, Box(518, 50, 8))
+    ctx = context(tmp_path, Box(518, 110, 110))
     parts = [NamedPart(name, shape, "#444444") for name, shape in ctx.split_for_print().items()]
     assert len(parts) == 2
     env = CheckEnv(parts, ctx, CheckOptions(orientation="prepared"), tessellate(parts))
@@ -74,7 +74,7 @@ def test_active_nozzle_changes_the_partition_without_scaling(tmp_path):
     }}]}}
     shape = Box(295, 20, 10)
     pieces = context(tmp_path, shape, small).split_for_print()
-    assert len(pieces) == 4  # 3 x 98.33 mm exceeds the 96 mm usable width.
+    assert len(pieces) == 3  # The 98.33 mm pieces fit diagonally across 96 x 86 mm.
     assert sum(p.volume for p in pieces.values()) == pytest.approx(shape.volume)
 
 
@@ -83,9 +83,9 @@ def test_active_nozzle_changes_the_partition_without_scaling(tmp_path):
     (Compound([Box(350, 20, 10), Pos(0, 60, 0) * Box(20, 20, 20)]), "one closed STEP solid"),
     (Box(350, 350, 10), "single-axis"),
     (Box(3000, 10, 10), "single-axis"),
-    (Box(350, 2, 0.2), "too little contact"),
+    (Box(390, 2, 0.2), "too little contact"),
     # Two distinct contacts on a frame, then disconnected rails for more cuts.
-    (Box(350, 40, 10) - Box(345, 20, 20), "disconnected"),
+    (Box(390, 40, 10) - Box(385, 20, 20), "disconnected"),
 ])
 def test_unsuitable_cuts_are_refused(tmp_path, shape, reason):
     with pytest.raises(ValueError, match=reason):
@@ -148,3 +148,17 @@ def test_fixed_seams_do_not_move_when_equipment_changes(tmp_path):
     current = context(tmp_path, Box(400, 40, 8))
     assert len(current.split_for_print()) == 2
     assert len(current.split_for_print(planning_nozzle=(160.0, 160.0, 160.0, 0.4))) == 3
+
+    # Existing copies retain the original fixed seam plan. New copies use fewer seams.
+    assert len(current.split_for_print(planning_nozzle=(160., 160., 160., .4),
+                                       planning_version=2)) == 2
+
+
+def test_do_not_split_a_rail_that_fits_diagonally(tmp_path):
+    ctx = context(tmp_path, Box(280, 30, 8))
+    with pytest.raises(ValueError, match="already fits"):
+        ctx.split_for_print()
+    # Frozen copies made before diagonal placement must still regenerate.
+    assert len(ctx.split_for_print(planning_nozzle=(256., 256., 260., .4))) == 2
+    with pytest.raises(ValueError, match="already fits"):
+        ctx.split_for_print(planning_nozzle=(256., 256., 260., .4), planning_version=2)

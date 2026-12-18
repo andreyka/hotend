@@ -152,10 +152,36 @@ pub struct SliceBed {
     pub temperature_c: Option<f64>,
 }
 
+/// Optional, advisory manufacturing evidence from the actual sliced toolpaths.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ToolpathAssessment {
+    /// Estimated union of model beads touching the bed, excluding brim and support.
+    pub first_layer_contact_mm2: Option<f64>,
+    pub first_layer_islands: Option<u32>,
+    pub smallest_island_mm2: Option<f64>,
+    /// None without a generated brim or when coverage could not be assessed.
+    pub islands_without_brim: Option<u32>,
+    pub unsupported_islands: Option<u32>,
+    pub first_unsupported_layer: Option<u32>,
+    /// Overall envelope in bed axes, not nominal part dimensions or physical measurements.
+    pub model_size_mm: Option<[f64; 3]>,
+    pub planned_size_mm: Option<[f64; 3]>,
+    pub pieces_expected: u32,
+    /// Uniquely matched pieces. A single piece can be checked by its overall envelope.
+    pub pieces_compared: u32,
+    /// Maximum absolute size discrepancy over compared pieces, by axis.
+    pub max_size_delta_mm: Option<[f64; 3]>,
+    /// Worst discrepancy in the X/Y envelope centres, measured along either axis.
+    pub max_position_delta_mm: Option<f64>,
+}
+
 /// The `SliceResult` of PROTOCOL.md section 6.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SliceSummary {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub toolpath: Option<ToolpathAssessment>,
     pub status: String,
     /// The sliced file, relative to [`SliceRequest::output_dir`].
     pub output: String,

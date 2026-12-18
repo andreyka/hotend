@@ -150,10 +150,12 @@ BUILDS: dict[str, tuple[str, dict]] = {
     "lidded_box_asked": ("lidded_box.py", {"checks": ASKED_CHECKS}),
     "print_hint": ("print_hint.py", {"checks": ASKED_CHECKS}),
     "broken_contract": ("broken_contract.py", {}),
-    # 254 x 20 x 5 mm: longer than the bed less its margin, but it fits standing on its end.
-    "plank_stands": ("plank.py", {"checks": ASKED_CHECKS}),
-    # 254 x 254 x 5 mm: inside the bare reach, too large for the plate whichever way up.
-    "plank_too_wide": ("plank.py", {"params": {"width": 254.0}, "checks": ASKED_CHECKS}),
+    # Longer than the bed, including its height. Fits diagonally without cutting.
+    "plank_diagonal": ("plank.py", {
+        "params": {"length": 280.0, "width": 30.0, "height": 8.0}, "checks": ASKED_CHECKS}),
+    # Inside the bare reach, too large for the plate even on edge and diagonally.
+    "plank_too_wide": ("plank.py", {
+        "params": {"width": 254.0, "height": 110.0}, "checks": ASKED_CHECKS}),
     "param_unknown": ("box.py", {"params": {"lenght": 50.0}}),
 }
 
@@ -230,7 +232,7 @@ PLATE_OPS: dict[str, tuple[str | None, dict]] = {
                 {"id": 1, "role": "main", "diameter": 0.4,
                  "reach": {"x": [0, 60], "y": [0, 60], "z": [0, 60]}}]},
             "material": {"id": "pla-basic", "family": "PLA"}}}),
-    "prepare_plank_stands": ("plank_stands", {"op": "prepare", "views": []}),
+    "prepare_plank_diagonal": ("plank_diagonal", {"op": "prepare", "views": []}),
     "prepare_plank_too_wide": ("plank_too_wide", {
         "op": "prepare", "views": [], "threemf": False}),
     "prepare_unknown_part": ("box", {"op": "prepare", "copies": {"handle": 2}}),

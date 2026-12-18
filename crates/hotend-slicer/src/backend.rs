@@ -611,6 +611,7 @@ pub fn to_summary(result: SliceResult) -> Result<SliceSummary, SlicerError> {
         ));
     }
     Ok(SliceSummary {
+        toolpath: result.toolpath,
         status: result.status,
         output: result.output,
         sha256: result.sha256,
@@ -755,6 +756,7 @@ mod tests {
                 name: "Bambu Studio".into(),
                 version: "02.05.03.00".into(),
             },
+            toolpath: None,
             proof_ms: None,
         }
     }

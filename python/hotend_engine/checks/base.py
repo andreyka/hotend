@@ -77,6 +77,9 @@ class CheckEnv:
     _turned: dict = field(default_factory=dict, repr=False)
     _fit_features: Any = field(default=None, repr=False)
     assembly: Any = None
+    preferred_height_mm: float | None = None
+    # Only used to reconstruct immutable seam plans made with the original layout.
+    allow_diagonal: bool = True
 
     # Part bounds and axial cylinders in assembly coordinates, shared by a hole pattern.
     _shaft_bounds: dict = field(default_factory=dict, repr=False)
@@ -122,6 +125,8 @@ class CheckEnv:
                 preferred_by="the model" if hint else None,
                 reach_size=nozzle.reach.size if nozzle and nozzle.reach else None,
                 margin=prepare.DEFAULT_MARGIN_MM,
+                preferred_height_mm=self.preferred_height_mm,
+                allow_diagonal=self.allow_diagonal,
             )
             # Two nozzles usually choose the same way up: turn the part once (the exact
             # bounding box of a turned solid is the slow step here).

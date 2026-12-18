@@ -31,6 +31,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::baseline::{BaselineStore, ProvenBaseline};
+use super::fit_evidence::FitEvidence;
 use super::{Modeler, ModelingError, Preparation, PrepareOptions};
 use crate::engine::Keepout;
 use crate::jobs::JobScope;
@@ -183,7 +184,8 @@ pub(crate) fn usable(
         && status.printer_id == printer_id
         && status
             .received_at_ms
-            .is_some_and(|at| (0..=READING_MAX_AGE_MS).contains(&(now_ms - at)))
+            .and_then(|at| now_ms.checked_sub(at))
+            .is_some_and(|age| (0..=READING_MAX_AGE_MS).contains(&age))
 }
 
 /// What `status` reports at the spool position `slot`; empty for a position it does not name.
@@ -204,7 +206,7 @@ pub(crate) fn seen_at(
 
 /// What the settings keep of the printer's report when they are saved: what it reported at
 /// the new position when the person changed it (from a report a plan could read, else
-/// nothing), and the stored value when the position stays.
+/// nothing). A choice stays fresh only for the same printer, material and position.
 pub(crate) fn seen_when_chosen(
     current: &Settings,
     next: &Settings,
@@ -212,6 +214,12 @@ pub(crate) fn seen_when_chosen(
     now_ms: i64,
 ) -> Option<crate::settings::SeenSpool> {
     if next.spool.slot == current.spool.slot {
+        if next.printer_id != current.printer_id
+            || next.material.id != current.material.id
+            || next.material.family != current.material.family
+        {
+            return None;
+        }
         return current.spool.seen_when_chosen.clone();
     }
     status
@@ -242,9 +250,9 @@ pub(crate) fn checked_reading(
     Some(now)
 }
 
-/// Everything a plan is computed from, as stored with it. The fit calibration, an intent and
-/// accepted changes are not inputs yet: none exist in this version (the plan says so in its
-/// assumptions). The proven baseline is one, and so is the floor the print history gives.
+/// Everything a plan is computed from, as stored with it. Gauge dimensions are advisory
+/// evidence in the view. Only a signature of the actual settings used to print the gauge
+/// could change the first layer, and the gauge export does not record one.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PlanBasis {
@@ -429,6 +437,7 @@ impl PlanBasis {
                     .map_err(|error| BasisProblem::Input(error.to_string()))?,
                 None => History::default(),
             },
+            // Dimensional measurements and a verified slicer signature are distinct.
             calibration: None,
             gauge: false,
             intent: None,
@@ -740,6 +749,8 @@ impl HistoryRecord {
 /// printer reported loaded.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Proven {
+    /// Current dimensional readings for display only, outside the settings hash.
+    fit: Option<FitEvidence>,
     pub baseline: Option<ProvenBaseline>,
     pub history: Option<HistoryRecord>,
     pub reading: Option<ReadingRecord>,
@@ -823,6 +834,7 @@ fn read_record(path: &Path) -> Option<PlanRecord> {
 /// computed from.
 #[derive(Debug, Clone)]
 pub struct PlatePlan {
+    fit: Option<FitEvidence>,
     pub plate: u32,
     pub computed: ComputedPlan,
     pub basis: PlanBasis,
@@ -837,7 +849,7 @@ impl PlatePlan {
         preparation: &Preparation,
         plate: u32,
         settings: &Settings,
-        proven: Proven,
+        mut proven: Proven,
     ) -> Result<Self, ModelingError> {
         let layout = preparation
             .plates
@@ -855,15 +867,60 @@ impl PlatePlan {
             .and_then(|layout| layout.layout.as_ref())
             .zip(preparation.clearance_mm)
             .is_some_and(|(layout, asked)| layout.clearance + 1e-9 < asked);
+        let fit = proven.fit.take();
         let basis = PlanBasis::new(settings, facts, pieces)
             .with_proven(proven)
             .with_supports_room_short(short);
         let computed = basis.plan()?;
         Ok(Self {
+            fit,
             plate,
             computed,
             basis,
         })
+    }
+
+    /// Surface a dimensioned fit at risk only when both the facts and the relevant
+    /// measurement are available. These warnings never change the stored settings.
+    pub(crate) fn fit_warning(&self) -> Option<(&'static str, String)> {
+        let facts = self.computed.plan.facts.as_ref()?;
+        Some(("fit_on_first_layer", self.fit.as_ref()?.bed_warning(facts)?))
+    }
+
+    /// Compare the *planned* AMS position to a fresh, complete report. Even a slice
+    /// made offline can now warn before hand-off. The plan and its identity stay fixed,
+    /// and this never silently remaps a spool. Outside holders have their own review.
+    pub(crate) fn spool_warning(
+        &self,
+        status: &crate::printing::LanPrinterStatus,
+        now_ms: i64,
+    ) -> Option<(&'static str, String)> {
+        if !usable(status, &self.basis.printer_id, now_ms) {
+            return None;
+        }
+        let filament = self.computed.plan.settings.as_ref()?.filaments().first()?;
+        let SpoolSlot::Ams(number) = filament.spool else {
+            return None;
+        };
+        let slot = filament.spool.to_string();
+        let reported = status.spools.iter().find(|spool| spool.slot == slot);
+        let observation = match reported {
+            Some(spool) if !spool.confirmed => return None,
+            Some(spool) => match spool.family.as_deref().and_then(Family::from_token) {
+                Some(family) if family == filament.family => return None,
+                Some(family) => format!("reports {family} there"),
+                None if spool.material.is_none() => "reports that slot empty".to_owned(),
+                None => "reports a material Hotend cannot identify there".to_owned(),
+            },
+            None => "did not report that slot".to_owned(),
+        };
+        Some((
+            "check_ams_material",
+            format!(
+                "This slice uses {} in AMS slot {number}. The printer {observation}. Check the loaded material and slot before printing.",
+                filament.family
+            ),
+        ))
     }
 
     /// The plan's code and sentence when it is blocked. Facts that are refused name the
@@ -959,7 +1016,9 @@ impl Modeler {
             // A layout without the thumbnails the previews need now (or drawn in another
             // colour) is laid out again too: it is the layout job that draws them.
             Some(found)
-                if found.is_current_for(&settings) && found.has_thumbnails_for(&settings) =>
+                // Reconsider an empty layout, including ones saved by a planner that
+                // could only turn a part 90 degrees. Keep the original user options.
+                if !found.plates.is_empty() && found.is_current_for(&settings) && found.has_thumbnails_for(&settings) =>
             {
                 Ok(found)
             }
@@ -1025,7 +1084,16 @@ impl Modeler {
             )?),
             None => None,
         };
+        let fit = self.calibration_for(settings).ok().and_then(|record| {
+            let table = record.table.as_ref()?;
+            FitEvidence::matching(
+                settings,
+                &crate::profiles::printer_profile(&settings.printer_id)?,
+                table,
+            )
+        });
         Ok(Proven {
+            fit,
             baseline,
             history,
             reading: self.reading_for(settings),
@@ -1390,9 +1458,25 @@ impl PrintPlanView {
             blocked,
             decisions,
             questions: plan.questions.iter().map(notice).collect(),
-            warnings: plan.warnings.iter().map(notice).collect(),
-            notes: plan.notes.iter().map(notice).collect(),
-            assumptions: assumptions(&plate.basis),
+            warnings: plan
+                .warnings
+                .iter()
+                .map(notice)
+                .chain(plate.fit_warning().map(|(code, sentence)| PlanNotice {
+                    code: code.to_owned(),
+                    sentence,
+                }))
+                .collect(),
+            notes: plan
+                .notes
+                .iter()
+                .map(notice)
+                .chain(plate.fit.as_ref().map(|fit| PlanNotice {
+                    code: "gauge_measurements".to_owned(),
+                    sentence: fit.note(),
+                }))
+                .collect(),
+            assumptions: assumptions(&plate.basis, plan, plate.fit.is_some()),
             checklist,
             facts: plan
                 .facts
@@ -1464,7 +1548,7 @@ fn setting_json(value: &Setting) -> Value {
 }
 
 /// What a plan takes for granted, in the core's own fixed words.
-fn assumptions(basis: &PlanBasis) -> Vec<PlanNotice> {
+fn assumptions(basis: &PlanBasis, plan: &PrintPlan, has_fit: bool) -> Vec<PlanNotice> {
     let mut out = Vec::new();
     let mut add = |code: &str, sentence: String| {
         out.push(PlanNotice {
@@ -1482,7 +1566,11 @@ fn assumptions(basis: &PlanBasis) -> Vec<PlanNotice> {
             ),
         );
     }
-    if !basis.spool_colour_set {
+    if !basis.spool_colour_set
+        && plan
+            .decision(Field::Colour)
+            .is_none_or(|d| d.source != hotend_settings::model::Source::Printer)
+    {
         add(
             "spool_colour_assumed",
             format!(
@@ -1506,18 +1594,27 @@ fn assumptions(basis: &PlanBasis) -> Vec<PlanNotice> {
             ),
         );
     }
-    add(
-        "no_print_history",
-        "No print history yet: no print on this printer, plate and material has been \
-         reported, so nothing raises the adhesion level beyond the rules."
-            .to_owned(),
-    );
-    add(
-        "no_calibration",
-        "No fit calibration is used yet: the first layer's height, line width and elephant \
-         foot stay as the installed profile has them."
-            .to_owned(),
-    );
+    if let Some(history) = &basis.history {
+        add(
+            "adhesion_history",
+            format!(
+                "Earlier reports of lifting or poor adhesion on this printer, plate and material set a minimum adhesion level of {}.",
+                history.min_level
+            ),
+        );
+    } else {
+        add(
+            "no_adhesion_floor",
+            "Print history adds no minimum adhesion level for this setup.".to_owned(),
+        );
+    }
+    if !has_fit {
+        add(
+            "no_calibration",
+            "No matching gauge readings are available. Unmeasured fit tolerances are estimates."
+                .to_owned(),
+        );
+    }
     out
 }
 
@@ -1591,6 +1688,46 @@ mod tests {
         }
     }
 
+    #[test]
+    fn an_offline_slice_can_warn_about_its_ams_position_without_remapping_it() {
+        let mut settings = settings();
+        settings.plate_type = Some("textured-pei".into());
+        let basis = PlanBasis::new(&settings, ring_facts(), 1);
+        let plate = PlatePlan {
+            fit: None,
+            plate: 1,
+            computed: basis.plan().unwrap(),
+            basis,
+        };
+        let now = 1_800_000_000_000;
+        let mut status = reported(now);
+        let check = |status: &crate::printing::LanPrinterStatus| plate.spool_warning(status, now);
+        let (code, words) = check(&status).unwrap();
+        assert_eq!(code, "check_ams_material");
+        assert!(
+            words.contains("PLA in AMS slot 1") && words.contains("PETG"),
+            "{words}"
+        );
+        assert!(check(&reported(now - READING_MAX_AGE_MS - 1)).is_none());
+        assert!(check(&reported(now + 1)).is_none());
+        assert!(check(&reported(i64::MIN)).is_none());
+        status.spools_whole = false;
+        assert!(check(&status).is_none());
+        status.spools_whole = true;
+        status.spools[0].family = None;
+        status.spools[0].material = Some("PLA-CF".into());
+        assert!(check(&status).unwrap().1.contains("cannot identify"));
+        status.spools[0].material = None;
+        assert!(check(&status).unwrap().1.contains("empty"));
+        status.spools[0].family = Some("PLA".into());
+        status.spools[0].material = Some("PLA".into());
+        assert!(check(&status).is_none());
+        assert_eq!(
+            plate.computed.plan.value(Field::Spool),
+            Some(Setting::Slot(SpoolSlot::Ams(1)))
+        );
+    }
+
     /// FEED-2 in the core: a report of the linked printer read at most two minutes before the
     /// plan goes into the basis, and the plan takes the one PLA position and its colour, said
     /// with the time; the record keeps positions, families and colours only and gives the
@@ -1629,6 +1766,11 @@ mod tests {
         assert_eq!(
             plan.value(Field::Colour),
             Some(Setting::Colour(Colour::parse("#c01020").unwrap()))
+        );
+        assert!(
+            !assumptions(&basis, plan, false)
+                .iter()
+                .any(|n| n.code == "spool_colour_assumed")
         );
         // Stored with the plan and read back: the same plan.
         let text = serde_json::to_string(&basis).unwrap();
@@ -1780,6 +1922,14 @@ mod tests {
             seen_when_chosen(&next, &resent, Some(&status), at + 9_000),
             next.spool.seen_when_chosen
         );
+        // A different material or printer must not inherit a prior slot override.
+        let mut switched = next.clone();
+        switched.material.id = "pla-basic".to_owned();
+        assert!(seen_when_chosen(&next, &switched, Some(&status), at).is_none());
+        switched = next.clone();
+        switched.printer_id = "other".to_owned();
+        assert!(seen_when_chosen(&next, &switched, Some(&status), at).is_none());
+
         // Chosen without a report a plan could read: nothing is kept.
         let mut other = current.clone();
         other.spool.slot = "4".into();
@@ -1815,11 +1965,22 @@ mod tests {
             let reason = crate::outcomes::history::reason(reports, "2026-12-01", min_level);
             let basis =
                 PlanBasis::new(&settings, facts.clone(), pieces(&facts)).with_proven(Proven {
+                    fit: None,
                     baseline: None,
                     history: history.clone(),
                     reading: None,
                 });
             let computed = basis.plan().unwrap();
+            let notices = assumptions(&basis, &computed.plan, false);
+            assert_eq!(
+                notices.iter().any(|n| n.code == "no_adhesion_floor"),
+                min_level == 0
+            );
+            assert_eq!(
+                notices.iter().any(|n| n.code == "adhesion_history"
+                    && n.sentence.contains(&format!("level of {min_level}."))),
+                min_level > 0
+            );
             let decision = computed.plan.decision(Field::Level).unwrap().clone();
             let said = origin(&decision, None, reason.as_deref());
             (decision.value.whole(), decision.rule.as_str(), said)
@@ -1836,6 +1997,7 @@ mod tests {
         // Without the history's words, the short form.
         let decision = PlanBasis::new(&settings, facts.clone(), pieces(&facts))
             .with_proven(Proven {
+                fit: None,
                 baseline: None,
                 history: HistoryRecord::of(2),
                 reading: None,
@@ -1933,6 +2095,7 @@ mod tests {
         let basis = PlanBasis::new(&settings, json!({"family": "PLA"}), 1);
         let computed = basis.plan().unwrap();
         let plan = PlatePlan {
+            fit: None,
             plate: 1,
             computed,
             basis,
@@ -2455,7 +2618,7 @@ mod tests {
         assert!(!origin_of(Field::BrimWidth).contains("choice"));
         assert_eq!(origin_of(Field::Process), "the intent (INT-1)");
         assert_eq!(origin_of(Field::SpeedCap), "the installed profile");
-        let assumptions = assumptions(&basis);
+        let assumptions = assumptions(&basis, &computed.plan, false);
         assert!(
             assumptions
                 .iter()

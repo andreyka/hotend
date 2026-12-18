@@ -452,6 +452,7 @@
           "nozzle_id": 1,
           "part": "lid.1",
           "quarter_turn": true,
+          "spin_deg": 1.5,
           "transform": [
             1.5,
             1.5,

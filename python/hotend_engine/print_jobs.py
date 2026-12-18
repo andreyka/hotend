@@ -191,7 +191,8 @@ def _asked_orientations(orientations: dict) -> dict[str, tuple]:
 
 
 def _choose_orientations(parts, tessellation, nozzles, asked, preferred_by_model, features,
-                         limit, room, pinned, facts, *, checked_walls=None):
+                         limit, room, pinned, facts, *, preferred_height_mm=None,
+                         checked_walls=None):
     """The orient stage of print preparation, shared by `prepare` and a build's `orient`:
     part name -> (mesh, chosen orientation, print facts of one piece or None). `room` is the
     margin plus the clearance; `facts` asks for the print facts."""
@@ -210,7 +211,7 @@ def _choose_orientations(parts, tessellation, nozzles, asked, preferred_by_model
         # reach without it is not one that prints with its brim.
         choice = prepare.choose_orientation(
             geometry, limit, features.get(part.name), preferred, by,
-            nozzles[part.name].reach.size, room, pinned,
+            nozzles[part.name].reach.size, room, pinned, preferred_height_mm,
         )
         piece = (printfacts.piece_facts(geometry, mesh, choice.up, limit,
                                         features.get(part.name), choice.measures,
@@ -249,7 +250,8 @@ def build_orient(options, context, parts, tessellation, ctx, model, *, checks=()
                      and isinstance(row.data.get("thinnest"), float)}
     chosen = _choose_orientations(parts, tessellation, {name: nozzle for name in names}, asked,
                                   by_model, prepare.fit_features(parts, ctx.fit), limit,
-                                  options.margin, False, True, checked_walls=checked_walls)
+                                  options.margin, False, True, checked_walls=checked_walls,
+                                  preferred_height_mm=context.printer.preferred_height_mm)
     orientations, pieces = [], []
     for part in parts:
         _mesh, choice, piece = chosen[part.name]
@@ -325,7 +327,8 @@ def run_prepare(request, job_dir: Path, timings: dict, result: dict) -> dict:
         flexible = facts if facts.nozzle == "direct_drive" else None
     chosen = _choose_orientations(parts, tessellation, nozzles, asked,
                                   notes.get("orientations", {}), features, limit,
-                                  request.margin + request.clearance, pinned, settings)
+                                  request.margin + request.clearance, pinned, settings,
+                                  preferred_height_mm=printer.preferred_height_mm)
     for part in parts:
         mesh, choice, piece = chosen[part.name]
         nozzle = nozzles[part.name]

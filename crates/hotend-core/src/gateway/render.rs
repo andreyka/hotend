@@ -1002,10 +1002,67 @@ pub fn slice_report(outcome: &SliceOutcome, summary_block: Option<&str>) -> Stri
             num(filament.metres)
         );
     }
+    if let Some(paths) = &summary.toolpath {
+        out.push_str("Sliced paths (estimates in bed coordinates, physical fit untested):\n");
+        if let (Some(area), Some(count)) =
+            (paths.first_layer_contact_mm2, paths.first_layer_islands)
+        {
+            let _ = writeln!(
+                out,
+                "- first layer: {} mm² of model contact in {count} patches",
+                num(area)
+            );
+        }
+        if let Some([x, y, z]) = paths.model_size_mm {
+            let _ = writeln!(
+                out,
+                "- model envelope: {} × {} × {} mm",
+                num(x),
+                num(y),
+                num(z)
+            );
+        }
+        if let Some([x, y, z]) = paths.max_size_delta_mm {
+            let _ = writeln!(
+                out,
+                "- compared {}/{} pieces, largest X/Y/Z size differences: {} / {} / {} mm",
+                paths.pieces_compared,
+                paths.pieces_expected,
+                num(x),
+                num(y),
+                num(z)
+            );
+        }
+        if let Some(count) = paths.unsupported_islands {
+            let _ = writeln!(out, "- possible unsupported islands: {count}");
+        }
+        if let Some(count) = paths.islands_without_brim {
+            let _ = writeln!(out, "- contact patches without nearby brim: {count}");
+        }
+    }
     if let Some(block) = summary_block {
         out.push_str(block);
     }
     out.push_str("orientation on the plate:\n");
+    if let Some(layout) = preparation
+        .plates
+        .iter()
+        .find(|p| u64::from(p.index) == plate)
+    {
+        for piece in layout
+            .items
+            .iter()
+            .filter(|p| p.spin_deg.is_some())
+            .take(12)
+        {
+            let _ = writeln!(
+                out,
+                "- {} rotated {}° on the bed to fit the layout. Design dimensions unchanged.",
+                truncate(&piece.name, 100),
+                num(piece.spin_deg.unwrap_or_default())
+            );
+        }
+    }
     for orientation in preparation.orientations.iter().take(40) {
         let copies = if orientation.copies > 1 {
             format!(" x{}", orientation.copies)

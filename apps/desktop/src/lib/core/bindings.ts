@@ -1258,6 +1258,8 @@ export type PlateItem = {
 	copy: number,
 	nozzle_id: number,
 	quarter_turn: boolean,
+	/**  Additional counterclockwise placement rotation about the bed normal. */
+	spin_deg?: number | null,
 	/**  12 numbers, a 3 x 4 matrix row by row: plate = R * model + t. */
 	transform: number[],
 	bbox: BBox,
@@ -2305,6 +2307,7 @@ export type SliceRecord = {
 };
 
 export type SliceSummary = {
+	toolpath?: ToolpathAssessment | null,
 	status: string,
 	output: string,
 	sha256: string,
@@ -2482,6 +2485,28 @@ export type TestPieceRef = {
 	/**  The script's label, or the name in words. */
 	label: string,
 	part: string,
+};
+
+/**  Optional, advisory manufacturing evidence from the actual sliced toolpaths. */
+export type ToolpathAssessment = {
+	/**  Estimated union of model beads touching the bed, excluding brim and support. */
+	first_layer_contact_mm2: number | null,
+	first_layer_islands: number | null,
+	smallest_island_mm2: number | null,
+	/**  None without a generated brim or when coverage could not be assessed. */
+	islands_without_brim: number | null,
+	unsupported_islands: number | null,
+	first_unsupported_layer: number | null,
+	/**  Overall envelope in bed axes, not nominal part dimensions or physical measurements. */
+	model_size_mm: [number, number, number] | null,
+	planned_size_mm: [number, number, number] | null,
+	pieces_expected: number,
+	/**  Uniquely matched pieces. A single piece can be checked by its overall envelope. */
+	pieces_compared: number,
+	/**  Maximum absolute size discrepancy over compared pieces, by axis. */
+	max_size_delta_mm: [number, number, number] | null,
+	/**  Worst discrepancy in the X/Y envelope centres, measured along either axis. */
+	max_position_delta_mm: number | null,
 };
 
 /**  One line of the stored conversation. */

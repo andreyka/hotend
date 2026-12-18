@@ -904,6 +904,24 @@ export const S = {
     turnTitle: (part: string) => `How should the ${part} lie on the plate?`,
     copiesLabel: "Copies",
     recommended: "Recommended",
+    beyondReach: "Outside printer reach",
+    beyondHeight: "Above verified print height",
+    spin: (angle: string) => `Rotated ${angle}° on the plate. Dimensions unchanged.`,
+    paths: {
+      title: "Inspect sliced paths",
+      scope: "Estimated from model extrusion in bed coordinates. Physical fit and adhesion still depend on the print.",
+      contact: "First-layer contact",
+      patches: (total: string, count: number) => `${total} across ${count} ${count === 1 ? "patch" : "patches"}`,
+      smallest: "Smallest contact patch",
+      brim: "Patches without nearby brim",
+      unsupported: "Possibly unsupported islands",
+      islands: (count: number, first: number | null) => first === null ? String(count) : `${count} · first on layer ${first}`,
+      planned: "Prepared model bounds",
+      sliced: "Sliced model bounds",
+      compared: (n: number, total: number) => `Largest X / Y / Z size differences · ${n} of ${total} pieces compared`,
+      shift: "Largest horizontal centre shift",
+      unknown: "Could not measure",
+    },
     // A way of lying, by the direction of the part that points up.
     ways: {
       "+z": "As modelled",
@@ -914,12 +932,12 @@ export const S = {
       "-y": "On its back",
     } as Record<string, string>,
     support: {
-      none: "No support needed",
-      little: "Almost no support",
-      some: "Needs some support",
-      much: "Needs a lot of support",
+      none: "No measured overhang",
+      little: "Small overhang",
+      some: "Moderate overhang",
+      much: "Large overhang",
     },
-    supportUnder: (areaText: string) => `support under ${areaText}`,
+    supportUnder: (areaText: string) => `overhang of ${areaText}`,
     // The piece's own warning, in words a maker can picture.
     hangs: (faces: number, areaText: string) =>
       faces === 1

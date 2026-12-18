@@ -659,6 +659,8 @@ def run_build(request, job_dir: Path, timings: dict) -> dict:
             parts, ctx, request.checks, tessellation, tessellation_error,
             contract=model.contract, assembly=model.assembly, motion=model.motion,
             print_hints=model.print_hints,
+            preferred_height_mm=(request.context.printer.preferred_height_mm
+                                 if request.context.printer else None),
             law_results=law_results,
             param_specs=model.param_specs, params=dict(params),
             tessellation_crash=tessellation_crash,
