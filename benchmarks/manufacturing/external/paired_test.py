@@ -8,6 +8,7 @@ import numpy as np
 
 from mesh_facts import plate_facts
 from orient import LIMIT, place
+from paired import trial_pose
 from report import ARMS, aggregate, load
 
 DATA = Path(__file__).parent / "results"
@@ -58,6 +59,51 @@ class EvaluationTests(unittest.TestCase):
         self.assertEqual(facts["pieces"][0]["contact_perimeter_mm"], 40)
         self.assertEqual(facts["pieces"][0]["overhang_mm2"], 0)
         self.assertIsNone(facts["pieces"][0]["min_wall_mm"])
+
+    def test_alternative_pose_preserves_geometry_and_remeasures_contact(self):
+        shape = box(12, 25, 32)
+        _, info = place(shape)
+        original, source, first = trial_pose(shape, info, [0, 0, 1])
+        candidate, alt, second = trial_pose(shape, info, [0, 1, 0])
+        self.assertEqual((original, candidate), ("original", "candidate"))
+        self.assertEqual(first["contact"], 12 * 25)
+        self.assertEqual(second["contact"], 12 * 32)
+        np.testing.assert_allclose(np.ptp(alt, axis=0), [12, 32, 25])
+        np.testing.assert_allclose(alt.min(axis=0), [122, 112, 0])
+        for pose in (source, alt):
+            np.testing.assert_allclose(
+                np.linalg.norm(pose[:, None] - pose, axis=2),
+                np.linalg.norm(shape.vertices[:, None] - shape.vertices, axis=2),
+            )
+        self.assertIsNone(trial_pose(box(12, 32, 249), info, [0, 1, 0]))
+
+    def test_selected_support_trial_counts_once_and_preserves_first_pose(self):
+        stock = dict(
+            generated=True,
+            verdict="sliced",
+            grams=10,
+            time_s=600,
+            support_moves=100,
+            support_filament_mm=380.0,
+        )
+        trial = dict(stock, grams=8, support_moves=0, support_filament_mm=0.0)
+        row = dict(
+            arms=dict.fromkeys(ARMS, stock),
+            candidate=trial,
+            selection=dict(chosen="candidate", trial="candidate"),
+        )
+        summary = aggregate([row])
+        self.assertEqual(summary["selected"]["grams"], 8)
+        self.assertEqual(summary["selected"]["with_support"], 0)
+        self.assertEqual(summary["planned"]["grams"], 10)
+        self.assertEqual(summary["reverted_to_original"], 0)
+        self.assertEqual(summary["selected_candidate"], 1)
+        self.assertEqual(summary["compared"], 1)
+
+        self.assertEqual(summary["selected"]["support_filament_mm"], 0.0)
+        self.assertEqual(summary["planned"]["support_filament_mm"], 380.0)
+        unknown = dict(arms=dict.fromkeys(ARMS, dict(stock, support_filament_mm=None)))
+        self.assertIsNone(aggregate([row, unknown])["selected"]["support_filament_mm"])
 
     def test_large_part_is_never_resized(self):
         v, info = place(box(300, 300, 300))

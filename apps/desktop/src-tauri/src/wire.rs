@@ -1447,6 +1447,9 @@ pub struct SliceBed {
 /// Optional, advisory manufacturing evidence from the actual sliced toolpaths.
 #[derive(Debug, Serialize, Deserialize, Type)]
 pub struct ToolpathAssessment {
+    /// Commanded filament for support, including interfaces and transitions, in mm.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub support_filament_mm: Option<Num>,
     /// Estimated union of model beads touching the bed, excluding brim and support.
     pub first_layer_contact_mm2: Option<Num>,
     pub first_layer_islands: Option<u32>,

@@ -53,3 +53,24 @@ it("shows the full sliced pose comparison only when one was made", () => {
   expect(screen.getByText("Why this orientation")).toBeTruthy();
   expect(screen.getByText(message)).toBeTruthy();
 });
+
+it("distinguishes a missing support estimate from a measured zero and scales longer lengths", () => {
+  const { rerender } = render(<ToolpathDetails paths={assessment} />);
+  expect(screen.queryByText(/filament for supports/i)).toBeNull();
+  rerender(<ToolpathDetails paths={{ ...assessment, support_filament_mm: 0 }} />);
+  expect(screen.getByText(/filament for supports/i)).toBeTruthy();
+  expect(screen.getByText("0 mm")).toBeTruthy();
+  rerender(<ToolpathDetails paths={{ ...assessment, support_filament_mm: 1175.2 }} />);
+  expect(screen.getByText("1.175 m")).toBeTruthy();
+});
+
+it("estimates mass and share only with a single measured filament", () => {
+  const spool = { slot: 1, grams: 15, metres: 5, nozzle_id: 1 };
+  const paths = { ...assessment, support_filament_mm: 500 };
+  const { rerender } = render(<ToolpathDetails paths={paths} filament={[spool]} />);
+  expect(screen.getByText("1.5 g · 10% · 500 mm")).toBeTruthy();
+  rerender(<ToolpathDetails paths={paths} filament={[spool, { ...spool, slot: 2 }]} />);
+  expect(screen.getByText("500 mm")).toBeTruthy();
+  rerender(<ToolpathDetails paths={paths} filament={[{ ...spool, metres: 0 }]} />);
+  expect(screen.getByText("500 mm")).toBeTruthy();
+});

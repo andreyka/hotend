@@ -1,6 +1,6 @@
 //! Offline benchmark driver. See benchmarks/manufacturing/external.
 //! The stock arm uses the installed system profiles without Hotend's plan.
-use hotend_core::{modeling::PlanBasis, settings::Settings};
+use hotend_core::{modeling::PlanBasis, settings::Settings, slicing::support};
 use hotend_slicer::{
     Extent, FilamentAssignment, SliceJob, Slicer, SlicerConfig,
     output::gcode::ScanLimits,
@@ -136,9 +136,8 @@ fn run() -> Result<Value, Box<dyn Error>> {
         "support_moves":scan.support_moves,"spatial":scan.spatial}))
 }
 
-/// Apply the same post-slice selector as the native CAD workflow.
-fn choose() -> Result<Value, Box<dyn Error>> {
-    use hotend_core::slicing::orientation::evidence;
+/// Ask the product for the single trial direction, then apply its selection rule.
+fn compare(choose: bool) -> Result<Value, Box<dyn Error>> {
     let read = |dir: &str| -> Result<_, Box<dyn Error>> {
         let value: Value =
             serde_json::from_reader(fs::File::open(format!("{dir}/measured.json"))?)?;
@@ -147,19 +146,43 @@ fn choose() -> Result<Value, Box<dyn Error>> {
         }
         let slice =
             hotend_slicer::backend::to_summary(serde_json::from_value(value["slice"].clone())?)?;
-        Ok(evidence(&slice))
+        Ok(Some(slice))
     };
-    let reason = read("planned")?
-        .zip(read("original")?)
-        .and_then(|(a, b)| a.prefer_original(b));
-    Ok(json!({"chosen":if reason.is_some(){"original"}else{"planned"},"reason":reason}))
+    let Some(first) = read("planned")? else {
+        return Ok(Value::Null);
+    };
+    let pose: Value = serde_json::from_reader(fs::File::open("orientation.json")?)?;
+    let up = serde_json::from_value(pose["up"].clone())?;
+    // Historical runs recorded only the proposed direction and source pose.
+    let list: &[Value] = match pose.get("candidates") {
+        None => &[],
+        Some(list) => list.as_array().ok_or("invalid candidates")?,
+    };
+    let source_ok = pose["as_received"]["contact"]
+        .as_f64()
+        .is_some_and(|v| v >= 1.);
+    let Some(trial) = support::trial(up, list, source_ok, &first) else {
+        return Ok(Value::Null);
+    };
+    let source = support::same_up(trial, support::SOURCE);
+    let up = if source { support::SOURCE } else { trial };
+    if !choose {
+        return Ok(json!(up));
+    }
+    let name = if source { "original" } else { "candidate" };
+    let reason = read(name)?.and_then(|second| support::reason(&first, &second, source));
+    Ok(
+        json!({"trial":name,"up":up,"chosen":if reason.is_some(){name}else{"planned"},"reason":reason}),
+    )
 }
 
 fn main() -> Result<(), Box<dyn Error>> {
-    if env::args().nth(1).as_deref() == Some("--choose") {
-        println!("{}", choose()?);
-        return Ok(());
-    }
-    println!("{}", run()?);
+    let result = match env::args().nth(1).as_deref() {
+        Some("--trial") => compare(false)?,
+        Some("--choose") => compare(true)?,
+        None => run()?,
+        _ => return Err("unknown comparison mode".into()),
+    };
+    println!("{result}");
     Ok(())
 }

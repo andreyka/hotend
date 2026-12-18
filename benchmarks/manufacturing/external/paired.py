@@ -134,32 +134,57 @@ def oriented(args, folder, part, notes):
             choose(args.driver, folder, part, info)
 
 
+def trial_pose(part, info, up):
+    """Rigidly center one additional pose and remeasure its actual bed footprint."""
+    from hotend_engine.prepare import overhang_threshold, rotation_to_up
+    from orient import LIMIT, REACH, MARGIN, Surface
+
+    if up == [0, 0, 1]:
+        arm, points, measures = "original", part.vertices, info["as_received"]
+    else:
+        axis = np.asarray(up, dtype=float)
+        rotation = rotation_to_up(axis)
+        if (
+            not np.allclose(rotation.T @ rotation, np.eye(3), atol=1e-10)
+            or abs(np.linalg.det(rotation) - 1) > 1e-10
+        ):
+            raise ValueError("trial placement is not rigid")
+        arm, points = "candidate", part.vertices @ rotation.T
+        measures = Surface(part).measure(axis, overhang_threshold(LIMIT))
+    size = np.ptp(points, axis=0)
+    if np.any(size > np.asarray(REACH) - [2 * MARGIN, 2 * MARGIN, 0]):
+        return None
+    placed = (
+        points - points.min(axis=0) + np.r_[(np.asarray(REACH[:2]) - size[:2]) / 2, 0.0]
+    )
+    return arm, placed, measures
+
+
 def choose(driver, folder, part, info):
-    """Trial is optional. A rejected or unmeasured alternate never wins."""
-    from hotend_engine.plate3mf import Piece, write_plate
+    """A rejected or unmeasured alternate never wins."""
     from mesh_facts import plate_facts
     from orient import LIMIT
 
-    measured = json.loads((folder / "planned/measured.json").read_text())
-    if (
-        measured["status"] != "sliced"
-        or info["up"][2] >= 1 - 1e-6
-        or info["as_received"]["contact"] < 1
-    ):
-        return
-    size = np.ptp(part.vertices, axis=0)
-    if np.any(size > [246, 246, 260]):
-        return
-    target = folder / "original"
-    target.mkdir()
-    points = (
-        part.vertices - part.vertices.min(axis=0) + np.r_[(256 - size[:2]) / 2, 0.0]
+    up = json.loads(
+        subprocess.check_output([driver, "--trial"], cwd=folder, timeout=30)
     )
+    if up is None:
+        return
+    trial = trial_pose(part, info, up)
+    if trial is None:
+        return
+    arm, points, measures = trial
+    target = folder / arm
+    target.mkdir()
     write_plate([Piece("model", points, part.triangles)], target / "plate.3mf")
-    facts = plate_facts(points, part.triangles, info["as_received"], LIMIT)
+    facts = plate_facts(points, part.triangles, measures, LIMIT)
     run(driver, target, "planned", points, facts)
-    decision = subprocess.check_output([driver, "--choose"], cwd=folder, timeout=30)
-    (folder / "selection.json").write_bytes(decision)
+    decision = json.loads(
+        subprocess.check_output([driver, "--choose"], cwd=folder, timeout=30)
+    )
+    if decision["trial"] != arm or decision["up"] != up:
+        raise ValueError("inconsistent trial selection")
+    (folder / "selection.json").write_text(json.dumps(decision, allow_nan=False) + "\n")
 
 
 def main():
@@ -171,7 +196,7 @@ def main():
     parser.add_argument(
         "--compare",
         action="store_true",
-        help="also slice the original pose if eligible",
+        help="also slice the product-selected alternative if eligible",
     )
     parser.add_argument("--jobs", type=int, default=2)
     args = parser.parse_args()

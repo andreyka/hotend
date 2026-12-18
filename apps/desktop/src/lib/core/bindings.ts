@@ -2489,6 +2489,8 @@ export type TestPieceRef = {
 
 /**  Optional, advisory manufacturing evidence from the actual sliced toolpaths. */
 export type ToolpathAssessment = {
+	/**  Commanded filament for support, including interfaces and transitions, in mm. */
+	support_filament_mm?: number | null,
 	/**  Estimated union of model beads touching the bed, excluding brim and support. */
 	first_layer_contact_mm2: number | null,
 	first_layer_islands: number | null,

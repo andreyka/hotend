@@ -1099,7 +1099,11 @@ Result (besides `protocol`, `op`, `status`, `error`, `timings`):
   and as modelled), `preferred_by` (`the request`, `the model` or null), `overridden` (why an
   asked orientation was not used, or null), `candidates` (the eight best: `up`, `turned`,
   `source`, `score`, `fits_reach`, `contact`, `overhang`, `height`, `fit_overhang`,
-  `weak_snaps`, `recommended` and optional `above_preferred_height`), `explanation` (one plain sentence), `copies`, `nozzle_id`.
+  `weak_snaps`, `recommended`, `support_projection_mm3` and optional `above_preferred_height`),
+  `explanation` (one plain sentence), `copies`, `nozzle_id`. The projection sums the
+  downward projected area of overhangs weighted by distance to the bed. It is
+  unavailable for unmeasured curves and absent in older records. Only a verified
+  slice can establish whether the alternative actually uses less material.
 - `plates`: one per plate: `index` (from 1), `size` ([x, y] of the bed area the nozzles reach),
   `items` (one per piece: `name` = the part's name, or `<part>.<n>` when it has copies; `part`,
   `copy`, `nozzle_id`, `quarter_turn` (exactly 90 degrees), optional `spin_deg` (additional
@@ -3645,7 +3649,10 @@ estimated deposited model (no supports or brim). `pieces_expected`, `pieces_comp
 shift along either axis) describe matched pieces. `first_layer_contact_mm2`,
 `first_layer_islands`, `smallest_island_mm2`, `islands_without_brim`,
 `unsupported_islands` and `first_unsupported_layer` describe estimated contact and
-layer connectivity. Null means unassessed or inapplicable. Older or simulated jobs
+layer connectivity. Optional `support_filament_mm` measures positive filament
+feed on moving support paths during the print, including interface and transition
+material. Travel, stationary priming and startup are excluded. A measured zero
+indicates no such extrusion. Null means unassessed or inapplicable. Older or simulated jobs
 omit this record. See the [measurement limits](../benchmarks/manufacturing/README.md).
 
 **SliceResult.** `{ "status": "ok", "output": "output/plate_1.gcode.3mf", "sha256", "time_s",

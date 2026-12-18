@@ -1,6 +1,6 @@
 //! Bound automatic orientation comparison to one additional slice. Run it in
 //! isolation. Only a checked winner can replace the layout used for handoff.
-use super::{MAX_SLICE_BYTES, SliceFailure, Slicing, orientation::evidence};
+use super::{MAX_SLICE_BYTES, SliceFailure, Slicing, orientation::evidence, support};
 use crate::{
     engine::EngineStatus,
     import,
@@ -21,7 +21,7 @@ pub(super) struct Selected {
     pub output_dir: PathBuf,
 }
 
-fn eligible(prep: &Preparation) -> Option<&str> {
+fn eligible<'a>(prep: &'a Preparation, first: &SliceSummary) -> Option<(&'a str, [f64; 3])> {
     let [o] = prep.orientations.as_slice() else {
         return None;
     };
@@ -33,7 +33,7 @@ fn eligible(prep: &Preparation) -> Option<&str> {
     };
     // Do not trade away strength or fit on declared functional faces.
     let source = &o.as_modelled;
-    (prep.status == EngineStatus::Ok
+    let automatic = prep.status == EngineStatus::Ok
         && prep.unplaced.is_empty()
         && p.index == 1
         && prep.options.test_piece.is_none()
@@ -41,15 +41,18 @@ fn eligible(prep: &Preparation) -> Option<&str> {
         && prep.options.copies.is_empty()
         && o.copies == 1
         && o.part == piece.part
-        && o.source == "face"
+        && matches!(o.source.as_str(), "face" | "as_modelled")
         && o.preferred_by.is_none()
-        && o.overridden.is_none()
-        && o.up[2] < 1. - 1e-6
-        && source.get("contact")?.as_f64()? >= 1.
+        && o.overridden.is_none();
+    if !automatic {
+        return None;
+    }
+    let source_ok = source.get("contact")?.as_f64()? >= 1.
         && source.get("weak_snaps")?.as_array()?.is_empty()
         && source.get("fit_overhang")?.as_f64()? <= 1e-6
-        && source.get("height")?.as_f64()? > 0.)
-        .then_some(o.part.as_str())
+        && source.get("height")?.as_f64()? > 0.;
+    let up = support::trial(o.up, &o.candidates, source_ok, first)?;
+    Some((&o.part, up))
 }
 
 fn io(path: &std::path::Path, source: std::io::Error) -> ModelingError {
@@ -61,7 +64,7 @@ fn io(path: &std::path::Path, source: std::io::Error) -> ModelingError {
 
 impl Slicing {
     #[allow(clippy::too_many_arguments)]
-    pub(super) async fn compare_source(
+    pub(super) async fn compare_orientation(
         &self,
         scope: &JobScope,
         backend: &dyn SliceBackend,
@@ -70,7 +73,7 @@ impl Slicing {
         request: &SliceRequest,
         first: &mut SliceSummary,
     ) -> Result<Option<Selected>, SliceFailure> {
-        let (Some(part), Some(current)) = (eligible(old), evidence(first)) else {
+        let (Some((part, up)), Some(current)) = (eligible(old, first), evidence(first)) else {
             return Ok(None);
         };
         let stopped = || scope.cancel.as_ref().is_some_and(|r| *r.borrow());
@@ -84,11 +87,12 @@ impl Slicing {
             .prefix(".orientation-")
             .tempdir_in(parent)
             .map_err(|e| io(parent, e))?;
-        let mut layout = match Box::pin(self.modeler.source_trial(scope, old, &trial, part)).await {
-            Ok(p) => p,
-            Err(e) if stopped() => return Err(e.into()),
-            Err(_) => return Ok(None),
-        };
+        let mut layout =
+            match Box::pin(self.modeler.orientation_trial(scope, old, &trial, part, up)).await {
+                Ok(p) => p,
+                Err(e) if stopped() => return Err(e.into()),
+                Err(_) => return Ok(None),
+            };
         let ([plate], [pose]) = (layout.plates.as_slice(), layout.orientations.as_slice()) else {
             return Ok(None);
         };
@@ -97,7 +101,17 @@ impl Slicing {
         };
         if layout.status != EngineStatus::Ok
             || !layout.unplaced.is_empty()
-            || pose.up != [0., 0., 1.]
+            || !support::same_up(pose.up, up)
+            || pose.measures["fit_overhang"].as_f64() != Some(0.)
+            || pose.measures["weak_snaps"]
+                .as_array()
+                .is_none_or(|weak| !weak.is_empty())
+            || (up != support::SOURCE
+                && pose
+                    .facts
+                    .as_ref()
+                    .and_then(|f| f["fit_at_bed"].as_array())
+                    .is_none_or(|faces| !faces.is_empty()))
             || pose.overridden.is_some()
             || item.name != request.pieces[0].name
             || item.nozzle_id != request.pieces[0].nozzle_id
@@ -152,25 +166,36 @@ impl Slicing {
         {
             return Ok(None);
         }
-        let reason = current.prefer_original(original);
+        let source = up == support::SOURCE;
+        let reason = support::reason(first, &other, source);
+        let support_note = |slice: &SliceSummary| {
+            slice
+                .toolpath
+                .as_ref()
+                .and_then(|tp| tp.support_filament_mm)
+                .map(|n| format!(", {n:.0} mm of support filament"))
+                .unwrap_or_default()
+        };
         let msg = format!(
-            "Compared two verified orientations. Original {:.0} min, {:.1} g, {:.0} mm² bed contact. Turned {:.0} min, {:.1} g, {:.0} mm² bed contact.",
+            "Compared two verified orientations. Prepared {:.0} min, {:.1} g, {:.0} mm² bed contact{}. Alternative {:.0} min, {:.1} g, {:.0} mm² bed contact{}.",
+            current.seconds / 60.,
+            current.grams,
+            current.contact_mm2,
+            support_note(first),
             original.seconds / 60.,
             original.grams,
             original.contact_mm2,
-            current.seconds / 60.,
-            current.grams,
-            current.contact_mm2
+            support_note(&other)
         );
         let Some(why) = reason else {
             let tradeoff = if original.uncovered > current.uncovered {
-                "The original has more contact regions without a nearby brim."
+                "The alternative has more contact regions without a nearby brim."
             } else if original.unsupported > current.unsupported {
-                "The original has more unsupported wall islands."
+                "The alternative has more unsupported wall islands."
             } else if original.dimensions_flagged && !current.dimensions_flagged {
-                "The original has a dimension warning."
+                "The alternative has a dimension warning."
             } else {
-                "The original offers no clear improvement across contact, time and filament."
+                "The alternative did not meet all criteria for changing the orientation."
             };
             first.warnings.push(SliceWarning {
                 code: "orientation_compared".into(),
@@ -178,6 +203,7 @@ impl Slicing {
             });
             return Ok(None);
         };
+        let chosen = if source { "original" } else { "alternate" };
         // Verify before promotion and again under the final, recorded path.
         let path = output.clone();
         let name = other.output.clone();
@@ -216,7 +242,7 @@ impl Slicing {
         }
         other.warnings.push(SliceWarning {
             code: "orientation_compared".into(),
-            message: format!("{msg} Used the original orientation for {why}."),
+            message: format!("{msg} Used the {chosen} orientation for {why}."),
         });
         Ok(Some(Selected {
             layout,

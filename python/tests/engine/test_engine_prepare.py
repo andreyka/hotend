@@ -50,6 +50,36 @@ def test_the_score_is_the_stated_sum_of_its_terms():
     assert prepare.score_of({**measures, "contact": 5.0})[1]["tipping"] == 1000.0
 
 
+def test_support_projection_distinguishes_short_and_tall_ledges():
+    # Identical 10 x 20 mm overhangs above the bed.
+    for height in (5, 25):
+        ledge = Box(20, 20, height, align=BOTTOM) + Pos(5, 0, height) * Box(30, 20, 2, align=BOTTOM)
+        upright = candidate(choose(ledge), "as_modelled")
+        assert upright["support_projection_mm3"] == pytest.approx(200. * height)
+
+
+def test_support_projection_of_a_tilted_plane_uses_its_projected_area_and_centroid():
+    part = NamedPart("p", Pos(0, 0, 40) * Box(10, 20, 4), "#4c78a8")
+    geometry = prepare.PartGeometry(part, None)  # planar faces need no mesh
+    threshold = prepare.overhang_threshold(45.)
+    assert geometry.support_projection(np.array([0., 0., 1.]), threshold) == 0.
+    # The underside tilted 30 degrees has a centroid 5 sin(30) above its lowest edge.
+    cosine = np.sqrt(0.75)
+    up = np.array([0.5, 0., cosine])
+    assert geometry.support_projection(up, threshold) == pytest.approx(200. * cosine * 2.5)
+    assert geometry.support_projection(3. * up, threshold) == geometry.support_projection(up, threshold)
+
+
+def test_curved_support_projection_requires_a_mesh():
+    part = NamedPart("p", Sphere(10), "#4c78a8")
+    up, threshold = np.array([0., 0., 1.]), prepare.overhang_threshold(45.)
+    assert prepare.PartGeometry(part, None).support_projection(up, threshold) is None
+    geometry = prepare.PartGeometry(part, tessellate([part]).meshes["p"])
+    # Integral of the lower spherical cap height over its projected disc up to 45°.
+    expected = np.pi * 10**3 * (np.sqrt(2.) - 1.) / 6.
+    assert geometry.support_projection(up, threshold) == pytest.approx(expected, rel=0.03)
+
+
 def test_a_pillar_taller_than_wide_is_laid_down_because_its_score_says_so():
     choice = choose(Box(20, 20, 60, align=BOTTOM))
     standing = candidate(choice, "as_modelled")

@@ -390,19 +390,20 @@ impl Modeler {
 
     /// Reuse both passes and all normal plan checks in a disposable directory.
     /// The trial must not overwrite a user's layout or pin an orientation choice.
-    pub(crate) async fn source_trial(
+    pub(crate) async fn orientation_trial(
         &self,
         scope: &JobScope,
         current: &Preparation,
         scratch: &tempfile::TempDir,
         part: &str,
+        up: [f64; 3],
     ) -> Result<Preparation, ModelingError> {
         self.prepare_timed(
             scope,
             &current.project_id,
             Some(current.version),
             current.options.clone(),
-            Some((scratch.path(), part)),
+            Some((scratch.path(), part, up)),
         )
         .await
     }
@@ -462,7 +463,7 @@ impl Modeler {
         project_id: &str,
         version: Option<u32>,
         options: PrepareOptions,
-        trial: Option<(&Path, &str)>,
+        trial: Option<(&Path, &str, [f64; 3])>,
     ) -> Result<Preparation, ModelingError> {
         let mut orientations = BTreeMap::new();
         for (part, up) in &options.orientations {
@@ -566,8 +567,8 @@ impl Modeler {
             keepouts: keepouts.clone(),
             ..PrepareRequest::default()
         };
-        if let Some((_, part)) = trial {
-            orientations.insert(part.to_owned(), UpHint { up: json!("+z") });
+        if let Some((_, part, up)) = trial {
+            orientations.insert(part.to_owned(), UpHint { up: json!(up) });
         }
         let orient = EngineRequest::Prepare(PrepareRequest {
             stage: Some(PrepareStage::Orient),
@@ -620,7 +621,7 @@ impl Modeler {
 
         let version_dir = self.data.version_dir(project_id, number)?;
         let dir = match trial {
-            Some((root, _)) => root.join("layout"),
+            Some((root, _, _)) => root.join("layout"),
             None => self.prepare_dir(project_id, number, options.test_piece.as_deref())?,
         };
         let staging = version_dir.join(format!(".prepare-{}", job.id));
@@ -669,14 +670,22 @@ impl Modeler {
             thumbnail_colour,
             dir: staging.clone(),
         };
-        if trial.is_some() {
+        if let Some((_, _, up)) = trial {
             for o in &mut preparation.orientations {
-                if o.up == [0., 0., 1.] && o.overridden.is_none() {
+                if crate::slicing::support::same_up(o.up, up) && o.overridden.is_none() {
                     o.preferred_by = None;
-                    o.source = "as_modelled".to_owned();
-                    o.explanation =
-                        "The original orientation was selected after comparing sliced paths."
-                            .to_owned();
+                    if up == [0., 0., 1.] {
+                        o.source = "as_modelled".to_owned();
+                        o.explanation =
+                            "The original orientation was selected after comparing sliced paths."
+                                .to_owned();
+                    } else {
+                        o.source = "face".to_owned();
+                        o.explanation = format!(
+                            "Turned {} after verifying lower support and total filament use.",
+                            o.turned
+                        );
+                    }
                 }
             }
         }

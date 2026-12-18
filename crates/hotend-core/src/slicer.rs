@@ -156,6 +156,9 @@ pub struct SliceBed {
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ToolpathAssessment {
+    /// Commanded filament for support, including interfaces and transitions, in mm.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub support_filament_mm: Option<f64>,
     /// Estimated union of model beads touching the bed, excluding brim and support.
     pub first_layer_contact_mm2: Option<f64>,
     pub first_layer_islands: Option<u32>,

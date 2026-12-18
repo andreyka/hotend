@@ -132,6 +132,7 @@ fn dimensions(
 pub(crate) fn assess(
     job: &SliceJob,
     evidence: Option<&SpatialEvidence>,
+    support_filament_mm: Option<f64>,
     warnings: &mut Vec<SliceWarning>,
 ) -> Option<ToolpathAssessment> {
     let Some(e) = evidence else {
@@ -140,6 +141,7 @@ pub(crate) fn assess(
         return None;
     };
     let mut report = ToolpathAssessment {
+        support_filament_mm,
         first_layer_contact_mm2: e.first_layer_contact_mm2,
         first_layer_islands: e.first_layer_islands,
         smallest_island_mm2: e.smallest_island_mm2,

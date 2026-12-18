@@ -414,6 +414,7 @@ function SliceSection() {
                 {!stale && !slicing && !standIn && summary.toolpath ? (
                   <ToolpathDetails
                     paths={summary.toolpath}
+                    filament={summary.filament}
                     comparison={summary.warnings.find((w) => w.code === "orientation_compared")?.message}
                   />
                 ) : null}

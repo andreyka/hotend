@@ -25,6 +25,7 @@ class Surface(prepare.PartGeometry):
         self.planar_normals = cross / (2 * self.planar_areas[:, None])
         self.tri_normals = np.empty((0, 3))
         self.tri_areas = np.empty(0)
+        self.unmeasured = 0
 
     def stand_directions(self):
         # Aggregate before testing the supporting plane. The CAD routine's dense
@@ -87,4 +88,5 @@ def place(part):
         fits=fits,
         as_received=choice.as_modelled,
         measures=choice.measures,
+        candidates=choice.candidates,
     )

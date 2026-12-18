@@ -1274,6 +1274,7 @@ impl Slicer {
         // The proof: the file must show the settings Hotend asked for.
         let proof_started = std::time::Instant::now();
         let mut verified_paths = None;
+        let mut support_filament_mm = None;
         let proof = match (setup.settings, bed, prepared) {
             (Some(settings), Some(bed), Some(prepared)) => {
                 let written = prepared
@@ -1320,6 +1321,7 @@ impl Slicer {
                     })?;
                 let supports = &rules.data().supports;
                 verified_paths = VerifiedPaths::from_scan(&scan, settings, supports.reach_mm);
+                support_filament_mm = scan.support_filament_mm;
                 if let Some(message) = report
                     .support_edge
                     .and_then(|edge| edge.warning(supports.edge_warn_mm))
@@ -1336,7 +1338,12 @@ impl Slicer {
             check_positions(job, printed, verified_paths.as_ref(), &mut warnings)?;
         }
         let toolpath = proof.as_ref().and_then(|report| {
-            crate::toolpath::assess(job, report.spatial.as_ref(), &mut warnings)
+            crate::toolpath::assess(
+                job,
+                report.spatial.as_ref(),
+                support_filament_mm,
+                &mut warnings,
+            )
         });
         let proof_ms = proof
             .as_ref()

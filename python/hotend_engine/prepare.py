@@ -233,10 +233,12 @@ class PartGeometry:
             keep = np.isin(mesh.triangle_face, curved)
             self.tri_normals, self.tri_areas = tri_normals[keep], tri_areas[keep]
             self.tri_face = mesh.triangle_face[keep]
+            self.tri_points = mesh.vertices[mesh.triangles[keep]].mean(axis=1)
             self.unmeasured = 0
         else:
             self.tri_normals, self.tri_areas = np.zeros((0, 3)), np.zeros(0)
             self.tri_face = np.zeros(0, dtype=int)
+            self.tri_points = np.empty((0, 3))
             self.unmeasured = len(curved)
         if usable:
             self.points = mesh.vertices
@@ -275,6 +277,28 @@ class PartGeometry:
             "fit_faces": sorted(fit_faces, key=lambda f: -f["area"])[:10],
             "weak_snaps": weak,
         }
+
+    def support_projection(self, up: np.ndarray, threshold: float) -> float | None:
+        """Rank a second slice by projected overhang area times distance to the bed.
+
+        This ignores shielding, bridges and how branches merge. It only suggests
+        a face to evaluate. It cannot set support settings or rank final G-code.
+        """
+        if self.unmeasured:
+            return None
+        up = np.asarray(up, dtype=float)
+        up = up / np.linalg.norm(up)
+        low = float((self.points @ up).min())
+        facing = self.planar_normals @ up
+        gap = self.planar_points @ up - low
+        take = (facing < threshold) & ~((facing < -0.9999) & (gap <= BED_TOLERANCE_MM))
+        moment = np.sum(self.planar_areas[take] * -facing[take] * gap[take].clip(min=0.))
+        if len(self.tri_areas):
+            facing = self.tri_normals @ up
+            take = facing < threshold
+            gap = self.tri_points[take] @ up - low
+            moment += np.sum(self.tri_areas[take] * -facing[take] * gap.clip(min=0.))
+        return round(float(moment), 4)
 
     def stand_directions(self) -> list[np.ndarray]:
         """Every `up` for which a planar face of at least MIN_STAND_AREA_MM2 lies on the
@@ -552,6 +576,7 @@ def choose_orientation(
             {"up": [float(v) for v in c["up"]], "turned": describe_up(c["up"]),
              "source": c["source"], "score": c["score"], "fits_reach": c["fits"],
              "recommended": c is recommended,
+             "support_projection_mm3": geometry.support_projection(c["up"], threshold),
              **({"above_preferred_height": True} if over_height(c) else {}),
              "contact": c["measures"]["contact"], "overhang": c["measures"]["overhang"],
              "height": c["measures"]["height"], "fit_overhang": c["measures"]["fit_overhang"],

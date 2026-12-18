@@ -1,15 +1,34 @@
-import type { ToolpathAssessment } from "@/lib/core";
+import type { FilamentUse, ToolpathAssessment } from "@/lib/core";
 import { area, plain } from "../format";
 import { S } from "../strings";
 
 const words = S.prepare.paths;
 const dimensions = (axes: number[]) => axes.map((value) => plain(value)).join(" × ") + " mm";
 
+// One material lets the slicer's own mass per metre stand in for density.
+// Keep the measured length alone when the spool split is unknown.
+function supportUse(mm: number, filament: FilamentUse[]) {
+  const length = mm >= 1000 ? `${plain(mm / 1000, 3)} m` : `${plain(mm)} mm`;
+  const spool = filament.length === 1 ? filament[0] : undefined;
+  if (!spool || mm <= 0 || !Number.isFinite(spool.grams) || spool.grams <= 0) return length;
+  const share = mm / (1000 * spool.metres);
+  if (!(share > 0 && share <= 1)) return length;
+  const grams = share * spool.grams;
+  const mass = grams < 0.01 ? "<0.01" : plain(grams);
+  const percent = share < 0.001 ? "<0.1" : plain(100 * share, 1);
+  return `${mass} g · ${percent}% · ${length}`;
+}
+
 /** Evidence from a current real slice. Unknown quantities never read as passing checks. */
-export function ToolpathDetails({ paths, comparison }: { paths: ToolpathAssessment; comparison?: string | undefined }) {
+export function ToolpathDetails({ paths, comparison, filament = [] }: {
+  paths: ToolpathAssessment;
+  comparison?: string | undefined;
+  filament?: FilamentUse[];
+}) {
   const contact = paths.first_layer_contact_mm2;
   const patches = paths.first_layer_islands;
   const islands = paths.unsupported_islands;
+  const support = paths.support_filament_mm;
   return (
     <details className="t-caption space-y-1 py-1 text-app-text-2" data-testid="toolpath-details">
       <summary className="t-ui-strong text-app-text">{words.title}</summary>
@@ -32,6 +51,12 @@ export function ToolpathDetails({ paths, comparison }: { paths: ToolpathAssessme
         ) : null}
         {paths.islands_without_brim !== null ? (
           <div><dt>{words.brim}</dt><dd>{paths.islands_without_brim}</dd></div>
+        ) : null}
+        {support != null ? (
+          <div>
+            <dt>{words.supportFilament}</dt>
+            <dd className="text-app-text">{supportUse(support, filament)}</dd>
+          </div>
         ) : null}
         <div>
           <dt>{words.unsupported}</dt>

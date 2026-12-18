@@ -9,6 +9,7 @@ pub mod orientation;
 mod plan;
 mod project;
 pub mod summary;
+pub mod support;
 
 pub use plan::ReviewSentence;
 pub use project::PROJECT_DIR;
@@ -374,7 +375,7 @@ impl Slicing {
         if blocked.is_none()
             && test_piece.is_none()
             && plate == 1
-            && let Some(chosen) = Box::pin(self.compare_source(
+            && let Some(chosen) = Box::pin(self.compare_orientation(
                 scope,
                 backend.as_ref(),
                 &settings,

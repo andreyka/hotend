@@ -248,6 +248,8 @@ pub struct ProofScan {
     pub tower_seen: bool,
     /// Extruding moves under a support feature, on any layer.
     pub support_moves: u64,
+    /// Positive filament motion on support paths within a complete native print section.
+    pub support_filament_mm: Option<f64>,
     /// The box of every support extruding move, `[[x low, x high], [y low, y high]]` in mm:
     /// the start and end of each (an arc: the box of its whole circle); `None` without one.
     pub support_box: Option<[[f64; 2]; 2]>,
@@ -314,6 +316,7 @@ struct State<'a> {
     feature: Option<Option<usize>>,
     feature_is_brim: bool,
     feature_is_support: bool,
+    support_filament_mm: f64,
     feed_mm_min: Option<f64>,
     bed_c: Option<f64>,
     fans: [Option<f64>; 16],
@@ -571,7 +574,11 @@ impl State<'_> {
                         self.e = e;
                         delta
                     }
-                    Some(e) => e,
+                    Some(e) => {
+                        // An M82 following relative moves resumes at the current E.
+                        self.e += e;
+                        e
+                    }
                 };
                 let from = self.at;
                 let relative = self.xy_relative;
@@ -595,6 +602,17 @@ impl State<'_> {
                         .is_none()
                 {
                     self.spatial = None;
+                }
+                // E-only primes, retractions and stationary XY moves lay no support.
+                // A full circle can end where it began and omit X/Y altogether.
+                if extruded > 0.0
+                    && self.feature_is_support
+                    && self.after_start
+                    && !self.in_end
+                    && self.layer > 0
+                    && (arc || from != to)
+                {
+                    self.support_filament_mm += extruded;
                 }
                 if extruded > 0.0 && moved {
                     if self.feature_is_support {
@@ -778,6 +796,9 @@ pub fn scan<R: Read>(reader: R, facts: &GcodeFacts, limits: &ScanLimits) -> Proo
     });
     if !state.scan.incomplete {
         state.scan.spatial = state.spatial.and_then(spatial::Tracker::finish);
+        if state.after_start && state.in_end && state.layer > 0 && state.scan.spatial.is_some() {
+            state.scan.support_filament_mm = Some(state.support_filament_mm);
+        }
     }
     state.scan
 }
@@ -794,6 +815,7 @@ impl<'a> State<'a> {
             feature: None,
             feature_is_brim: false,
             feature_is_support: false,
+            support_filament_mm: 0.0,
             feed_mm_min: None,
             bed_c: None,
             fans: [None; 16],
@@ -1729,6 +1751,80 @@ mod tests {
             scan_bytes: 1 << 30,
             line_bytes: 4096,
         }
+    }
+
+    #[test]
+    fn support_filament_counts_deposited_paths_only_inside_the_print() {
+        let facts = GcodeFacts::builtin().unwrap();
+        let text = "M83
+; FEATURE: Support
+G1 X90 Y90 E50
+; MACHINE_START_GCODE_END
+; CHANGE_LAYER
+; LINE_WIDTH: 0.5
+; FEATURE: Outer wall
+G1 X10 Y10 Z0.2
+G1 X20 E1
+; FEATURE: Support
+G1 X30 E2
+G1 E-1
+G1 E1
+G1 X30 Y10 E8
+G1 Z.3 E1
+G1 Z.2
+; FEATURE: Support interface
+G2 X40 Y10 I5 J0 E3
+G92 E10
+M82
+G1 X50 E14
+G1 X51 E13
+G1 X52
+; FEATURE: Support transition
+G3 I5 J0 E18
+; MACHINE_END_GCODE_START
+G1 X120 E200";
+        let parsed = scan(text.as_bytes(), facts, &limits());
+        assert_eq!(parsed.support_filament_mm, Some(2. + 3. + 4. + 5.));
+        let without_end = text.split("; MACHINE_END_GCODE_START").next().unwrap();
+        assert_eq!(
+            scan(without_end.as_bytes(), facts, &limits()).support_filament_mm,
+            None
+        );
+        let truncated = ScanLimits {
+            scan_bytes: text.len() as u64 - 3,
+            ..limits()
+        };
+        assert!(
+            scan(text.as_bytes(), facts, &truncated)
+                .support_filament_mm
+                .is_none()
+        );
+        let unknown = text.replace("; FEATURE: Support interface", "; FEATURE: Unknown");
+        assert!(
+            scan(unknown.as_bytes(), facts, &limits())
+                .support_filament_mm
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn measured_zero_requires_a_complete_print_section() {
+        let facts = GcodeFacts::builtin().unwrap();
+        let text = "; MACHINE_START_GCODE_END
+; CHANGE_LAYER
+; LINE_WIDTH: 0.5
+; FEATURE: Outer wall
+G1 X10 Y10 Z0.2
+G1 X20 E1
+; MACHINE_END_GCODE_START";
+        assert_eq!(
+            scan(text.as_bytes(), facts, &limits()).support_filament_mm,
+            Some(0.)
+        );
+        assert_eq!(
+            scan("".as_bytes(), facts, &limits()).support_filament_mm,
+            None
+        );
     }
 
     #[test]

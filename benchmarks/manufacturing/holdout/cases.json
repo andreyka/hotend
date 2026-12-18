@@ -1,0 +1,62 @@
+[
+  {
+    "id": "switch_panel",
+    "intent": "Fit a rectangular switch through a panel with two elongated mounting slots and a raised locating rim.",
+    "body": "shape = Box(76, 40, 4)\nshape = shape + Pos(0, 0, 3) * Box(40, 26, 4)\nshape = shape - Box(32, 18, 20)\nfor x in (-29, 29):\n    shape = shape - Pos(x, 0, 0) * Box(6, 12, 12)\n    for y in (-6, 6):\n        shape = shape - Pos(x, y, 0) * Cylinder(3, 12)\nreturn shape"
+  },
+  {
+    "id": "locating_flange",
+    "intent": "Seat a tube on a stepped circular flange with a central through bore and four mounting holes.",
+    "body": "shape = Cylinder(33, 6)\nshape = shape + Pos(0, 0, 6) * Cylinder(18, 10)\nshape = shape - Cylinder(12, 30)\nfor x, y in ((25, 0), (0, 25), (-25, 0), (0, -25)):\n    shape = shape - Pos(x, y, 0) * Cylinder(3, 20)\nreturn shape"
+  },
+  {
+    "id": "parts_caddy",
+    "intent": "Keep two kinds of fasteners separate in an open caddy with finger cutouts and a continuous floor.",
+    "body": "shape = Box(84, 48, 24)\nfor x in (-20, 20):\n    shape = shape - Pos(x, 0, 3) * Box(36, 40, 22)\n    shape = shape - Pos(x, -22, 12) * Rot(90, 0, 0) * Cylinder(9, 10)\nreturn shape"
+  },
+  {
+    "id": "slider_track",
+    "intent": "Retain a sliding nut under two parallel lips with end access and four mounting holes in the base wings.",
+    "body": "shape = Pos(0, 0, 2) * Box(76, 54, 4)\nshape = shape + Pos(0, 0, 10) * Box(76, 32, 16)\nshape = shape - Pos(0, 0, 9) * Box(82, 24, 10)\nshape = shape - Pos(0, 0, 16) * Box(82, 10, 8)\nfor x in (-29, 29):\n    for y in (-21, 21):\n        shape = shape - Pos(x, y, 0) * Cylinder(2.5, 15)\nreturn shape"
+  },
+  {
+    "id": "clamp_frame",
+    "intent": "Locate a clamping screw above an opposing flat jaw with room at the throat for stock.",
+    "body": "shape = Box(52, 26, 46)\nshape = shape - Pos(7, 0, 0) * Box(46, 32, 30)\nshape = shape - Pos(12, 0, 19) * Cylinder(5, 16)\nreturn shape"
+  },
+  {
+    "id": "bearing_block",
+    "intent": "Hold a through bearing in a horizontal barrel above a bolt-down foot, with end clearance on both sides.",
+    "body": "shape = Pos(0, 0, 3) * Box(68, 32, 6)\nshape = shape + Pos(0, 0, 14) * Box(22, 24, 20)\nshape = shape + Pos(0, 0, 26) * Rot(90, 0, 0) * Cylinder(17, 40)\nshape = shape - Pos(0, 0, 26) * Rot(90, 0, 0) * Cylinder(10, 50)\nfor x in (-25, 25):\n    shape = shape - Pos(x, 0, 0) * Cylinder(3.5, 20)\nreturn shape"
+  },
+  {
+    "id": "tee_adapter",
+    "intent": "Join three open, communicating passages in a tee with a flat circular flange on the branch.",
+    "body": "shape = Pos(0, 0, 32) * Rot(0, 90, 0) * Cylinder(12, 68)\nshape = shape + Pos(0, 0, 17) * Cylinder(10, 32)\nshape = shape + Pos(0, 0, 3) * Cylinder(21, 6)\nshape = shape - Pos(0, 0, 32) * Rot(0, 90, 0) * Cylinder(7, 76)\nshape = shape - Pos(0, 0, 15) * Cylinder(6, 36)\nreturn shape"
+  },
+  {
+    "id": "keyed_spool",
+    "intent": "Wind cord between two wide retaining discs on a keyed axle.",
+    "body": "shape = Cylinder(14, 30)\nfor z in (-16, 16):\n    shape = shape + Pos(0, 0, z) * Cylinder(29, 5)\nshape = shape - Cylinder(6, 46)\nshape = shape - Pos(7, 0, 0) * Box(6, 5, 46)\nreturn shape"
+  },
+  {
+    "id": "connector_housing",
+    "intent": "Mount two connectors on perpendicular walls of an open enclosure with internal mounting pillars.",
+    "body": "shape = Box(72, 56, 38)\nshape = shape - Pos(0, 0, 4) * Box(64, 48, 38)\nshape = shape - Pos(0, -26, 0) * Box(38, 10, 15)\nshape = shape - Pos(34, 0, 4) * Box(12, 24, 12)\nfor x in (-25, 25):\n    for y in (-17, 17):\n        shape = shape + Pos(x, y, -9) * Cylinder(5, 16)\n        shape = shape - Pos(x, y, -7) * Cylinder(2, 14)\nreturn shape"
+  },
+  {
+    "id": "air_distributor",
+    "intent": "Distribute air from a circular top opening across four side windows in a compact plenum.",
+    "body": "shape = Box(58, 48, 34)\nshape = shape - Box(50, 40, 26)\nshape = shape - Box(38, 60, 14)\nshape = shape - Box(66, 28, 14)\nshape = shape + Pos(0, 0, 20) * Cylinder(16, 10)\nshape = shape - Pos(0, 0, 19) * Cylinder(11, 20)\nreturn shape"
+  },
+  {
+    "id": "hinge_fork",
+    "intent": "Seat a transverse pin through two separated round-topped hinge ears on a drilled base.",
+    "body": "shape = Pos(0, 0, 3) * Box(64, 46, 6)\nfor y in (-14, 14):\n    shape = shape + Pos(0, y, 17) * Box(28, 10, 26)\n    shape = shape + Pos(0, y, 30) * Rot(90, 0, 0) * Cylinder(14, 10)\nshape = shape - Pos(0, 0, 30) * Rot(90, 0, 0) * Cylinder(7, 52)\nfor x in (-24, 24):\n    shape = shape - Pos(x, 0, 0) * Cylinder(3, 20)\nreturn shape"
+  },
+  {
+    "id": "staggered_shelves",
+    "intent": "Carry small sensors at two different heights on opposite sides of a centered upright with a mounting base.",
+    "body": "shape = Pos(0, 0, 3) * Box(58, 38, 6)\nshape = shape + Pos(0, 0, 26) * Box(8, 30, 46)\nshape = shape + Pos(-16, 0, 22) * Box(30, 30, 6)\nshape = shape + Pos(17, 0, 46) * Box(32, 30, 6)\nfor x, z in ((-20, 22), (22, 46)):\n    shape = shape - Pos(x, 0, z) * Cylinder(5, 12)\nfor x in (-21, 21):\n    for y in (-11, 11):\n        shape = shape - Pos(x, y, 0) * Cylinder(3, 18)\nreturn shape"
+  }
+]

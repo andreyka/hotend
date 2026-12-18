@@ -4,6 +4,12 @@ This is a small development regression suite. The inputs are 12 original designs
 including one long rail twice in different poses. They were chosen to expose
 placement and clearance issues. No generative model or printer is called.
 
+## Support material
+
+The [support evaluation](holdout/RESULTS.md) pairs a frozen set of 12 new CAD
+inputs with the prior build. Its inputs are independent of the placement pilot.
+The separate orientation probes include two shapes with high and low ledges.
+
 ## External comparison
 
 The [OpenGCode recheck](external/RECHECK.md) compares stock Bambu Studio,
@@ -82,7 +88,7 @@ python3 -B benchmarks/manufacturing/run.py "$PAYLOAD" --slicer "$STUDIO" \
   --out "$work/orientations.json"
 ```
 
-One test retains the turn and one restores the original pose. Check that the
+One test retains the turn, one restores the original pose and two compare support use. Check that the
 selected layout and plan persist on reslicing, a user-specified axis takes
 precedence, and a thin wall still prevents slicing. These probes stay outside
 the 12-case score.

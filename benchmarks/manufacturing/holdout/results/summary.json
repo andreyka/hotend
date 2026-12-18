@@ -1,0 +1,31 @@
+{
+  "cases": 12,
+  "paired": 12,
+  "before": {
+    "sliced": 12,
+    "grams": 249.16,
+    "hours": 11.195,
+    "support_mm": 7641.40487,
+    "estimated_support_g": 22.79102,
+    "unsupported_islands": 0.0,
+    "contact_assessed": 12,
+    "size_assessed": 12,
+    "size_warnings": 0,
+    "brim_warnings": 0
+  },
+  "after": {
+    "sliced": 12,
+    "grams": 249.16,
+    "hours": 11.19639,
+    "support_mm": 7641.40487,
+    "estimated_support_g": 22.79073,
+    "unsupported_islands": 0.0,
+    "contact_assessed": 12,
+    "size_assessed": 12,
+    "size_warnings": 0,
+    "brim_warnings": 0
+  },
+  "changed_pose": [],
+  "contact_reduced_beyond_one_pixel": [],
+  "new_warnings": {}
+}

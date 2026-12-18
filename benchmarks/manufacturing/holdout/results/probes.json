@@ -1,0 +1,154 @@
+[
+  {
+    "case": "collar",
+    "selected": "face",
+    "comparison": "Compared two verified orientations. Prepared 49 min, 15.9 g, 999 mm\u00b2 bed contact, 1012 mm of support filament. Alternative 43 min, 14.3 g, 999 mm\u00b2 bed contact, 470 mm of support filament. Used the alternate orientation for less support and lower total filament use.",
+    "manual_up": "+z",
+    "selected_slice": {
+      "time_s": 2607.0,
+      "grams": 14.3,
+      "toolpath": {
+        "support_filament_mm": 470.4029199999914,
+        "first_layer_contact_mm2": 999.0277777777778,
+        "first_layer_islands": 1,
+        "smallest_island_mm2": 999.0277777777778,
+        "islands_without_brim": null,
+        "unsupported_islands": 0,
+        "first_unsupported_layer": null,
+        "model_size_mm": [
+          50.02999999999999,
+          50.01999999999998,
+          30.0
+        ],
+        "planned_size_mm": [
+          50.0,
+          50.0,
+          30.0
+        ],
+        "pieces_expected": 1,
+        "pieces_compared": 1,
+        "max_size_delta_mm": [
+          0.029999999999986926,
+          0.01999999999998181,
+          0.0
+        ],
+        "max_position_delta_mm": 0.0
+      }
+    },
+    "source_slice": {
+      "time_s": 2961.0,
+      "grams": 15.91,
+      "toolpath": {
+        "support_filament_mm": 1012.3138700000746,
+        "first_layer_contact_mm2": 999.0555555555555,
+        "first_layer_islands": 1,
+        "smallest_island_mm2": 999.0555555555555,
+        "islands_without_brim": null,
+        "unsupported_islands": 0,
+        "first_unsupported_layer": null,
+        "model_size_mm": [
+          50.02999999999999,
+          50.01999999999998,
+          30.0
+        ],
+        "planned_size_mm": [
+          50.0,
+          50.0,
+          30.0
+        ],
+        "pieces_expected": 1,
+        "pieces_compared": 1,
+        "max_size_delta_mm": [
+          0.029999999999986926,
+          0.01999999999998181,
+          0.0
+        ],
+        "max_position_delta_mm": 0.0
+      }
+    }
+  },
+  {
+    "case": "short_spool",
+    "selected": "face",
+    "comparison": "Compared two verified orientations. Prepared 48 min, 15.0 g, 999 mm\u00b2 bed contact, 1098 mm of support filament. Alternative 42 min, 13.5 g, 999 mm\u00b2 bed contact, 612 mm of support filament. Used the alternate orientation for less support and lower total filament use.",
+    "manual_up": "+z",
+    "selected_slice": {
+      "time_s": 2532.0,
+      "grams": 13.53,
+      "toolpath": {
+        "support_filament_mm": 611.6372299999807,
+        "first_layer_contact_mm2": 999.0277777777778,
+        "first_layer_islands": 1,
+        "smallest_island_mm2": 999.0277777777778,
+        "islands_without_brim": null,
+        "unsupported_islands": 0,
+        "first_unsupported_layer": null,
+        "model_size_mm": [
+          54.02999999999999,
+          54.02899999999998,
+          22.0
+        ],
+        "planned_size_mm": [
+          54.0,
+          54.0,
+          22.0
+        ],
+        "pieces_expected": 1,
+        "pieces_compared": 1,
+        "max_size_delta_mm": [
+          0.029999999999986926,
+          0.02899999999998215,
+          0.0
+        ],
+        "max_position_delta_mm": 0.0004999999999881766
+      }
+    },
+    "source_slice": {
+      "time_s": 2903.0,
+      "grams": 14.98,
+      "toolpath": {
+        "support_filament_mm": 1097.646450000057,
+        "first_layer_contact_mm2": 999.0555555555555,
+        "first_layer_islands": 1,
+        "smallest_island_mm2": 999.0555555555555,
+        "islands_without_brim": null,
+        "unsupported_islands": 0,
+        "first_unsupported_layer": null,
+        "model_size_mm": [
+          54.02999999999999,
+          54.02899999999998,
+          22.0
+        ],
+        "planned_size_mm": [
+          54.0,
+          54.0,
+          22.0
+        ],
+        "pieces_expected": 1,
+        "pieces_compared": 1,
+        "max_size_delta_mm": [
+          0.029999999999986926,
+          0.02899999999998215,
+          0.0
+        ],
+        "max_position_delta_mm": 0.0004999999999881766
+      }
+    }
+  },
+  {
+    "case": "tunnel",
+    "selected": "as_modelled",
+    "comparison": "Compared two verified orientations. Prepared 46 min, 12.2 g, 394 mm\u00b2 bed contact, 0 mm of support filament. Alternative 21 min, 9.5 g, 2694 mm\u00b2 bed contact, 0 mm of support filament. Used the original orientation for more first-layer contact.",
+    "manual_up": "+z"
+  },
+  {
+    "case": "upright",
+    "selected": "face",
+    "comparison": "Compared two verified orientations. Prepared 27 min, 14.5 g, 2241 mm\u00b2 bed contact, 0 mm of support filament. Alternative 54 min, 14.6 g, 612 mm\u00b2 bed contact, 0 mm of support filament. Kept the prepared orientation. The alternative did not meet all criteria for changing the orientation.",
+    "manual_up": "+z"
+  },
+  {
+    "case": "thin",
+    "blocked_by": "min_wall"
+  }
+]

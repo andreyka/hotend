@@ -1,0 +1,1026 @@
+{
+  "summary": {
+    "before": {
+      "accepted": 19,
+      "paired": 19,
+      "support_mm": 5442.05656,
+      "support_g": 16.2312,
+      "grams": 454.776,
+      "hours": 21.2005,
+      "unsupported_islands": 0,
+      "size_flags": 1
+    },
+    "after": {
+      "accepted": 19,
+      "paired": 19,
+      "support_mm": 5439.61339,
+      "support_g": 16.22392,
+      "grams": 454.772,
+      "hours": 21.2003,
+      "unsupported_islands": 0,
+      "size_flags": 1
+    }
+  },
+  "rows": [
+    {
+      "id": "benchy",
+      "source_sha256": "6ab57f1c3f8e86bc3cbd302c6fa6270acf06277c6335454e922419c25d42e97e",
+      "before": {
+        "chosen": "planned",
+        "verdict": "sliced",
+        "first_layer_contact_mm2": 414.5,
+        "unsupported_islands": 0,
+        "size_error_mm": [
+          0.0,
+          0.001,
+          0.0
+        ],
+        "grams": 13.503613471984863,
+        "time_s": 3237.60693359375,
+        "sha256": "226d988ab0e9ee58db645accd19d7d6e231dab09aa80489b4d1f38946a3eb830",
+        "islands_without_brim": 1,
+        "material": {
+          "support_mm": 299.76669,
+          "interface_mm": 18.47736,
+          "model_mm": 4186.64013,
+          "adhesion_mm": 41.13329,
+          "other_mm": 0.0,
+          "total_mm": 4527.54011,
+          "header_mm": 4527.54
+        }
+      },
+      "after": {
+        "chosen": "planned",
+        "verdict": "sliced",
+        "first_layer_contact_mm2": 414.5,
+        "unsupported_islands": 0,
+        "size_error_mm": [
+          0.0,
+          0.001,
+          0.0
+        ],
+        "grams": 13.503395080566406,
+        "time_s": 3230.19580078125,
+        "sha256": "b0476c92f4c292ab5d245e948dd5d9639d2237dd9cc0bc867181fe8c4ea69795",
+        "islands_without_brim": 1,
+        "material": {
+          "support_mm": 299.76669,
+          "interface_mm": 18.47736,
+          "model_mm": 4186.56703,
+          "adhesion_mm": 41.13329,
+          "other_mm": 0.0,
+          "total_mm": 4527.46701,
+          "header_mm": 4527.47
+        }
+      }
+    },
+    {
+      "id": "autodesk_fdm",
+      "source_sha256": "724a5c042799fbfe63ce9f8ad3324bdd794fd794b61c532cf5e945b7df58b1a8",
+      "before": {
+        "chosen": "planned",
+        "verdict": "sliced",
+        "first_layer_contact_mm2": 94.05555555555556,
+        "unsupported_islands": 0,
+        "size_error_mm": [
+          0.03,
+          0.1219,
+          0.2589
+        ],
+        "grams": 42.51410675048828,
+        "time_s": 9397.9892578125,
+        "sha256": "9095f789b7a92ad13c6b28b36454ae8e020c737723e5451d12931614412f0921",
+        "islands_without_brim": 0,
+        "material": {
+          "support_mm": 274.9839,
+          "interface_mm": 3.47311,
+          "model_mm": 13831.32314,
+          "adhesion_mm": 147.97641,
+          "other_mm": 0.0,
+          "total_mm": 14254.28345,
+          "header_mm": 14254.28
+        }
+      },
+      "after": {
+        "chosen": "planned",
+        "verdict": "sliced",
+        "first_layer_contact_mm2": 94.05555555555556,
+        "unsupported_islands": 0,
+        "size_error_mm": [
+          0.03,
+          0.1219,
+          0.2589
+        ],
+        "grams": 42.51381301879883,
+        "time_s": 9392.7763671875,
+        "sha256": "a376789170aa1bbcb5f9e0e7e74565c114aff8f27422422b9106b29bc482aefb",
+        "islands_without_brim": 0,
+        "material": {
+          "support_mm": 274.9839,
+          "interface_mm": 3.47311,
+          "model_mm": 13831.22462,
+          "adhesion_mm": 147.97641,
+          "other_mm": 0.0,
+          "total_mm": 14254.18493,
+          "header_mm": 14254.19
+        }
+      }
+    },
+    {
+      "id": "nist_am",
+      "source_sha256": "f46099714f8dd06096ecb5110124445cb2aea771254a7d1a56202f22db9aa6f7",
+      "before": {
+        "chosen": "planned",
+        "verdict": "sliced",
+        "first_layer_contact_mm2": 9774.333333333334,
+        "unsupported_islands": 0,
+        "size_error_mm": [
+          0.1734,
+          0.1734,
+          0.0
+        ],
+        "grams": 44.32683563232422,
+        "time_s": 5389.82568359375,
+        "sha256": "ec62fcb0bb946b63056b3a49a822ffe70167fcd0f0a71c6bcdc41a4792fde6a4",
+        "islands_without_brim": null,
+        "material": {
+          "support_mm": 51.40888,
+          "interface_mm": 2.68708,
+          "model_mm": 14810.6538,
+          "adhesion_mm": 0.0,
+          "other_mm": 0.0,
+          "total_mm": 14862.06268,
+          "header_mm": 14862.06
+        }
+      },
+      "after": {
+        "chosen": "planned",
+        "verdict": "sliced",
+        "first_layer_contact_mm2": 9774.333333333334,
+        "unsupported_islands": 0,
+        "size_error_mm": [
+          0.1734,
+          0.1734,
+          0.0
+        ],
+        "grams": 44.329158782958984,
+        "time_s": 5397.14306640625,
+        "sha256": "92ef959418aa17d1cef561b54bc9b81c4adc972d696ec1ea74da869d7a1e4a1f",
+        "islands_without_brim": null,
+        "material": {
+          "support_mm": 51.40888,
+          "interface_mm": 2.68708,
+          "model_mm": 14811.43077,
+          "adhesion_mm": 0.0,
+          "other_mm": 0.0,
+          "total_mm": 14862.83965,
+          "header_mm": 14862.84
+        }
+      }
+    },
+    {
+      "id": "rackstack_evaluation",
+      "source_sha256": "a192f2c426b11305be39c328bef5a769288ec5cdef534f74daf7e557680e5905",
+      "before": {
+        "chosen": "planned",
+        "verdict": "sliced",
+        "first_layer_contact_mm2": 1232.9166666666667,
+        "unsupported_islands": 0,
+        "size_error_mm": [
+          0.015,
+          0.015,
+          0.0
+        ],
+        "grams": 11.727054595947266,
+        "time_s": 2175.154541015625,
+        "sha256": "8aaa86789ee15880caaa83f254e1b7dfa5f33e5b0708d935f9fdccde4b681015",
+        "islands_without_brim": null,
+        "material": {
+          "support_mm": 22.50613,
+          "interface_mm": 1.90844,
+          "model_mm": 3909.38302,
+          "adhesion_mm": 0.0,
+          "other_mm": 0.0,
+          "total_mm": 3931.88915,
+          "header_mm": 3931.89
+        }
+      },
+      "after": {
+        "chosen": "planned",
+        "verdict": "sliced",
+        "first_layer_contact_mm2": 1232.9166666666667,
+        "unsupported_islands": 0,
+        "size_error_mm": [
+          0.015,
+          0.015,
+          0.0
+        ],
+        "grams": 11.727474212646484,
+        "time_s": 2177.293212890625,
+        "sha256": "d26921de1d8e3da8eba7402686e14b960037b75552a1d8508a6536f73aab6b5a",
+        "islands_without_brim": null,
+        "material": {
+          "support_mm": 22.50613,
+          "interface_mm": 1.90844,
+          "model_mm": 3909.52389,
+          "adhesion_mm": 0.0,
+          "other_mm": 0.0,
+          "total_mm": 3932.03002,
+          "header_mm": 3932.03
+        }
+      }
+    },
+    {
+      "id": "nasa_wrench",
+      "source_sha256": "2791ee75ee191ade5dfe8f7f498f0b6c150062da05b1c56f99944f97d2a32537",
+      "before": {
+        "chosen": "planned",
+        "verdict": "sliced",
+        "first_layer_contact_mm2": 1585.0833333333333,
+        "unsupported_islands": 0,
+        "size_error_mm": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "grams": 20.66912841796875,
+        "time_s": 3371.2548828125,
+        "sha256": "1cdf0ed1d2c5002540c88089aecc8ec2a578f68af7fea18170329c565b2240c9",
+        "islands_without_brim": 3,
+        "material": {
+          "support_mm": 6.12581,
+          "interface_mm": 0.0,
+          "model_mm": 6829.03223,
+          "adhesion_mm": 94.86165,
+          "other_mm": 0.0,
+          "total_mm": 6930.01969,
+          "header_mm": 6930.02
+        }
+      },
+      "after": {
+        "chosen": "planned",
+        "verdict": "sliced",
+        "first_layer_contact_mm2": 1585.0833333333333,
+        "unsupported_islands": 0,
+        "size_error_mm": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "grams": 20.6695556640625,
+        "time_s": 3370.53564453125,
+        "sha256": "19c815aadd163179c050561151d4612b69b30438317e23952c95f85732fb7bb4",
+        "islands_without_brim": 3,
+        "material": {
+          "support_mm": 6.12581,
+          "interface_mm": 0.0,
+          "model_mm": 6829.17544,
+          "adhesion_mm": 94.86165,
+          "other_mm": 0.0,
+          "total_mm": 6930.1629,
+          "header_mm": 6930.16
+        }
+      }
+    },
+    {
+      "id": "aloha_servo_gear",
+      "source_sha256": "4b898b8e31784df0d66f258133ed2dcefcd924597b5c36136d4c6ce521c9d6b1",
+      "before": {
+        "chosen": "planned",
+        "verdict": "sliced",
+        "first_layer_contact_mm2": 422.1111111111111,
+        "unsupported_islands": 0,
+        "size_error_mm": [
+          0.0168,
+          0.0326,
+          0.0
+        ],
+        "grams": 5.416460037231445,
+        "time_s": 1438.0841064453125,
+        "sha256": "2bffa153c09d06b11bb3ac8efbbb9b03629cd199275bb56a8f7e7fca0d8bcc3f",
+        "islands_without_brim": null,
+        "material": {
+          "support_mm": 0.0,
+          "interface_mm": 0.0,
+          "model_mm": 1816.05027,
+          "adhesion_mm": 0.0,
+          "other_mm": 0.0,
+          "total_mm": 1816.05027,
+          "header_mm": 1816.05
+        }
+      },
+      "after": {
+        "chosen": "planned",
+        "verdict": "sliced",
+        "first_layer_contact_mm2": 422.1111111111111,
+        "unsupported_islands": 0,
+        "size_error_mm": [
+          0.0168,
+          0.0326,
+          0.0
+        ],
+        "grams": 5.416384220123291,
+        "time_s": 1437.9234619140625,
+        "sha256": "49efdeeb84f70ee5c80e8baceade77305e56e46ecaa53dca787f9d4a702a87ba",
+        "islands_without_brim": null,
+        "material": {
+          "support_mm": 0.0,
+          "interface_mm": 0.0,
+          "model_mm": 1816.02487,
+          "adhesion_mm": 0.0,
+          "other_mm": 0.0,
+          "total_mm": 1816.02487,
+          "header_mm": 1816.02
+        }
+      }
+    },
+    {
+      "id": "rackstack_hinge",
+      "source_sha256": "5e04b5da279febdb8efbfeb7e05ef50787e8fe4cfba2de477b26d7a3810b8c57",
+      "before": {
+        "chosen": "planned",
+        "verdict": "sliced",
+        "first_layer_contact_mm2": 103.02777777777777,
+        "unsupported_islands": 0,
+        "size_error_mm": [
+          0.0,
+          0.0,
+          0.1
+        ],
+        "grams": 0.4173787832260132,
+        "time_s": 501.683837890625,
+        "sha256": "b261645fdbe87ea8fe87eb2518181904428ad2d539b7f01ff523719c60603f8c",
+        "islands_without_brim": 0,
+        "material": {
+          "support_mm": 0.0,
+          "interface_mm": 0.0,
+          "model_mm": 125.636,
+          "adhesion_mm": 14.30426,
+          "other_mm": 0.0,
+          "total_mm": 139.94026,
+          "header_mm": 139.94
+        }
+      },
+      "after": {
+        "chosen": "planned",
+        "verdict": "sliced",
+        "first_layer_contact_mm2": 103.02777777777777,
+        "unsupported_islands": 0,
+        "size_error_mm": [
+          0.0,
+          0.0,
+          0.1
+        ],
+        "grams": 0.41737598180770874,
+        "time_s": 501.82342529296875,
+        "sha256": "80f47088cc86b333689cc8dfc44863c1e2cbd06137ae2e9c798c7fc6dd31134c",
+        "islands_without_brim": 0,
+        "material": {
+          "support_mm": 0.0,
+          "interface_mm": 0.0,
+          "model_mm": 125.63506,
+          "adhesion_mm": 14.30426,
+          "other_mm": 0.0,
+          "total_mm": 139.93932,
+          "header_mm": 139.94
+        }
+      }
+    },
+    {
+      "id": "moveo_gripper_left",
+      "source_sha256": "5bca365190633f9d3c14353114a9c870f5601fd91520d383969dae7106e88c11",
+      "before": {
+        "chosen": "planned",
+        "verdict": "sliced",
+        "first_layer_contact_mm2": 716.7222222222222,
+        "unsupported_islands": 0,
+        "size_error_mm": [
+          0.0058,
+          0.029,
+          0.0109
+        ],
+        "grams": 6.302321434020996,
+        "time_s": 1625.233154296875,
+        "sha256": "5026fbd20bd8c011b906dff7d821b954ad79d923ebfbb7d58bc78699e39fbe13",
+        "islands_without_brim": null,
+        "material": {
+          "support_mm": 95.6417,
+          "interface_mm": 5.47635,
+          "model_mm": 2017.42313,
+          "adhesion_mm": 0.0,
+          "other_mm": 0.0,
+          "total_mm": 2113.06483,
+          "header_mm": 2113.06
+        }
+      },
+      "after": {
+        "chosen": "planned",
+        "verdict": "sliced",
+        "first_layer_contact_mm2": 716.7222222222222,
+        "unsupported_islands": 0,
+        "size_error_mm": [
+          0.0058,
+          0.029,
+          0.0109
+        ],
+        "grams": 6.302618026733398,
+        "time_s": 1627.6392822265625,
+        "sha256": "dc0a2850d24ec941dd13ff7e461455c2e01d56925cd928def79e66f4723cd615",
+        "islands_without_brim": null,
+        "material": {
+          "support_mm": 95.6417,
+          "interface_mm": 5.47635,
+          "model_mm": 2017.52272,
+          "adhesion_mm": 0.0,
+          "other_mm": 0.0,
+          "total_mm": 2113.16442,
+          "header_mm": 2113.16
+        }
+      }
+    },
+    {
+      "id": "electronics_enclosure",
+      "source_sha256": "912dd38cbc1b62f41fb0c1581a3c5e1fcd35297dd2e97a62239a0c8939e8b9d3",
+      "before": {
+        "chosen": "planned",
+        "verdict": "sliced",
+        "first_layer_contact_mm2": 2360.3055555555557,
+        "unsupported_islands": 0,
+        "size_error_mm": [
+          0.015,
+          0.015,
+          0.0
+        ],
+        "grams": 13.577258110046387,
+        "time_s": 2491.962158203125,
+        "sha256": "75951083fc326d7fb73fdaf9432513b1a8fc6553bab5d633cf0a701d64c11dff",
+        "islands_without_brim": 0,
+        "material": {
+          "support_mm": 0.0,
+          "interface_mm": 0.0,
+          "model_mm": 4365.59517,
+          "adhesion_mm": 186.63666,
+          "other_mm": 0.0,
+          "total_mm": 4552.23183,
+          "header_mm": 4552.23
+        }
+      },
+      "after": {
+        "chosen": "planned",
+        "verdict": "sliced",
+        "first_layer_contact_mm2": 2360.3055555555557,
+        "unsupported_islands": 0,
+        "size_error_mm": [
+          0.015,
+          0.015,
+          0.0
+        ],
+        "grams": 13.577258110046387,
+        "time_s": 2491.962158203125,
+        "sha256": "1f5ce9c2b5a06ee2660cb7b0c72c91931097d1bd10cb6415f9aa5ed458d5e5d4",
+        "islands_without_brim": 0,
+        "material": {
+          "support_mm": 0.0,
+          "interface_mm": 0.0,
+          "model_mm": 4365.59517,
+          "adhesion_mm": 186.63666,
+          "other_mm": 0.0,
+          "total_mm": 4552.23183,
+          "header_mm": 4552.23
+        }
+      }
+    },
+    {
+      "id": "rackstack_main_rail",
+      "source_sha256": "7aa1aa0978472287a67ad5edb5c5e466a16d64065343cc6fe075b8d43ddceda6",
+      "before": {
+        "chosen": "original",
+        "verdict": "sliced",
+        "first_layer_contact_mm2": 3255.0,
+        "unsupported_islands": 0,
+        "size_error_mm": [
+          0.03,
+          0.0,
+          0.0
+        ],
+        "grams": 15.02359676361084,
+        "time_s": 2642.599365234375,
+        "sha256": "5063de92a85d414529461e0935819ba7a3bced6029845dd8bf004e379981c3b7",
+        "islands_without_brim": null,
+        "material": {
+          "support_mm": 0.0,
+          "interface_mm": 0.0,
+          "model_mm": 5037.16585,
+          "adhesion_mm": 0.0,
+          "other_mm": 0.0,
+          "total_mm": 5037.16585,
+          "header_mm": 5037.17
+        }
+      },
+      "after": {
+        "chosen": "original",
+        "verdict": "sliced",
+        "first_layer_contact_mm2": 3255.0,
+        "unsupported_islands": 0,
+        "size_error_mm": [
+          0.03,
+          0.0,
+          0.0
+        ],
+        "grams": 15.023575782775879,
+        "time_s": 2635.55322265625,
+        "sha256": "d0a05bcf5c2425fc1534d68dfcccdeddcb38141e64f0ffeba4d08da3e828b8bf",
+        "islands_without_brim": null,
+        "material": {
+          "support_mm": 0.0,
+          "interface_mm": 0.0,
+          "model_mm": 5037.15872,
+          "adhesion_mm": 0.0,
+          "other_mm": 0.0,
+          "total_mm": 5037.15872,
+          "header_mm": 5037.16
+        }
+      }
+    },
+    {
+      "id": "rackstack_side_wall",
+      "source_sha256": "767252509954047300f187aa8c0b16f5e9fe61738146a9a6b1aa8d86f5b1104a",
+      "before": {
+        "chosen": "planned",
+        "verdict": "sliced",
+        "first_layer_contact_mm2": 17213.277777777777,
+        "unsupported_islands": 0,
+        "size_error_mm": [
+          0.03,
+          0.0359,
+          0.006
+        ],
+        "grams": 52.756317138671875,
+        "time_s": 6335.23779296875,
+        "sha256": "71ff5e1f88e48850d0c6891f89381d288691cb42a66a30c139676b35fae89fcf",
+        "islands_without_brim": null,
+        "material": {
+          "support_mm": 0.0,
+          "interface_mm": 0.0,
+          "model_mm": 17688.32776,
+          "adhesion_mm": 0.0,
+          "other_mm": 0.0,
+          "total_mm": 17688.32776,
+          "header_mm": 17688.33
+        }
+      },
+      "after": {
+        "chosen": "planned",
+        "verdict": "sliced",
+        "first_layer_contact_mm2": 17213.277777777777,
+        "unsupported_islands": 0,
+        "size_error_mm": [
+          0.03,
+          0.0359,
+          0.006
+        ],
+        "grams": 52.75631332397461,
+        "time_s": 6334.52001953125,
+        "sha256": "21c3ad1172e531e3fba114226d12ab1162217c926cd9c1583a4f688187f2dedb",
+        "islands_without_brim": null,
+        "material": {
+          "support_mm": 0.0,
+          "interface_mm": 0.0,
+          "model_mm": 17688.32751,
+          "adhesion_mm": 0.0,
+          "other_mm": 0.0,
+          "total_mm": 17688.32751,
+          "header_mm": 17688.33
+        }
+      }
+    },
+    {
+      "id": "moveo_electronics_box",
+      "source_sha256": "c0de076942198180ec55b95c53f4f1b8d1e5542f9d0662e79aecfb3e41043bd0",
+      "before": {
+        "chosen": "planned",
+        "verdict": "blocked"
+      },
+      "after": {
+        "chosen": "planned",
+        "verdict": "blocked"
+      }
+    },
+    {
+      "id": "aloha_under_arm",
+      "source_sha256": "537b03e68ff7c061da4cc70bf0b5a61018a76c00bccc72d61f022d1644230db5",
+      "before": {
+        "chosen": "planned",
+        "verdict": "sliced",
+        "first_layer_contact_mm2": 2641.25,
+        "unsupported_islands": 0,
+        "size_error_mm": [
+          0.0058,
+          0.03,
+          0.0
+        ],
+        "grams": 38.431583404541016,
+        "time_s": 5174.79248046875,
+        "sha256": "f0aa2bdceed5d3063ad2d8a52e359ffa75c246251a2ccbb87ae3aa46a01d6f09",
+        "islands_without_brim": null,
+        "material": {
+          "support_mm": 183.49089,
+          "interface_mm": 2.74998,
+          "model_mm": 12701.98905,
+          "adhesion_mm": 0.0,
+          "other_mm": 0.0,
+          "total_mm": 12885.47994,
+          "header_mm": 12885.48
+        }
+      },
+      "after": {
+        "chosen": "planned",
+        "verdict": "sliced",
+        "first_layer_contact_mm2": 2641.25,
+        "unsupported_islands": 0,
+        "size_error_mm": [
+          0.0058,
+          0.03,
+          0.0
+        ],
+        "grams": 38.4318962097168,
+        "time_s": 5185.11572265625,
+        "sha256": "e0ff5c03bb9c71376ce1ec31b99f2d89511114c21b0001fea1efa7d55e60e529",
+        "islands_without_brim": null,
+        "material": {
+          "support_mm": 183.49089,
+          "interface_mm": 2.74998,
+          "model_mm": 12702.09345,
+          "adhesion_mm": 0.0,
+          "other_mm": 0.0,
+          "total_mm": 12885.58434,
+          "header_mm": 12885.59
+        }
+      }
+    },
+    {
+      "id": "amazing_distal_shell",
+      "source_sha256": "b6ac7c9d37b7b9cfb6563534b42c533871f3f03e23df59bfa5d2e9dfcaf8fc3f",
+      "before": {
+        "chosen": "planned",
+        "verdict": "sliced",
+        "first_layer_contact_mm2": 13.25,
+        "unsupported_islands": 0,
+        "size_error_mm": [
+          0.0246,
+          0.0295,
+          0.0158
+        ],
+        "grams": 5.503467559814453,
+        "time_s": 2349.126708984375,
+        "sha256": "db8956979dc5579e83a0c521359b006b1aae1621ba8ccfeb2182a97e0ec9fd6e",
+        "islands_without_brim": 0,
+        "material": {
+          "support_mm": 540.89267,
+          "interface_mm": 49.807,
+          "model_mm": 1297.87335,
+          "adhesion_mm": 6.45642,
+          "other_mm": 0.0,
+          "total_mm": 1845.22244,
+          "header_mm": 1845.22
+        }
+      },
+      "after": {
+        "chosen": "planned",
+        "verdict": "sliced",
+        "first_layer_contact_mm2": 13.25,
+        "unsupported_islands": 0,
+        "size_error_mm": [
+          0.0246,
+          0.0295,
+          0.0158
+        ],
+        "grams": 5.5033392906188965,
+        "time_s": 2349.395751953125,
+        "sha256": "2112cec9cbcd1c23ae8946625a8d45ddf5e76b63f2da0138e3464321670864c9",
+        "islands_without_brim": 0,
+        "material": {
+          "support_mm": 540.89267,
+          "interface_mm": 49.807,
+          "model_mm": 1297.8303,
+          "adhesion_mm": 6.45642,
+          "other_mm": 0.0,
+          "total_mm": 1845.17939,
+          "header_mm": 1845.18
+        }
+      }
+    },
+    {
+      "id": "amazing_palm_shell",
+      "source_sha256": "7ea46c5e9ba52c1eb58e33f3585546c28cb4307760b9da5d0515ddc56f9f9985",
+      "before": {
+        "chosen": "planned",
+        "verdict": "sliced",
+        "first_layer_contact_mm2": 1223.3333333333333,
+        "unsupported_islands": 0,
+        "size_error_mm": [
+          0.0025,
+          0.001,
+          0.1069
+        ],
+        "grams": 33.03291702270508,
+        "time_s": 5826.40869140625,
+        "sha256": "d17b72ff0e590fd1dc270f0c7b1e8043ec24b8d16585c984efb657fc5b8312f9",
+        "islands_without_brim": 0,
+        "material": {
+          "support_mm": 184.50362,
+          "interface_mm": 4.2242,
+          "model_mm": 10770.77165,
+          "adhesion_mm": 120.12041,
+          "other_mm": 0.0,
+          "total_mm": 11075.39568,
+          "header_mm": 11075.4
+        }
+      },
+      "after": {
+        "chosen": "planned",
+        "verdict": "sliced",
+        "first_layer_contact_mm2": 1223.3333333333333,
+        "unsupported_islands": 0,
+        "size_error_mm": [
+          0.0025,
+          0.001,
+          0.1069
+        ],
+        "grams": 33.03291702270508,
+        "time_s": 5826.40869140625,
+        "sha256": "5d4e939dd2bceee619d32b05a3f80142bff3e1803077afcd5324cf30ce02a71a",
+        "islands_without_brim": 0,
+        "material": {
+          "support_mm": 184.50362,
+          "interface_mm": 4.2242,
+          "model_mm": 10770.77165,
+          "adhesion_mm": 120.12041,
+          "other_mm": 0.0,
+          "total_mm": 11075.39568,
+          "header_mm": 11075.4
+        }
+      }
+    },
+    {
+      "id": "amazing_top_shell",
+      "source_sha256": "ab890b92b8990429fa1c0017adf58de336ab21a09bc5444bca52935e9616e3d1",
+      "before": {
+        "chosen": "planned",
+        "verdict": "sliced",
+        "first_layer_contact_mm2": 569.0,
+        "unsupported_islands": 0,
+        "size_error_mm": [
+          0.1981,
+          0.0031,
+          0.0372
+        ],
+        "grams": 28.690752029418945,
+        "time_s": 6352.91552734375,
+        "sha256": "1d2ad1bb2eed2a33e4f3cb7490866a430349dd8d354107762ab790be5a67fa48",
+        "islands_without_brim": 0,
+        "material": {
+          "support_mm": 1227.18153,
+          "interface_mm": 4.45766,
+          "model_mm": 8212.51028,
+          "adhesion_mm": 179.84665,
+          "other_mm": 0.0,
+          "total_mm": 9619.53846,
+          "header_mm": 9619.54
+        }
+      },
+      "after": {
+        "chosen": "planned",
+        "verdict": "sliced",
+        "first_layer_contact_mm2": 569.0,
+        "unsupported_islands": 0,
+        "size_error_mm": [
+          0.1981,
+          0.0031,
+          0.0372
+        ],
+        "grams": 28.690750122070312,
+        "time_s": 6352.79443359375,
+        "sha256": "f3a4d8218d7e1a114505f3477dc6e9f4c8706306a75411a1a6ddbdc9a7257668",
+        "islands_without_brim": 0,
+        "material": {
+          "support_mm": 1227.18153,
+          "interface_mm": 4.45766,
+          "model_mm": 8212.50981,
+          "adhesion_mm": 179.84665,
+          "other_mm": 0.0,
+          "total_mm": 9619.53799,
+          "header_mm": 9619.54
+        }
+      }
+    },
+    {
+      "id": "aloha_gripper_jaw",
+      "source_sha256": "403763bbab8656cc7ce5ea6374741d0860bd19426b5b4b0041de3a2c1275f90b",
+      "before": {
+        "chosen": "planned",
+        "verdict": "sliced",
+        "first_layer_contact_mm2": 754.4166666666666,
+        "unsupported_islands": 0,
+        "size_error_mm": [
+          0.0239,
+          0.0215,
+          0.0005
+        ],
+        "grams": 15.042563438415527,
+        "time_s": 3066.412353515625,
+        "sha256": "8a08eceb301a75450400b3015eb1681b363805e9b1a396ec0e98313a1de0f506",
+        "islands_without_brim": 0,
+        "material": {
+          "support_mm": 123.01011,
+          "interface_mm": 0.0,
+          "model_mm": 4842.86682,
+          "adhesion_mm": 77.64828,
+          "other_mm": 0.0,
+          "total_mm": 5043.52521,
+          "header_mm": 5043.53
+        }
+      },
+      "after": {
+        "chosen": "planned",
+        "verdict": "sliced",
+        "first_layer_contact_mm2": 754.4166666666666,
+        "unsupported_islands": 0,
+        "size_error_mm": [
+          0.0239,
+          0.0215,
+          0.0005
+        ],
+        "grams": 15.042378425598145,
+        "time_s": 3065.73681640625,
+        "sha256": "fb1826b279716a392f6c2f73c84cdf49a4fe5dfe74148f24762e5c62d9b26de9",
+        "islands_without_brim": 0,
+        "material": {
+          "support_mm": 123.01011,
+          "interface_mm": 0.0,
+          "model_mm": 4842.80447,
+          "adhesion_mm": 77.64828,
+          "other_mm": 0.0,
+          "total_mm": 5043.46286,
+          "header_mm": 5043.46
+        }
+      }
+    },
+    {
+      "id": "so_arm_springy_trigger",
+      "source_sha256": "777d30f931558811b28d6397ec236047b706c00d6f7b7b109662e2defb00e39d",
+      "before": {
+        "chosen": "planned",
+        "verdict": "sliced",
+        "first_layer_contact_mm2": 487.5833333333333,
+        "unsupported_islands": 0,
+        "size_error_mm": [
+          0.0242,
+          0.0294,
+          0.0
+        ],
+        "grams": 9.05500602722168,
+        "time_s": 2540.958984375,
+        "sha256": "1f5eccfda660b556a042ec2bb1d421254222e64656ac83d8140c41ae69f49657",
+        "islands_without_brim": null,
+        "material": {
+          "support_mm": 566.56269,
+          "interface_mm": 35.03853,
+          "model_mm": 2469.43222,
+          "adhesion_mm": 0.0,
+          "other_mm": 0.0,
+          "total_mm": 3035.99491,
+          "header_mm": 3036.0
+        }
+      },
+      "after": {
+        "chosen": "planned",
+        "verdict": "sliced",
+        "first_layer_contact_mm2": 487.5833333333333,
+        "unsupported_islands": 0,
+        "size_error_mm": [
+          0.0242,
+          0.0294,
+          0.0
+        ],
+        "grams": 9.055013656616211,
+        "time_s": 2540.088134765625,
+        "sha256": "b2b54d5da4e9b8fd3aa0a8f8f963b1bdd3fb4ff06edda3a0310b700d0b0a4778",
+        "islands_without_brim": null,
+        "material": {
+          "support_mm": 566.56269,
+          "interface_mm": 35.03853,
+          "model_mm": 2469.43486,
+          "adhesion_mm": 0.0,
+          "other_mm": 0.0,
+          "total_mm": 3035.99755,
+          "header_mm": 3036.0
+        }
+      }
+    },
+    {
+      "id": "moveo_fan_module",
+      "source_sha256": "69bf3e4b58825fb8795f692a589f336d4c017e5e802a6179a6a7c107b4535bf9",
+      "before": {
+        "chosen": "planned",
+        "verdict": "sliced",
+        "first_layer_contact_mm2": 3873.75,
+        "unsupported_islands": 0,
+        "size_error_mm": [
+          0.0,
+          0.015,
+          0.0
+        ],
+        "grams": 47.39405822753906,
+        "time_s": 5690.87841796875,
+        "sha256": "b6d48b8d1431aac07a276931fbd12b7ba3d2c4ac764e0f6d634d26029f07e08e",
+        "islands_without_brim": 0,
+        "material": {
+          "support_mm": 261.78256,
+          "interface_mm": 4.57256,
+          "model_mm": 15598.59118,
+          "adhesion_mm": 30.07674,
+          "other_mm": 0.0,
+          "total_mm": 15890.45048,
+          "header_mm": 15890.45
+        }
+      },
+      "after": {
+        "chosen": "planned",
+        "verdict": "sliced",
+        "first_layer_contact_mm2": 3873.75,
+        "unsupported_islands": 0,
+        "size_error_mm": [
+          0.0,
+          0.015,
+          0.0
+        ],
+        "grams": 47.39411926269531,
+        "time_s": 5691.67822265625,
+        "sha256": "d8b625714102e7fbd275209eb42733490546348a1ae9ccb11b7fc371a2240b75",
+        "islands_without_brim": 0,
+        "material": {
+          "support_mm": 261.78256,
+          "interface_mm": 4.57256,
+          "model_mm": 15598.61089,
+          "adhesion_mm": 30.07674,
+          "other_mm": 0.0,
+          "total_mm": 15890.47019,
+          "header_mm": 15890.47
+        }
+      }
+    },
+    {
+      "id": "moveo_articulation",
+      "source_sha256": "ff7cefb85f0e2fc7a410d4d1c8466969472f4274c689884f0b52338f1e686cb4",
+      "before": {
+        "chosen": "planned",
+        "verdict": "sliced",
+        "first_layer_contact_mm2": 2314.1388888888887,
+        "unsupported_islands": 0,
+        "size_error_mm": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "grams": 51.391929626464844,
+        "time_s": 6713.7373046875,
+        "sha256": "9ddd9290d7cab8a269b00371d9740845dd7efb1c411d4918cfbdacfc451b6f97",
+        "islands_without_brim": null,
+        "material": {
+          "support_mm": 1604.19938,
+          "interface_mm": 11.25005,
+          "model_mm": 15626.67279,
+          "adhesion_mm": 0.0,
+          "other_mm": 0.0,
+          "total_mm": 17230.87217,
+          "header_mm": 17230.87
+        }
+      },
+      "after": {
+        "chosen": "planned",
+        "verdict": "sliced",
+        "first_layer_contact_mm2": 2314.1388888888887,
+        "unsupported_islands": 0,
+        "size_error_mm": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "grams": 51.38460922241211,
+        "time_s": 6712.6123046875,
+        "sha256": "b075bed172fc3ffaa12278084bba3fdd51549b04a586700c757c398a7e285c0e",
+        "islands_without_brim": null,
+        "material": {
+          "support_mm": 1601.75621,
+          "interface_mm": 11.25083,
+          "model_mm": 15626.65998,
+          "adhesion_mm": 0.0,
+          "other_mm": 0.0,
+          "total_mm": 17228.41619,
+          "header_mm": 17228.42
+        }
+      }
+    }
+  ]
+}

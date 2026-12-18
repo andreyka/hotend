@@ -93,13 +93,15 @@ def check_orientations(app: Installed) -> list[dict]:
     """Real CAD and slicer probes kept separate from the frozen twelve inputs."""
     results = []
     for name, body, expected in [
+        ("collar", "Cylinder(18,30)+Pos(0,0,9)*Cylinder(25,4)", "face"),
+        ("short_spool", "Cylinder(18,22)+Pos(0,0,5)*Cylinder(27,5)", "face"),
         ("tunnel", "Box(72,38,6)-Rot(90,0,0)*Cylinder(1.6,55)", "as_modelled"),
         ("upright", "Box(18,35,65)", "face"),
         ("thin", "Box(60,16,6)-Rot(0,90,0)*Cylinder(2.4,70)", "min_wall"),
     ]:
         path = app.home / f"{name}.py"
         path.write_text(
-            "from build123d import Box, Cylinder, Rot\nPARAMS = {}\n"
+            "from build123d import Box, Cylinder, Pos, Rot\nPARAMS = {}\n"
             f"def build(p,ctx):\n    return {body}\n"
         )
         if expected == "min_wall":
@@ -129,7 +131,10 @@ def check_orientations(app: Installed) -> list[dict]:
             if w["code"] == "orientation_compared"
         ]
         assert pose["source"] == expected and not layout["options"]["orientations"]
-        if expected == "as_modelled":
+        economized = name in {"collar", "short_spool"}
+        if economized:
+            assert pose["up"] == [0, 0, -1], comparison
+        if expected == "as_modelled" or economized:
             again = json.loads(app.must(*command))
             check_slice(again, MATERIAL, 0)
             assert again["preparation"]["created_at_ms"] == layout["created_at_ms"]
@@ -148,9 +153,26 @@ def check_orientations(app: Installed) -> list[dict]:
         assert all(
             w["code"] != "orientation_compared" for w in manual["summary"]["warnings"]
         )
-        results.append(
-            dict(case=name, selected=expected, comparison=comparison, manual_up="+z")
-        )
+        row = dict(case=name, selected=expected, comparison=comparison, manual_up="+z")
+        if economized:
+            for key, outcome in (("selected_slice", first), ("source_slice", manual)):
+                summary = outcome["summary"]
+                row[key] = dict(
+                    time_s=summary["time_s"],
+                    grams=sum(f["grams"] for f in summary["filament"]),
+                    toolpath=summary["toolpath"],
+                )
+            old, new = row["source_slice"], row["selected_slice"]
+            a, b = old["toolpath"], new["toolpath"]
+            assert new["grams"] < old["grams"]
+            assert b["support_filament_mm"] <= a["support_filament_mm"] * 0.9
+            assert (
+                b["first_layer_contact_mm2"] + 1 / 36 + 1e-9
+                >= a["first_layer_contact_mm2"]
+            )
+            assert b["unsupported_islands"] <= a["unsupported_islands"]
+        results.append(row)
+        print(name, comparison, flush=True)
     return results
 
 

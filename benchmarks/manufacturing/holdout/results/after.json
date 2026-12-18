@@ -1,0 +1,696 @@
+{
+  "inputs": "db28c48fea6a7ca56c64ae3d38af2ad8f82396d35aec3253d3ea937c8d508c8a",
+  "cli_sha256": "f72775c27e34a9c0a14fcaea1c32a8a1e9c46ad2e932ceac13849225f8e3cba5",
+  "rows": [
+    {
+      "id": "switch_panel",
+      "source_sha256": "f3da3b598e10af48a84f9a8f5f7df6535c2a87fb85d4c81ac9e5b18f45567f68",
+      "status": "sliced",
+      "up": [
+        0.0,
+        0.0,
+        1.0
+      ],
+      "time_s": 1220.0,
+      "grams": 7.54,
+      "toolpath": {
+        "support_filament_mm": 0.0,
+        "first_layer_contact_mm2": 2191.5555555555557,
+        "first_layer_islands": 1,
+        "smallest_island_mm2": 2191.5555555555557,
+        "islands_without_brim": null,
+        "unsupported_islands": 0,
+        "first_unsupported_layer": null,
+        "model_size_mm": [
+          76.0,
+          40.0,
+          7.0
+        ],
+        "planned_size_mm": [
+          76.0,
+          40.0,
+          7.0
+        ],
+        "pieces_expected": 1,
+        "pieces_compared": 1,
+        "max_size_delta_mm": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "max_position_delta_mm": 0.0
+      },
+      "warnings": [
+        "slicer_version",
+        "hotend_made_previews",
+        "profile_overrides",
+        "unverified_printer_facts",
+        "print_settings_proven",
+        "bed_plate"
+      ],
+      "material": {
+        "support_mm": 0.0,
+        "interface_mm": 0.0,
+        "model_mm": 2528.38852,
+        "adhesion_mm": 0.0,
+        "other_mm": 0.0,
+        "total_mm": 2528.38852,
+        "header_mm": 2528.39
+      },
+      "sha256": "db8f076da694b3dde7815dd3465fe7062b848dca906db7830b2357ad15e2ee89"
+    },
+    {
+      "id": "locating_flange",
+      "source_sha256": "c388b561fa149170f4c8ddf2f2c33b0f957e6d6d10116d108b9e822e385b3c9f",
+      "status": "sliced",
+      "up": [
+        0.0,
+        0.0,
+        1.0
+      ],
+      "time_s": 1745.0,
+      "grams": 11.94,
+      "toolpath": {
+        "support_filament_mm": 0.0,
+        "first_layer_contact_mm2": 2796.0555555555557,
+        "first_layer_islands": 1,
+        "smallest_island_mm2": 2796.0555555555557,
+        "islands_without_brim": null,
+        "unsupported_islands": 0,
+        "first_unsupported_layer": null,
+        "model_size_mm": [
+          65.99499999999999,
+          65.99799999999999,
+          14.0
+        ],
+        "planned_size_mm": [
+          66.0,
+          66.0,
+          14.0
+        ],
+        "pieces_expected": 1,
+        "pieces_compared": 1,
+        "max_size_delta_mm": [
+          0.005000000000009663,
+          0.0020000000000095497,
+          0.0
+        ],
+        "max_position_delta_mm": 0.0024999999999977263
+      },
+      "warnings": [
+        "slicer_version",
+        "hotend_made_previews",
+        "profile_overrides",
+        "unverified_printer_facts",
+        "print_settings_proven",
+        "bed_plate"
+      ],
+      "material": {
+        "support_mm": 0.0,
+        "interface_mm": 0.0,
+        "model_mm": 4001.74164,
+        "adhesion_mm": 0.0,
+        "other_mm": 0.0,
+        "total_mm": 4001.74164,
+        "header_mm": 4001.74
+      },
+      "sha256": "a190f7a41bcef09cdc8f6d645fd4b743a316e06e3fe3c411c95c9f1403c2b67a"
+    },
+    {
+      "id": "parts_caddy",
+      "source_sha256": "d1ff87f4f05bb3dea62ec185eccd3694b405835dae2e20979ced4c0c32032c4f",
+      "status": "sliced",
+      "up": [
+        0.0,
+        0.0,
+        1.0
+      ],
+      "time_s": 2743.0,
+      "grams": 24.73,
+      "toolpath": {
+        "support_filament_mm": 0.0,
+        "first_layer_contact_mm2": 3986.8055555555557,
+        "first_layer_islands": 1,
+        "smallest_island_mm2": 3986.8055555555557,
+        "islands_without_brim": null,
+        "unsupported_islands": 0,
+        "first_unsupported_layer": null,
+        "model_size_mm": [
+          84.0,
+          48.0,
+          24.0
+        ],
+        "planned_size_mm": [
+          84.0,
+          48.0,
+          24.0
+        ],
+        "pieces_expected": 1,
+        "pieces_compared": 1,
+        "max_size_delta_mm": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "max_position_delta_mm": 0.0
+      },
+      "warnings": [
+        "slicer_version",
+        "hotend_made_previews",
+        "profile_overrides",
+        "unverified_printer_facts",
+        "print_settings_proven",
+        "bed_plate"
+      ],
+      "material": {
+        "support_mm": 0.0,
+        "interface_mm": 0.0,
+        "model_mm": 8290.79135,
+        "adhesion_mm": 0.0,
+        "other_mm": 0.0,
+        "total_mm": 8290.79135,
+        "header_mm": 8290.79
+      },
+      "sha256": "bb7dc3fad45341040db91e2abbe52b0c7775b6d4b8a8927dc7b4659cbd760aeb"
+    },
+    {
+      "id": "slider_track",
+      "source_sha256": "9e31e916106c1c6417aa2511f6bf47394dcc51f7ae4b75e454a4e54b21edf23e",
+      "status": "sliced",
+      "up": [
+        0.0,
+        0.0,
+        1.0
+      ],
+      "time_s": 3335.0,
+      "grams": 21.35,
+      "toolpath": {
+        "support_filament_mm": 707.7753099999708,
+        "first_layer_contact_mm2": 3970.972222222222,
+        "first_layer_islands": 1,
+        "smallest_island_mm2": 3970.972222222222,
+        "islands_without_brim": null,
+        "unsupported_islands": 0,
+        "first_unsupported_layer": null,
+        "model_size_mm": [
+          76.02999999999999,
+          54.0,
+          18.0
+        ],
+        "planned_size_mm": [
+          76.0,
+          54.0,
+          18.0
+        ],
+        "pieces_expected": 1,
+        "pieces_compared": 1,
+        "max_size_delta_mm": [
+          0.029999999999986926,
+          0.0,
+          0.0
+        ],
+        "max_position_delta_mm": 0.0
+      },
+      "warnings": [
+        "slicer_version",
+        "hotend_made_previews",
+        "profile_overrides",
+        "unverified_printer_facts",
+        "print_settings_proven",
+        "bed_plate",
+        "orientation_compared"
+      ],
+      "material": {
+        "support_mm": 707.77531,
+        "interface_mm": 88.18981,
+        "model_mm": 6451.04752,
+        "adhesion_mm": 0.0,
+        "other_mm": 0.0,
+        "total_mm": 7158.82283,
+        "header_mm": 7158.82
+      },
+      "sha256": "ce249c4fa5ab431adea7f49272ce555808ce21e2d278c5205171d9f2fca4d88a"
+    },
+    {
+      "id": "clamp_frame",
+      "source_sha256": "44e467fc8bbc9d8d2d68aedeffe1b86271f07afa81759206c5ac59559e598df8",
+      "status": "sliced",
+      "up": [
+        0.0,
+        -1.0,
+        0.0
+      ],
+      "time_s": 1867.0,
+      "grams": 13.75,
+      "toolpath": {
+        "support_filament_mm": 62.89657000000018,
+        "first_layer_contact_mm2": 1084.0277777777778,
+        "first_layer_islands": 1,
+        "smallest_island_mm2": 1084.0277777777778,
+        "islands_without_brim": null,
+        "unsupported_islands": 0,
+        "first_unsupported_layer": null,
+        "model_size_mm": [
+          52.0,
+          46.014999999999986,
+          26.0
+        ],
+        "planned_size_mm": [
+          52.0,
+          46.0,
+          26.0
+        ],
+        "pieces_expected": 1,
+        "pieces_compared": 1,
+        "max_size_delta_mm": [
+          0.0,
+          0.014999999999986358,
+          0.0
+        ],
+        "max_position_delta_mm": 0.007499999999993179
+      },
+      "warnings": [
+        "slicer_version",
+        "hotend_made_previews",
+        "profile_overrides",
+        "unverified_printer_facts",
+        "print_settings_proven",
+        "bed_plate",
+        "orientation_compared"
+      ],
+      "material": {
+        "support_mm": 62.89657,
+        "interface_mm": 1.61048,
+        "model_mm": 4547.28535,
+        "adhesion_mm": 0.0,
+        "other_mm": 0.0,
+        "total_mm": 4610.18192,
+        "header_mm": 4610.18
+      },
+      "sha256": "c68131b901127f04a417b3937f5389ad5f6c7cb2b9df38aa54237ccfd0078a9f"
+    },
+    {
+      "id": "bearing_block",
+      "source_sha256": "39bca6922f685fd9ba97cc9e8f1711737408b6e52c7f195e20f75f7da10296b7",
+      "status": "sliced",
+      "up": [
+        0.0,
+        -1.0,
+        0.0
+      ],
+      "time_s": 3100.0,
+      "grams": 19.96,
+      "toolpath": {
+        "support_filament_mm": 455.9666499999967,
+        "first_layer_contact_mm2": 565.6388888888889,
+        "first_layer_islands": 1,
+        "smallest_island_mm2": 565.6388888888889,
+        "islands_without_brim": null,
+        "unsupported_islands": 0,
+        "first_unsupported_layer": null,
+        "model_size_mm": [
+          68.02999999999999,
+          43.010000000000005,
+          40.0
+        ],
+        "planned_size_mm": [
+          68.0,
+          43.0,
+          40.0
+        ],
+        "pieces_expected": 1,
+        "pieces_compared": 1,
+        "max_size_delta_mm": [
+          0.029999999999986926,
+          0.010000000000005116,
+          0.0
+        ],
+        "max_position_delta_mm": 0.009999999999990905
+      },
+      "warnings": [
+        "slicer_version",
+        "hotend_made_previews",
+        "profile_overrides",
+        "unverified_printer_facts",
+        "print_settings_proven",
+        "bed_plate",
+        "orientation_compared"
+      ],
+      "material": {
+        "support_mm": 455.96665,
+        "interface_mm": 51.46129,
+        "model_mm": 6236.82463,
+        "adhesion_mm": 0.0,
+        "other_mm": 0.0,
+        "total_mm": 6692.79128,
+        "header_mm": 6692.79
+      },
+      "sha256": "e03f0840292019d7af3c99b346053cf6a99002ee61c20f1c96ce4ab4bc6c4c29"
+    },
+    {
+      "id": "tee_adapter",
+      "source_sha256": "ed7818f5ad494c848a5a84aaba0e341d164fd5396c19f08e7b264ffe5348ae1c",
+      "status": "sliced",
+      "up": [
+        0.0,
+        0.0,
+        1.0
+      ],
+      "time_s": 4173.0,
+      "grams": 21.49,
+      "toolpath": {
+        "support_filament_mm": 1142.2721700000413,
+        "first_layer_contact_mm2": 1244.8055555555557,
+        "first_layer_islands": 1,
+        "smallest_island_mm2": 1244.8055555555557,
+        "islands_without_brim": null,
+        "unsupported_islands": 0,
+        "first_unsupported_layer": null,
+        "model_size_mm": [
+          68.02999999999999,
+          42.0,
+          44.0
+        ],
+        "planned_size_mm": [
+          68.0,
+          42.0,
+          44.0
+        ],
+        "pieces_expected": 1,
+        "pieces_compared": 1,
+        "max_size_delta_mm": [
+          0.029999999999986926,
+          0.0,
+          0.0
+        ],
+        "max_position_delta_mm": 0.0
+      },
+      "warnings": [
+        "slicer_version",
+        "hotend_made_previews",
+        "profile_overrides",
+        "unverified_printer_facts",
+        "print_settings_proven",
+        "bed_plate",
+        "orientation_compared"
+      ],
+      "material": {
+        "support_mm": 1142.27217,
+        "interface_mm": 49.14157,
+        "model_mm": 6062.18263,
+        "adhesion_mm": 0.0,
+        "other_mm": 0.0,
+        "total_mm": 7204.4548,
+        "header_mm": 7204.46
+      },
+      "sha256": "e1d4f401856f87dfd60ede12f3977fa683d5d63ce29be7a45c36191f23df169a"
+    },
+    {
+      "id": "keyed_spool",
+      "source_sha256": "79065258a941527078f05c18de853c5dca3401d9fb3d67a030d720ec8eebe02b",
+      "status": "sliced",
+      "up": [
+        0.0,
+        0.0,
+        1.0
+      ],
+      "time_s": 5352.0,
+      "grams": 27.42,
+      "toolpath": {
+        "support_filament_mm": 2428.3049699995827,
+        "first_layer_contact_mm2": 2470.5,
+        "first_layer_islands": 1,
+        "smallest_island_mm2": 2470.5,
+        "islands_without_brim": null,
+        "unsupported_islands": 0,
+        "first_unsupported_layer": null,
+        "model_size_mm": [
+          58.02999999999999,
+          58.01999999999998,
+          37.0
+        ],
+        "planned_size_mm": [
+          58.0,
+          58.0,
+          37.0
+        ],
+        "pieces_expected": 1,
+        "pieces_compared": 1,
+        "max_size_delta_mm": [
+          0.029999999999986926,
+          0.01999999999998181,
+          0.0
+        ],
+        "max_position_delta_mm": 0.0
+      },
+      "warnings": [
+        "slicer_version",
+        "hotend_made_previews",
+        "profile_overrides",
+        "unverified_printer_facts",
+        "print_settings_proven",
+        "bed_plate"
+      ],
+      "material": {
+        "support_mm": 2428.30497,
+        "interface_mm": 183.24528,
+        "model_mm": 6765.05528,
+        "adhesion_mm": 0.0,
+        "other_mm": 0.0,
+        "total_mm": 9193.36025,
+        "header_mm": 9193.36
+      },
+      "sha256": "2b42eb3ee37409cfb27a42689b579edd7f8ab53433626ec18948997d191844d8"
+    },
+    {
+      "id": "connector_housing",
+      "source_sha256": "3e4d6688d76b266357a1979040873eb0fbe8d582e19de3af2fe669228df06d3a",
+      "status": "sliced",
+      "up": [
+        0.0,
+        0.0,
+        1.0
+      ],
+      "time_s": 4425.0,
+      "grams": 34.48,
+      "toolpath": {
+        "support_filament_mm": 449.28284999999073,
+        "first_layer_contact_mm2": 3988.1666666666665,
+        "first_layer_islands": 1,
+        "smallest_island_mm2": 3988.1666666666665,
+        "islands_without_brim": null,
+        "unsupported_islands": 0,
+        "first_unsupported_layer": null,
+        "model_size_mm": [
+          72.01499999999999,
+          56.015,
+          38.0
+        ],
+        "planned_size_mm": [
+          72.0,
+          56.0,
+          38.0
+        ],
+        "pieces_expected": 1,
+        "pieces_compared": 1,
+        "max_size_delta_mm": [
+          0.014999999999986358,
+          0.015000000000000568,
+          0.0
+        ],
+        "max_position_delta_mm": 0.007499999999993179
+      },
+      "warnings": [
+        "slicer_version",
+        "hotend_made_previews",
+        "profile_overrides",
+        "unverified_printer_facts",
+        "print_settings_proven",
+        "bed_plate"
+      ],
+      "material": {
+        "support_mm": 449.28285,
+        "interface_mm": 23.58923,
+        "model_mm": 11112.83321,
+        "adhesion_mm": 0.0,
+        "other_mm": 0.0,
+        "total_mm": 11562.11606,
+        "header_mm": 11562.12
+      },
+      "sha256": "c19cab357691d3c2740d81ebf27aac0b252a351dabb892ce0c4016d2cf1796bb"
+    },
+    {
+      "id": "air_distributor",
+      "source_sha256": "24549f20ebcf354ab27d4c1895d73d6b30aa4f065018067107a73be402b36cba",
+      "status": "sliced",
+      "up": [
+        -1.0,
+        0.0,
+        0.0
+      ],
+      "time_s": 4993.0,
+      "grams": 29.55,
+      "toolpath": {
+        "support_filament_mm": 1584.4579699997676,
+        "first_layer_contact_mm2": 1197.388888888889,
+        "first_layer_islands": 1,
+        "smallest_island_mm2": 1197.388888888889,
+        "islands_without_brim": null,
+        "unsupported_islands": 0,
+        "first_unsupported_layer": null,
+        "model_size_mm": [
+          48.02999999999999,
+          42.014999999999986,
+          58.0
+        ],
+        "planned_size_mm": [
+          48.0,
+          42.0,
+          58.0
+        ],
+        "pieces_expected": 1,
+        "pieces_compared": 1,
+        "max_size_delta_mm": [
+          0.029999999999986926,
+          0.014999999999986358,
+          0.0
+        ],
+        "max_position_delta_mm": 0.007499999999993179
+      },
+      "warnings": [
+        "slicer_version",
+        "hotend_made_previews",
+        "profile_overrides",
+        "unverified_printer_facts",
+        "print_settings_proven",
+        "bed_plate",
+        "orientation_compared"
+      ],
+      "material": {
+        "support_mm": 1584.45797,
+        "interface_mm": 77.93787,
+        "model_mm": 8324.26977,
+        "adhesion_mm": 0.0,
+        "other_mm": 0.0,
+        "total_mm": 9908.72774,
+        "header_mm": 9908.73
+      },
+      "sha256": "5f7b1525b11dcaf59ba9d7b38b64a07ac1448db8d608d5342c963c883a146453"
+    },
+    {
+      "id": "hinge_fork",
+      "source_sha256": "52202895c9dbf5d9557864448143d51265f036d16ad01741a064401d3468a060",
+      "status": "sliced",
+      "up": [
+        0.0,
+        0.0,
+        1.0
+      ],
+      "time_s": 3307.0,
+      "grams": 18.3,
+      "toolpath": {
+        "support_filament_mm": 266.1152400000029,
+        "first_layer_contact_mm2": 2843.3333333333335,
+        "first_layer_islands": 1,
+        "smallest_island_mm2": 2843.3333333333335,
+        "islands_without_brim": null,
+        "unsupported_islands": 0,
+        "first_unsupported_layer": null,
+        "model_size_mm": [
+          64.0,
+          46.0,
+          44.0
+        ],
+        "planned_size_mm": [
+          64.0,
+          46.0,
+          44.0
+        ],
+        "pieces_expected": 1,
+        "pieces_compared": 1,
+        "max_size_delta_mm": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "max_position_delta_mm": 0.0
+      },
+      "warnings": [
+        "slicer_version",
+        "hotend_made_previews",
+        "profile_overrides",
+        "unverified_printer_facts",
+        "print_settings_proven",
+        "bed_plate"
+      ],
+      "material": {
+        "support_mm": 266.11524,
+        "interface_mm": 4.43401,
+        "model_mm": 5868.33738,
+        "adhesion_mm": 0.0,
+        "other_mm": 0.0,
+        "total_mm": 6134.45262,
+        "header_mm": 6134.45
+      },
+      "sha256": "f8b61456169c15853872fcf7a3a089913a875494aaacb2f0f10ced728321a5e9"
+    },
+    {
+      "id": "staggered_shelves",
+      "source_sha256": "ce065a58bd5f07f21478c861c94adc6c178a5faf8cfed65061d1d42d7b17a2fd",
+      "status": "sliced",
+      "up": [
+        0.0,
+        -1.0,
+        0.0
+      ],
+      "time_s": 4047.0,
+      "grams": 18.65,
+      "toolpath": {
+        "support_filament_mm": 544.3331399999988,
+        "first_layer_contact_mm2": 326.72222222222223,
+        "first_layer_islands": 1,
+        "smallest_island_mm2": 326.72222222222223,
+        "islands_without_brim": 0,
+        "unsupported_islands": 0,
+        "first_unsupported_layer": null,
+        "model_size_mm": [
+          64.02999999999999,
+          49.02999999999999,
+          38.05
+        ],
+        "planned_size_mm": [
+          64.0,
+          49.0,
+          38.0
+        ],
+        "pieces_expected": 1,
+        "pieces_compared": 1,
+        "max_size_delta_mm": [
+          0.029999999999986926,
+          0.029999999999986926,
+          0.04999999999999716
+        ],
+        "max_position_delta_mm": 0.0
+      },
+      "warnings": [
+        "slicer_version",
+        "hotend_made_previews",
+        "profile_overrides",
+        "unverified_printer_facts",
+        "print_settings_proven",
+        "bed_plate",
+        "orientation_compared"
+      ],
+      "material": {
+        "support_mm": 544.33314,
+        "interface_mm": 62.24753,
+        "model_mm": 5563.10682,
+        "adhesion_mm": 144.8174,
+        "other_mm": 0.0,
+        "total_mm": 6252.25736,
+        "header_mm": 6252.26
+      },
+      "sha256": "09dbf68f2b02044fb5203197bc691c3948e554bedad14029d349658352c80e9a"
+    }
+  ]
+}

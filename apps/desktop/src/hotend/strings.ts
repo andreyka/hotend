@@ -910,11 +910,12 @@ export const S = {
     paths: {
       title: "Inspect sliced paths",
       comparison: "Why this orientation",
-      scope: "Estimated from model extrusion in bed coordinates. Physical fit and adhesion still depend on the print.",
+      scope: "Estimated from the sliced paths. Physical fit and adhesion still depend on the print.",
       contact: "First-layer contact",
       patches: (total: string, count: number) => `${total} across ${count} ${count === 1 ? "patch" : "patches"}`,
       smallest: "Smallest contact patch",
       brim: "Patches without nearby brim",
+      supportFilament: "Estimated filament for supports and interfaces",
       unsupported: "Possibly unsupported islands",
       islands: (count: number, first: number | null) => first === null ? String(count) : `${count} · first on layer ${first}`,
       planned: "Prepared model bounds",

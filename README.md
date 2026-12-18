@@ -61,10 +61,16 @@ does not add fasteners, verify joint strength or start a print.
 
 ### Review the sliced paths
 
-When automatic placement turns a single part, Hotend can try the original
-orientation in one extra slice. Both must pass the normal print checks.
-The comparison shows estimated time, filament and first-layer contact in Prepare.
-It also considers dimensional warnings, unsupported walls and brim coverage.
+For a single part, Hotend can try one extra orientation. It usually checks the
+original pose after a turn. If that comparison does not apply and supports use
+enough filament, Hotend looks for a stable face that places the overhangs
+closer to the bed. Both slices must pass the normal print checks.
+
+Open **Inspect sliced paths** in Prepare to see the estimated filament used by
+supports, first-layer contact and any orientation comparison. For a single spool
+with measured mass and length, Hotend also estimates the grams and percentage
+used by supports. The [support material evaluation](benchmarks/manufacturing/holdout/RESULTS.md)
+shows when a change of orientation helps.
 An explicit orientation such as `hotend prepare --up part=+z` keeps your choice.
 Test pieces, multiple copies and assemblies skip this comparison.
 

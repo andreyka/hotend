@@ -59,6 +59,9 @@ def measure(directory, driver):
         spatial = verdict["spatial"]
         moves = verdict["support_moves"]
         layers = verdict["slice"]["layers"]
+        paths = verdict["slice"].get("toolpath") or {}
+        if "support_filament_mm" in paths:
+            row["support_filament_mm"] = paths["support_filament_mm"]
         row["advisories"] = [
             w["code"]
             for w in verdict["slice"]["warnings"]
@@ -140,16 +143,24 @@ def rows_for(corpus, root, driver):
         trial = {}
         if (folder / "selection.json").exists():
             selection = load(folder / "selection.json")
-            if selection["chosen"] not in {"planned", "original"}:
+            name = selection.get("trial", "original")
+            if name not in {"original", "candidate"} or selection["chosen"] not in {
+                "planned",
+                name,
+            }:
                 raise ValueError("Unknown selection")
-            original = measure(folder / "original", driver)
-            if digest(folder / "original/plate.3mf") != digest(
+            alt = measure(folder / name, driver)
+            if "profiles" in alt and alt["profiles"] != arms["stock"]["profiles"]:
+                raise ValueError("Trial uses a different base profile")
+            if name == "original" and digest(folder / "original/plate.3mf") != digest(
                 folder / "centered/plate.3mf"
             ):
                 raise ValueError("Original candidate does not match fixed control")
-            if selection["chosen"] == "original" and original["verdict"] != "sliced":
-                raise ValueError("Rejected original cannot replace a verified slice")
-            trial = dict(selection=selection, original=original)
+            if arms["planned"]["verdict"] != "sliced" or (
+                selection["chosen"] == name and alt["verdict"] != "sliced"
+            ):
+                raise ValueError("Selection requires a verified slice")
+            trial = {"selection": selection, name: alt}
         output.append(
             dict(
                 model=model,
@@ -187,19 +198,29 @@ def aggregate(rows):
             if sizes
             else None,
         )
+        if any("support_filament_mm" in x for x in paired):
+            lengths = [x.get("support_filament_mm") for x in paired]
+            out[arm]["support_filament_mm"] = (
+                round(sum(lengths), 5) if None not in lengths else None
+            )
     if any("selection" in r for r in rows):
         # Keep the initial single-pose results intact so improvements can be attributed.
         selected = []
         for r in rows:
             arms = dict(r["arms"])
-            if r.get("selection", {}).get("chosen") == "original":
-                arms["planned"] = r["original"]
+            choice = r.get("selection", {}).get("chosen", "planned")
+            if choice != "planned":
+                arms["planned"] = r[choice]
             selected.append(dict(arms=arms))
         out["selected"] = aggregate(selected)["planned"]
         out["compared"] = sum("selection" in r for r in rows)
         out["reverted_to_original"] = sum(
             r.get("selection", {}).get("chosen") == "original" for r in rows
         )
+        if any("trial" in r.get("selection", {}) for r in rows):
+            out["selected_candidate"] = sum(
+                r.get("selection", {}).get("chosen") == "candidate" for r in rows
+            )
     return out
 
 
