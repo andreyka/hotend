@@ -171,7 +171,8 @@ fn resource_exhaustion_never_publishes_a_partial_footprint() {
     t.feature("Outer wall", false, false, true);
     t.comment("LINE_WIDTH: 3");
     for _ in 0..500 {
-        t.segment([-4.0, -4.0], [260.0, 260.0], 0.2).unwrap();
+        t.extrude([Some(-4.0); 2], [Some(260.0); 2], Some(0.2), None)
+            .unwrap();
         if t.contact.is_none() {
             break;
         }
@@ -180,4 +181,27 @@ fn resource_exhaustion_never_publishes_a_partial_footprint() {
     assert_eq!(e.model_size_mm, Some([267., 267., 0.2]));
     assert!(e.first_layer_contact_mm2.is_none());
     assert!(e.first_layer_islands.is_none());
+}
+
+#[test]
+fn spent_arc_raster_budget_preserves_exact_envelope_without_partial_maps() {
+    let mut t = Tracker::new();
+    t.layer(1, &BTreeMap::new());
+    t.feature("Outer wall", false, false, true);
+    t.comment("LINE_WIDTH: 0.5");
+    t.arc_steps_left = 0;
+    t.extrude(
+        [Some(10.), Some(20.)],
+        [Some(10.), Some(20.)],
+        Some(0.2),
+        Some((true, [Some(5.), Some(0.)])),
+    )
+    .unwrap();
+    let result = t.finish().unwrap();
+    assert_eq!(
+        result.model_bounds_mm,
+        Some([[9.75, 20.25], [14.75, 25.25]])
+    );
+    assert!(result.first_layer_contact_mm2.is_none());
+    assert!(result.unsupported_islands.is_none());
 }

@@ -98,15 +98,36 @@ Facts taken from that session:
      (`bed_temperature_not_applied`). A bed colder than the settings is the warning
      `bed_temperature_low`;
    - when it prints outside the reach of the nozzle that prints (`out_of_reach`);
-   - when the parts were moved although `arrange` was off: the printed box must cover the
-     box of the placed parts to within 3 mm and must not reach more than 15 mm beyond it
-     (`positions_not_kept`). With several filaments a prime tower stands apart, so there the
-     excess is the warning `printed_outside_parts`;
+   - when `arrange` was off and the toolpaths miss any side of the placed bounding box
+     by more than 3 mm (`positions_not_kept`). With one part, a complete model envelope
+     must also agree within 3 mm on every side, even when a brim covers the old position.
+     A footprint extending more than 15 mm beyond the parts is normally refused. A
+     multi-filament prime tower or a verified support extension as described below
+     triggers the `printed_outside_parts` warning instead.
    - when `arrange` was off and the file does not show where it prints, or shows it only in
      the outline the slicer recorded beside the G-code (`positions_unknown`);
    - when its filament map differs from the job's (`hostile_output`);
    - when it states a filament density or weight of 0 for filament that is used
      (`unusable_output`, the mark of settings that were not flattened).
+
+### Verifying supports and model position
+
+The full toolpath must stay within nozzle reach. For a single part and a single
+filament, Hotend can distinguish a wide support from a misplaced model when all of
+these checks pass.
+
+- The native Bambu settings proof confirms that the plan requested support and
+  that the file contains support extrusion. On the first layer both support and
+  support interface lines must respect the wall speed limit.
+- The model alone matches each expected XY edge within one nozzle width plus
+  0.01 mm. Missing or incomplete model evidence cannot explain an extension.
+- Each side beyond 15 mm has a measured support endpoint within 0.05 mm of the
+  printed edge. An arc's untraversed circle cannot account for that edge.
+- The whole footprint fits the plan's support and brim allowance and clears the
+  printer's reserved bed areas.
+
+This check uses commanded paths. Adhesion and support removal still require
+physical evaluation.
 
 ### Where the profiles are parsed, and why
 
@@ -321,9 +342,9 @@ and on the stand-in until the steps at the end of this file were run on a given 
     and whether the command line applies the settings and the per-layer G-code a 3MF input
     carries (step W6). Hotend refuses both, so the answers only say whether the refusals
     are necessary or merely cautious.
-14. How far outside its parts a real slice prints. The measured file has no brim and no
-    skirt. Its settings allow a brim of 5 mm (`brim_type = auto_brim`), and Hotend allows
-    15 mm before it refuses a one-filament file.
+14. How far support and brim paths extend on other printer and material combinations.
+    A Generic PLA slice measured on 17 December 2026 extended 18 mm beyond a part.
+    The model stayed in place and the extra width came from support paths.
 15. Whether an empty G-code key in a real process or filament profile makes the warning
     `profile_keys_dropped` appear on every slice. If it does, it tells nobody anything and
     should become a line of the report only.

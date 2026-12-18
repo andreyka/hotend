@@ -28,6 +28,7 @@ from build123d import (
     Align,
     Axis,
     Box,
+    Compound,
     Cylinder,
     Face,
     GeomType,
@@ -126,7 +127,11 @@ def assert_well_formed(piece: dict) -> None:
     assert sum(r["area_mm2"] for r in regions) == pytest.approx(
         piece["overhang_mm2"], rel=0.01, abs=0.01)
     for region in regions:
-        assert list(region) == REGION_KEYS and isinstance(region["over_part"], bool)
+        optional = ["bed_ramp_reach_mm"] if "bed_ramp_reach_mm" in region else []
+        assert list(region) == REGION_KEYS + optional and isinstance(region["over_part"], bool)
+        if optional:
+            assert region["kind"] == "free" and not region["over_part"]
+            assert 0. <= region["bed_ramp_reach_mm"] <= region["reach_mm"]
         assert region["area_mm2"] > 0.0 and region["kind"] in LENGTH_OF
         for kind, key in LENGTH_OF.items():
             if kind == region["kind"]:
@@ -549,6 +554,67 @@ def test_a_bottom_fillet_reaches_as_far_as_its_radius():
     assert one_region(facts(disc))["reach_mm"] == pytest.approx(2.0, abs=0.02)
 
 
+def test_a_seated_patch_requires_full_cover_at_the_same_height():
+    # The top face and the underside have different triangle diagonals.
+    def tile(left, right):
+        return np.array([[[left, 0., 3.], [right, 0., 3.], [right, 6., 3.]],
+                         [[left, 0., 3.], [right, 6., 3.], [left, 6., 3.]]])
+
+    over = tile(0., 10.)[:, ::-1]
+    base = np.concatenate([tile(0., 4.), tile(4., 10.)])
+    assert printfacts._seated_patch(over, base)
+    assert printfacts._seated_patch(over, base - [0., 0., 5e-7])
+    assert not printfacts._seated_patch(over, base - [0., 0., 0.001])
+    assert not printfacts._seated_patch(over, tile(0., 9.9))
+    # A narrow slot misses every corner and centroid, but it is still open.
+    split = np.concatenate([tile(0., 5.), tile(5.01, 10.)])
+    assert not printfacts._seated_patch(over, split)
+
+
+def test_a_cad_compound_distinguishes_faces_in_contact_from_a_real_gap():
+    def seat(gap):
+        part = Compound([Box(36, 46, 5, align=BOTTOM),
+                         Pos(0, 0, 5 + gap) * Box(22, 16, 12, align=BOTTOM)])
+        return one_region(facts(part))
+
+    covered = seat(0.)
+    assert covered["area_mm2"] == pytest.approx(22. * 16.)
+    assert covered["over_part"] and covered["reach_mm"] == 0.
+    assert seat(0.02)["reach_mm"] > 20.
+
+
+def test_bed_roundovers_preserve_the_whole_reach_and_stated_contact():
+    base = Box(40, 30, 10, align=BOTTOM)
+    rounded = fillet(base.edges().group_by(Axis.Z)[0], 3.)
+    measured = facts(rounded)
+    region = one_region(measured)
+    assert measured["contact_mm2"] == pytest.approx(34. * 24.)
+    assert region["reach_mm"] == pytest.approx(3., abs=1e-3)
+    assert 0. < region["bed_ramp_reach_mm"] < 2.
+    assert_well_formed(measured)
+    # A broad overhang keeps its full reach, even when it begins right on the bed.
+    wide = Box(40, 30, 12, align=BOTTOM)
+    wide = fillet(wide.edges().group_by(Axis.Z)[0], 8.)
+    region = one_region(facts(wide))
+    assert region["reach_mm"] == pytest.approx(8., abs=1e-3)
+    assert "bed_ramp_reach_mm" not in region
+
+
+def test_shelves_and_suspended_ramps_cannot_borrow_the_bed():
+    # A smooth, convex ramp in the X direction, extruded along Y.
+    edges = [(0., 0.), (0.6, 0.06), (1., 0.25), (1.5, 0.65)]
+    facets = []
+    for (x, z), (u, w) in zip(edges, edges[1:]):
+        facets.extend([[(x, 0., z), (x, 10., z), (u, 0., w)],
+                       [(x, 10., z), (u, 10., w), (u, 0., w)]])
+    ramp = np.array(facets)
+    assert printfacts._bed_ramp_reach(ramp, 0.) is not None
+    assert printfacts._bed_ramp_reach(ramp + [0., 0., 1.], 0.) is None
+    # Even a shallow, flat ledge is not a smooth transition.
+    ramp[:2, :, 2] = 0.
+    assert printfacts._bed_ramp_reach(ramp, 0.) is None
+
+
 def test_a_ledge_reaches_as_far_as_it_sticks_out():
     ledge = Box(20, 20, 30, align=BOTTOM) + Pos(25, 0, 25) * Box(30, 20, 5, align=BOTTOM)
     region = one_region(facts(ledge))
@@ -655,7 +721,7 @@ def test_the_names_and_tokens_are_those_of_the_rules_crate():
         return  # without the crate's sources there is nothing to compare with
     source = FACTS_RS.read_text(encoding="utf-8")
     assert rust_fields(source, "PieceFacts") == PIECE_KEYS
-    assert rust_fields(source, "OverhangRegion") == REGION_KEYS
+    assert rust_fields(source, "OverhangRegion") == REGION_KEYS + ["bed_ramp_reach_mm"]
     assert rust_fields(source, "InnerLoop") == ["min_width_mm", "fit"]
     assert rust_fields(source, "FitAtBed") == ["pair", "side"]
     assert rust_fields(source, "PlateWire") == PLATE_KEYS
@@ -809,7 +875,7 @@ def test_prepare_states_the_facts_of_every_part_as_it_is_turned(jobs):
         ("bridge", 12.0, True)] * 2
     # Upside down, the lid's screw holes stand on the bed: mating faces of the screw fit.
     assert lid["facts"]["fit_at_bed"] == [{"pair": "screw_boss_1.screw", "side": "inside"}]
-    assert lid["facts"]["inner_loops"] and all(l["fit"] for l in lid["facts"]["inner_loops"])
+    assert lid["facts"]["inner_loops"] and all(loop["fit"] for loop in lid["facts"]["inner_loops"])
     # The whole preparation, copies included, in the order of `orientations`.
     whole = result["facts"]
     assert list(whole) == PLATE_KEYS and whole["family"] == "PLA" and whole["piece_count"] == 4

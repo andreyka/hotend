@@ -79,6 +79,42 @@ class EvaluationTests(unittest.TestCase):
         self.assertEqual(summary["unsupported_assessed"], 0)
         self.assertIsNone(summary["size_flags"])
 
+    def test_recheck_compares_identical_models_and_only_promotes_verified_slices(self):
+        historical = load(DATA / "paired.json")
+        fresh = load(DATA / "recheck" / "paired.json")
+        self.assertEqual(aggregate(fresh["rows"]), fresh["summary"])
+        self.assertEqual(
+            [(r["model"], r["source_sha256"]) for r in historical["rows"]],
+            [(r["model"], r["source_sha256"]) for r in fresh["rows"]],
+        )
+        for row in fresh["rows"]:
+            if "selection" not in row:
+                continue
+            self.assertIn(row["selection"]["chosen"], {"planned", "original"})
+            self.assertEqual(row["arms"]["planned"]["verdict"], "sliced")
+            if row["selection"]["chosen"] == "original":
+                self.assertEqual(row["original"]["verdict"], "sliced")
+        self.assertGreater(fresh["summary"]["compared"], 0)
+
+    def test_advisory_inspector_keeps_missing_width_unknown(self):
+        files = load(DATA / "recheck" / "compat.json")
+        original = load(DATA / "compat.json")
+        self.assertEqual(len(original), len(files))
+        for old, new in zip(original, files, strict=True):
+            for key in ("model", "slicer", "sha256", "counts", "layer_markers"):
+                self.assertEqual(old[key], new[key])
+            scan = new["native"]
+            self.assertFalse(scan["incomplete"])
+            self.assertEqual(scan["layers"], new["layer_markers"])
+            self.assertGreater(scan["part_moves"], 0)
+            self.assertIsNotNone(scan["centerline_bounds_mm"])
+            if new["slicer"] == "cura":
+                self.assertIsNone(scan["spatial"])
+                self.assertTrue(scan["notes"])
+            else:
+                self.assertIsNotNone(scan["spatial"]["model_size_mm"])
+                self.assertGreater(scan["spatial"]["first_layer_contact_mm2"], 0)
+
     def test_same_cases_and_hashes_across_diagnostics(self):
         data = load(DATA / "paired.json")
         self.assertEqual(aggregate(data["rows"]), data["summary"])

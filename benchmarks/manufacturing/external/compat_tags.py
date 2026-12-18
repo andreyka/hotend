@@ -87,7 +87,7 @@ def probe(args, row):
     has_width = b"; LINE_WIDTH:" in tagged
     del raw
     result = json.loads(
-        subprocess.check_output([args.driver], input=tagged, timeout=900)
+        subprocess.check_output([args.driver, "--proof"], input=tagged, timeout=900)
     )
     print(
         row["model_id"],

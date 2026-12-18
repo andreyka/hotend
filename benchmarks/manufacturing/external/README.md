@@ -1,6 +1,10 @@
 # Hotend print preparation on OpenGCode
 
-**17 December 2026 · Offline engineering evaluation**
+**17 December 2026 · Historical baseline**
+
+[Read the follow-up measurements](RECHECK.md) for the current comparison,
+the advisory G-code inspector and the updated commands. To reproduce the
+original results below, use revision `346d5c1`, which added these drivers.
 
 Hotend reduced the number of models with unsupported wall islands from four
 to zero. It also reduced bed contact on two flat parts by over 94% and blocked

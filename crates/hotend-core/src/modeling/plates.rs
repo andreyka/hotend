@@ -372,7 +372,7 @@ impl Modeler {
     ) -> Result<Preparation, ModelingError> {
         let started = std::time::Instant::now();
         let result = self
-            .prepare_timed(scope, project_id, version, options)
+            .prepare_timed(scope, project_id, version, options, None)
             .await;
         self.store.timeline_record(
             crate::store::Step::new(
@@ -388,12 +388,81 @@ impl Modeler {
         result
     }
 
+    /// Reuse both passes and all normal plan checks in a disposable directory.
+    /// The trial must not overwrite a user's layout or pin an orientation choice.
+    pub(crate) async fn source_trial(
+        &self,
+        scope: &JobScope,
+        current: &Preparation,
+        scratch: &tempfile::TempDir,
+        part: &str,
+    ) -> Result<Preparation, ModelingError> {
+        self.prepare_timed(
+            scope,
+            &current.project_id,
+            Some(current.version),
+            current.options.clone(),
+            Some((scratch.path(), part)),
+        )
+        .await
+    }
+
+    /// Promote only when this is still the layout used for the comparison.
+    pub(crate) async fn promote_trial(
+        &self,
+        old: &Preparation,
+        new: &mut Preparation,
+        settings: &crate::settings::Settings,
+        plan_hash: &str,
+    ) -> Result<(), ModelingError> {
+        let lock = self.project_lock(&old.project_id);
+        let _guard = lock.lock().await;
+        let target = self.prepare_dir(&old.project_id, old.version, None)?;
+        let saved = self.preparation(&old.project_id, old.version)?;
+        if saved
+            .as_ref()
+            .is_none_or(|s| s.created_at_ms != old.created_at_ms || s.options != old.options)
+            || &self.settings()? != settings
+            || !new.is_current_for(settings)
+            || self.current_plate_plan(new, 1)?.computed.sha256 != plan_hash
+        {
+            return Err(invalid(
+                "The layout or print settings changed during the comparison. Slice again.",
+            ));
+        }
+        // Separate lifetime from the trial. A failed rollback must never
+        // remove the last copy of the user's existing layout.
+        let backup = tempfile::Builder::new()
+            .prefix(".previous-layout-")
+            .tempdir_in(
+                target
+                    .parent()
+                    .ok_or_else(|| invalid("Missing layout parent"))?,
+            )
+            .map_err(io_error(&target))?;
+        let previous = backup.path().join("prepare");
+        std::fs::rename(&target, &previous).map_err(io_error(&target))?;
+        if let Err(error) = std::fs::rename(&new.dir, &target) {
+            if std::fs::rename(&previous, &target).is_err() {
+                let recovery = backup.keep();
+                return Err(invalid(format!(
+                    "The previous layout is saved at {}",
+                    recovery.display()
+                )));
+            }
+            return Err(io_error(&target)(error));
+        }
+        new.dir = target;
+        Ok(())
+    }
+
     async fn prepare_timed(
         &self,
         scope: &JobScope,
         project_id: &str,
         version: Option<u32>,
         options: PrepareOptions,
+        trial: Option<(&Path, &str)>,
     ) -> Result<Preparation, ModelingError> {
         let mut orientations = BTreeMap::new();
         for (part, up) in &options.orientations {
@@ -497,6 +566,9 @@ impl Modeler {
             keepouts: keepouts.clone(),
             ..PrepareRequest::default()
         };
+        if let Some((_, part)) = trial {
+            orientations.insert(part.to_owned(), UpHint { up: json!("+z") });
+        }
         let orient = EngineRequest::Prepare(PrepareRequest {
             stage: Some(PrepareStage::Orient),
             clearance: Some(0.0),
@@ -547,7 +619,10 @@ impl Modeler {
         prepared_or_refused(&job)?;
 
         let version_dir = self.data.version_dir(project_id, number)?;
-        let dir = self.prepare_dir(project_id, number, options.test_piece.as_deref())?;
+        let dir = match trial {
+            Some((root, _)) => root.join("layout"),
+            None => self.prepare_dir(project_id, number, options.test_piece.as_deref())?,
+        };
         let staging = version_dir.join(format!(".prepare-{}", job.id));
         // The orientations as the first pass chose them (with the reasons and any request
         // that was not followed); the second pass took them as they were.
@@ -594,6 +669,17 @@ impl Modeler {
             thumbnail_colour,
             dir: staging.clone(),
         };
+        if trial.is_some() {
+            for o in &mut preparation.orientations {
+                if o.up == [0., 0., 1.] && o.overridden.is_none() {
+                    o.preferred_by = None;
+                    o.source = "as_modelled".to_owned();
+                    o.explanation =
+                        "The original orientation was selected after comparing sliced paths."
+                            .to_owned();
+                }
+            }
+        }
         // The plan of every plate, from that plate's own facts.
         let mut plans = Vec::new();
         for layout in &preparation.plates {
@@ -657,7 +743,12 @@ impl Modeler {
             project_id: Some(project_id.to_owned()),
             run_id: scope.run_id.clone(),
             kind: "prepare",
-            name: "prepare".to_owned(),
+            name: if trial.is_some() {
+                "prepare_trial"
+            } else {
+                "prepare"
+            }
+            .to_owned(),
             args_sha256: None,
             outcome: match &outcome {
                 Ok(()) => preparation.status.as_str().to_owned(),

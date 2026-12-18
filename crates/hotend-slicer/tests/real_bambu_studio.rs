@@ -2230,3 +2230,69 @@ async fn a_test_piece_is_sliced_by_the_real_bambu_studio_and_reviewed_apart_from
             .sum::<f64>(),
     );
 }
+
+/// A short step supporting a ledge 0.6 mm above the bed. A tree has no room
+/// for a trunk there, so its interface can itself touch the bed.
+#[test]
+#[ignore = "needs an installed Bambu Studio; run with --ignored"]
+fn a_support_interface_on_the_bed_runs_at_the_first_layer_wall_speed() {
+    let slicer = slicer();
+    let Some(installation) = real_bambu_studio("support interface on bed", &slicer) else {
+        return;
+    };
+    for (foot, speed) in [(10., 20.), (2., 15.)] {
+        let dir = JobDir::new(&[]);
+        let profile = [
+            (0., 0.),
+            (foot, 0.),
+            (foot, 0.6),
+            (40., 0.6),
+            (40., 9.),
+            (0., 9.),
+        ];
+        let mut faces = vec![[0, 1, 2], [0, 2, 5], [2, 3, 4], [2, 4, 5]];
+        for [a, b, c] in faces.clone() {
+            faces.push([c + 6, b + 6, a + 6]);
+        }
+        for i in 0..6 {
+            let j = (i + 1) % 6;
+            faces.extend([[i, i + 6, j], [j, i + 6, j + 6]]);
+        }
+        let mut stl = std::fs::File::create(dir.path.join("input/ledge.stl")).unwrap();
+        writeln!(stl, "solid ledge").unwrap();
+        for triangle in faces {
+            writeln!(stl, "  facet normal 0 0 0\n    outer loop").unwrap();
+            for i in triangle {
+                let (x, z) = profile[i % 6];
+                let y = 20 * (i / 6);
+                writeln!(stl, "      vertex {x} {y} {z}").unwrap();
+            }
+            writeln!(stl, "    endloop\n  endfacet").unwrap();
+        }
+        writeln!(stl, "endsolid ledge").unwrap();
+        drop(stl);
+        let mut piece = piece_facts(foot * 20., 2. * (20. + foot), 20., 9.);
+        piece.slenderness = piece.height_mm / foot;
+        piece.overhang_mm2 = (40. - foot) * 20.;
+        piece.overhang_regions = None;
+        let mut job = x2d_job(
+            &dir,
+            "ledge.stl",
+            vec![filament(1, "pla-generic", "PLA", 1)],
+        );
+        job.bed_type = Some("textured-pei".into());
+        job.extents.clear();
+        job.print_settings = Some(plan_for(piece).settings.unwrap());
+        let result = slicer.slice_with(&installation, &job).unwrap();
+        assert!(codes(&result.warnings).contains(&"print_settings_proven"));
+        let gcode = plate_gcode(&dir.path.join(result.output));
+        for feature in ["Support interface", "Outer wall"] {
+            let rates = first_layer_feeds(&gcode, feature);
+            assert!(!rates.is_empty(), "{feature} missing from first layer");
+            assert!(
+                rates.iter().all(|v| (*v - speed).abs() < 1e-6),
+                "{feature}: {rates:?}"
+            );
+        }
+    }
+}

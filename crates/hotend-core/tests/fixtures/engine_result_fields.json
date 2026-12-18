@@ -368,6 +368,7 @@
       "span_mm": "number|null?",
       "diameter_mm": "number|null?",
       "reach_mm": "number|null?",
+      "bed_ramp_reach_mm": "number|null?",
       "over_part": "bool"
     },
     "inner_loop": {
@@ -485,6 +486,7 @@
     "overhang_region.area_mm2": 1.0,
     "overhang_region.diameter_mm": null,
     "overhang_region.reach_mm": null,
+    "overhang_region.bed_ramp_reach_mm": null,
     "overhang_region.over_part": false
   }
 }

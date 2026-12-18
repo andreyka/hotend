@@ -4,6 +4,8 @@
 //! This service records checked files and pending proposals. Confirmation and
 //! delivery remain in `printing`.
 
+mod compare;
+pub mod orientation;
 mod plan;
 mod project;
 pub mod summary;
@@ -206,7 +208,7 @@ impl Slicing {
                     })?,
             ),
         };
-        let preparation = self
+        let mut preparation = self
             .modeler
             .prepared_for_print(scope, project_id, version.number, test_piece)
             .await?;
@@ -231,7 +233,7 @@ impl Slicing {
         let plate_file = preparation.plate_file(plate).ok_or_else(no_plate)?;
         // The plate's print settings. A plan whose brim needs more room than the layout
         // kept lays the version out again first, once.
-        let plate_plan =
+        let mut plate_plan =
             self.modeler
                 .plate_plan_timed(scope.run_id.as_deref(), &preparation, plate)?;
         let room = preparation.clearance_mm.unwrap_or(0.0);
@@ -278,7 +280,7 @@ impl Slicing {
             }
             .into());
         }
-        let plan_sha256 = blocked
+        let mut plan_sha256 = blocked
             .is_none()
             .then(|| plate_plan.computed.sha256.clone());
         let nozzle_diameter_mm = plate_plan.basis.nozzle_diameter_mm;
@@ -329,7 +331,7 @@ impl Slicing {
         if let Some(piece) = &piece {
             identity["test_piece"] = json!(piece.name);
         }
-        let profile_hash = json_hash(&identity)[..16].to_owned();
+        let mut profile_hash = json_hash(&identity)[..16].to_owned();
         known.slice_id = Some(profile_hash.clone());
         known.plan_sha256.clone_from(&plan_sha256);
         let version_dir = self
@@ -337,7 +339,7 @@ impl Slicing {
             .data()
             .version_dir(project_id, version.number)
             .map_err(ModelingError::from)?;
-        let output_dir = version_dir.join("slice").join(&profile_hash);
+        let mut output_dir = version_dir.join("slice").join(&profile_hash);
         std::fs::create_dir_all(&output_dir).map_err(|source| ModelingError::Io {
             path: output_dir.clone(),
             source,
@@ -352,6 +354,45 @@ impl Slicing {
             .map(|nozzle| json!({"id": nozzle.id, "diameter_mm": nozzle_diameter_mm}))
             .collect();
         let plate_type = settings.plate_type.clone();
+        let request = SliceRequest {
+            project_id: project_id.to_owned(),
+            version: version.number,
+            plate_file,
+            pieces: pieces.clone(),
+            output_dir: output_dir.clone(),
+            profile: profile.to_owned(),
+            plate,
+            printer_id: settings.printer_id.clone(),
+            material: settings.material.clone(),
+            plate_type: plate_type.clone(),
+            slicer_executables: settings.slicer_executables.clone(),
+            print_settings: plate_plan.computed.plan.settings.clone(),
+            nozzle_diameter_mm,
+            plate_previews,
+        };
+        let mut summary = backend.slice(request.clone()).await?;
+        if blocked.is_none()
+            && test_piece.is_none()
+            && plate == 1
+            && let Some(chosen) = Box::pin(self.compare_source(
+                scope,
+                backend.as_ref(),
+                &settings,
+                &preparation,
+                &request,
+                &mut summary,
+            ))
+            .await?
+        {
+            preparation = chosen.layout;
+            summary = chosen.summary;
+            output_dir = chosen.output_dir;
+            profile_hash = chosen.profile_hash;
+            plate_plan = chosen.plan;
+            plan_sha256 = Some(plate_plan.computed.sha256.clone());
+            known.slice_id = Some(profile_hash.clone());
+            known.plan_sha256.clone_from(&plan_sha256);
+        }
         let mut job = json!({
             "plate": plate,
             "printer_id": settings.printer_id,
@@ -396,24 +437,6 @@ impl Slicing {
         if let Some(piece) = &piece {
             job["test_piece"] = json!(piece);
         }
-        let summary = backend
-            .slice(SliceRequest {
-                project_id: project_id.to_owned(),
-                version: version.number,
-                plate_file,
-                pieces,
-                output_dir: output_dir.clone(),
-                profile: profile.to_owned(),
-                plate,
-                printer_id: settings.printer_id,
-                material: settings.material,
-                plate_type: plate_type.clone(),
-                slicer_executables: settings.slicer_executables,
-                print_settings: plate_plan.computed.plan.settings.clone(),
-                nozzle_diameter_mm,
-                plate_previews,
-            })
-            .await?;
         // A blocked plan reaches a slicer only when it is the stand-in. A backend that turns
         // out to be a real slicer has made a file without Hotend's settings: not used.
         if let Some(notice) = &blocked

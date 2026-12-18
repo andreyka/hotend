@@ -1,0 +1,18 @@
+[
+  {
+    "case": "tunnel",
+    "selected": "as_modelled",
+    "comparison": "Compared two verified orientations. Original 21 min, 9.5 g, 2694 mm\u00b2 bed contact. Turned 46 min, 12.2 g, 394 mm\u00b2 bed contact. Used the original orientation for more first-layer contact.",
+    "manual_up": "+z"
+  },
+  {
+    "case": "upright",
+    "selected": "face",
+    "comparison": "Compared two verified orientations. Original 54 min, 14.6 g, 612 mm\u00b2 bed contact. Turned 27 min, 14.5 g, 2241 mm\u00b2 bed contact. Kept the prepared orientation. The original offers no clear improvement across contact, time and filament.",
+    "manual_up": "+z"
+  },
+  {
+    "case": "thin",
+    "blocked_by": "min_wall"
+  }
+]

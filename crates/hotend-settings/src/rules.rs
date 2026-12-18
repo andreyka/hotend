@@ -540,18 +540,31 @@ impl RuleBook {
 
     /// Whether a region counts towards supports: not a short bridge, not the ceiling of a
     /// small round hole, not a free overhang with a short reach.
-    fn counts(&self, region: &OverhangRegion) -> bool {
+    fn counts(&self, region: &OverhangRegion, allow_bed_ramps: bool) -> bool {
         let supports = &self.data.supports;
         let limit = match region.kind {
             RegionKind::Bridge => supports.bridge_max_mm,
             RegionKind::HoleCeiling => supports.hole_max_mm,
             RegionKind::Free => supports.reach_max_mm,
         };
+        // A section at 0.08 mm is at or below the middle of every allowed
+        // first layer. Reserve the full permitted elephant-foot compensation
+        // against the projected reach. A different support angle needs fresh
+        // geometry, and flexible or mating surfaces retain their full reach.
+        if allow_bed_ramps
+            && region.kind == RegionKind::Free
+            && !region.over_part
+            && supports.threshold_deg == 30
+            && crate::bounds::FIRST_LAYER_HEIGHT_MM.0 >= 0.16
+            && let Some(ramp) = region.bed_ramp_reach_mm
+        {
+            return ramp + crate::bounds::ELEPHANT_FOOT_MM.1 > limit;
+        }
         // A region without its length cannot be shown to be harmless.
         region.length_mm().is_none_or(|length| length > limit)
     }
 
-    fn overhang(&self, pieces: &[PieceFacts]) -> Overhang {
+    fn overhang(&self, pieces: &[PieceFacts], allow_bed_ramps: bool) -> Overhang {
         let supports = &self.data.supports;
         let mut found = Overhang {
             total_mm2: pieces.iter().map(|piece| piece.overhang_mm2).sum(),
@@ -575,7 +588,7 @@ impl RuleBook {
                     // ceilings.
                     let (mut ignored, mut holes) = (0.0, 0.0);
                     for region in regions {
-                        if !self.counts(region) {
+                        if !self.counts(region, allow_bed_ramps && piece.fit_overhang_mm2 == 0.0) {
                             ignored += region.area_mm2;
                             continue;
                         }
@@ -1926,7 +1939,7 @@ impl RuleBook {
 
         // ---- Supports (SUP-1 to SUP-4). ----
         let supports = &data.supports;
-        let hang = self.overhang(pieces);
+        let hang = self.overhang(pieces, !card.flexible && !fit_plate);
         let (on_from, forced_above) = if card.flexible {
             (
                 supports.flexible_on_from_mm2,

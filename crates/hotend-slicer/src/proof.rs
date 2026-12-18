@@ -30,6 +30,7 @@
 //! a slicer-side data table (`profiles/bambu-gcode-facts.toml`) for now, because this crate does
 //! not depend on `hotend-printer`, where they belong.
 
+pub mod analysis;
 mod spatial;
 pub use spatial::{ModelEnvelope, SpatialEvidence};
 
@@ -250,6 +251,9 @@ pub struct ProofScan {
     /// The box of every support extruding move, `[[x low, x high], [y low, y high]]` in mm:
     /// the start and end of each (an arc: the box of its whole circle); `None` without one.
     pub support_box: Option<[[f64; 2]; 2]>,
+    /// Actual support endpoints between the start and end routines. Unlike the
+    /// conservative edge-warning box this excludes untraversed portions of arcs.
+    pub support_endpoints: Option<[[f64; 2]; 2]>,
     /// The part's extruding moves from the commands: after the start routine's end marker and
     /// before the end routine's start marker.
     pub part: PartMoves,
@@ -611,10 +615,17 @@ impl State<'_> {
         to: [Option<f64>; 2],
         arc: Option<[Option<f64>; 2]>,
     ) {
-        let mut points = Vec::with_capacity(4);
+        let include = |bounds: &mut Option<[[f64; 2]; 2]>, x: f64, y: f64| {
+            let found = bounds.get_or_insert([[x, x], [y, y]]);
+            found[0] = [found[0][0].min(x), found[0][1].max(x)];
+            found[1] = [found[1][0].min(y), found[1][1].max(y)];
+        };
         for [x, y] in [from, to] {
             if let (Some(x), Some(y)) = (x, y) {
-                points.push((x, y));
+                include(&mut self.scan.support_box, x, y);
+                if self.after_start && !self.in_end && self.layer > 0 && from != to {
+                    include(&mut self.scan.support_endpoints, x, y);
+                }
             }
         }
         if let (Some([i, j]), [Some(x), Some(y)]) = (arc, from)
@@ -622,13 +633,16 @@ impl State<'_> {
         {
             let (i, j) = (i.unwrap_or(0.0), j.unwrap_or(0.0));
             let (centre_x, centre_y, radius) = (x + i, y + j, i.hypot(j));
-            points.push((centre_x - radius, centre_y - radius));
-            points.push((centre_x + radius, centre_y + radius));
-        }
-        for (x, y) in points {
-            let found = self.scan.support_box.get_or_insert([[x, x], [y, y]]);
-            found[0] = [found[0][0].min(x), found[0][1].max(x)];
-            found[1] = [found[1][0].min(y), found[1][1].max(y)];
+            include(
+                &mut self.scan.support_box,
+                centre_x - radius,
+                centre_y - radius,
+            );
+            include(
+                &mut self.scan.support_box,
+                centre_x + radius,
+                centre_y + radius,
+            );
         }
     }
 
@@ -757,58 +771,85 @@ impl State<'_> {
 /// and the settings block are read only from the first `header_bytes`, at most `scan_bytes`
 /// are read, and lines over `line_bytes` are not looked at (the key of a setting on such a
 /// line is recorded as dropped).
-pub fn scan<R: Read>(mut reader: R, facts: &GcodeFacts, limits: &ScanLimits) -> ProofScan {
-    let mut state = State {
-        facts,
-        scan: ProofScan::default(),
-        spatial: Some(spatial::Tracker::new()),
-        in_config: false,
-        config_started: false,
-        layer: 0,
-        feature: None,
-        feature_is_brim: false,
-        feature_is_support: false,
-        feed_mm_min: None,
-        bed_c: None,
-        fans: [None; 16],
-        e_absolute: true,
-        e: 0.0,
-        xy_relative: false,
-        at: [None, None],
-        z: None,
-        accel: None,
-        feature_is_outer_wall: false,
-        feature_is_overhang_wall: false,
-        after_start: false,
-        in_end: false,
-    };
-    let mut line: Vec<u8> = Vec::new();
-    let mut too_long = false;
-    let mut line_start: u64 = 0;
-    let mut offset: u64 = 0;
-    let mut chunk = vec![0u8; 64 * 1024];
-    let finish = |state: &mut State, line: &mut Vec<u8>, too_long: bool, start: u64| {
-        // A line over the cap keeps its first bytes, enough to name the key it holds.
-        let text = String::from_utf8_lossy(line);
-        let text = text.trim();
-        if too_long && state.after_start && !state.in_end {
-            state.spatial = None;
+pub fn scan<R: Read>(reader: R, facts: &GcodeFacts, limits: &ScanLimits) -> ProofScan {
+    let mut state = State::new(facts);
+    scan_lines(reader, limits, &mut state, |s, text, header, long| {
+        s.line(text, header, long)
+    });
+    if !state.scan.incomplete {
+        state.scan.spatial = state.spatial.and_then(spatial::Tracker::finish);
+    }
+    state.scan
+}
+
+impl<'a> State<'a> {
+    fn new(facts: &'a GcodeFacts) -> Self {
+        Self {
+            facts,
+            scan: ProofScan::default(),
+            spatial: Some(spatial::Tracker::new()),
+            in_config: false,
+            config_started: false,
+            layer: 0,
+            feature: None,
+            feature_is_brim: false,
+            feature_is_support: false,
+            feed_mm_min: None,
+            bed_c: None,
+            fans: [None; 16],
+            e_absolute: true,
+            e: 0.0,
+            xy_relative: false,
+            at: [None, None],
+            z: None,
+            accel: None,
+            feature_is_outer_wall: false,
+            feature_is_overhang_wall: false,
+            after_start: false,
+            in_end: false,
+        }
+    }
+
+    fn line(&mut self, text: &str, in_header: bool, too_long: bool) {
+        if too_long && self.after_start && !self.in_end {
+            self.spatial = None;
         }
         match text.strip_prefix(';') {
-            Some(body) => state.comment(body.trim(), start < limits.header_bytes, too_long),
+            Some(body) => self.comment(body.trim(), in_header, too_long),
             None if !too_long => {
                 let code = text.split(';').next().unwrap_or("");
                 if !code.is_empty() {
-                    state.command(code);
+                    self.command(code);
                 }
             }
             // A command too long to read could set the height or the acceleration: both are
             // unknown after it.
             None => {
-                state.z = None;
-                state.accel = None;
+                self.z = None;
+                self.accel = None;
             }
         }
+    }
+}
+
+// The advisory reader shares byte limits and motion state with proof, but never
+// returns a ProofScan. Only scan() above applies the printer's unmodified dialect.
+fn scan_lines<R: Read>(
+    mut reader: R,
+    limits: &ScanLimits,
+    state: &mut State<'_>,
+    mut process: impl FnMut(&mut State<'_>, &str, bool, bool),
+) {
+    let mut line: Vec<u8> = Vec::new();
+    let mut too_long = false;
+    let mut line_start: u64 = 0;
+    let mut offset: u64 = 0;
+    let mut chunk = vec![0u8; 64 * 1024];
+    let mut finish = |state: &mut State, line: &mut Vec<u8>, too_long: bool, start: u64| {
+        // A line over the cap keeps its first bytes, enough to name the key it holds.
+        let text = String::from_utf8_lossy(line);
+        let text = text.trim();
+        process(state, text, start < limits.header_bytes, too_long);
         line.clear();
     };
     loop {
@@ -829,7 +870,7 @@ pub fn scan<R: Read>(mut reader: R, facts: &GcodeFacts, limits: &ScanLimits) -> 
         for &byte in &chunk[..read] {
             offset += 1;
             if byte == b'\n' {
-                finish(&mut state, &mut line, too_long, line_start);
+                finish(state, &mut line, too_long, line_start);
                 too_long = false;
                 line_start = offset;
             } else if line.len() < limits.line_bytes {
@@ -840,10 +881,8 @@ pub fn scan<R: Read>(mut reader: R, facts: &GcodeFacts, limits: &ScanLimits) -> 
         }
     }
     if !state.scan.incomplete {
-        finish(&mut state, &mut line, too_long, line_start);
-        state.scan.spatial = state.spatial.and_then(spatial::Tracker::finish);
+        finish(state, &mut line, too_long, line_start);
     }
-    state.scan
 }
 
 /// The values of rule STK-1 that an unwritten sticking field must state.
@@ -1696,8 +1735,10 @@ mod tests {
     fn the_builtin_facts_load_and_a_bad_table_does_not() {
         let facts = GcodeFacts::builtin().unwrap();
         assert_eq!(facts.layer_marker, "CHANGE_LAYER");
-        // Brim, outer and inner wall, bottom surface, and gap fill (measured 18 November 2026).
-        assert_eq!(facts.feature.len(), 6);
+        // Brim, outer and inner walls, bottom surface, gap fill, support and its interface.
+        assert_eq!(facts.feature.len(), 7);
+        assert!(facts.feature_index("Support interface").is_some());
+        assert!(facts.feature_index("Support transition").is_none());
         for (from, to) in [
             ("schema = 1", "schema = 2"),
             (

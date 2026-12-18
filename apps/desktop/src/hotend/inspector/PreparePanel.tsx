@@ -307,7 +307,7 @@ function SliceSection() {
   const codes = new Set(summary?.warnings.map((warning) => warning.code));
   const grams = summary?.filament.reduce((sum, use) => sum + use.grams, 0) ?? 0;
   // Hotend-made previews are the default: a quiet line below, not an amber tag.
-  const quiet = new Set(["time_unknown", "layers_unknown", "filament_use_unknown", "hotend_made_previews"]);
+  const quiet = new Set(["time_unknown", "layers_unknown", "filament_use_unknown", "hotend_made_previews", "orientation_compared"]);
   const plates = state.preparation?.plates.length ?? 1;
   // What the layout says hangs in the air, over every piece as it lies now.
   const hanging = (state.preparation?.checks ?? []).reduce((sum, check) => sum + hangingArea(check), 0);
@@ -411,7 +411,12 @@ function SliceSection() {
                 {summary.slicer.version ? ` ${summary.slicer.version}` : ""}
               </p>
               <div className="flex flex-col items-start gap-1 pt-1">
-                {!stale && !slicing && !standIn && summary.toolpath ? <ToolpathDetails paths={summary.toolpath} /> : null}
+                {!stale && !slicing && !standIn && summary.toolpath ? (
+                  <ToolpathDetails
+                    paths={summary.toolpath}
+                    comparison={summary.warnings.find((w) => w.code === "orientation_compared")?.message}
+                  />
+                ) : null}
                 {summary.warnings
                   .filter((warning) => !quiet.has(warning.code))
                   .map((warning) =>

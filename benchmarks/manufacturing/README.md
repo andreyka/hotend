@@ -6,7 +6,7 @@ placement and clearance issues. No generative model or printer is called.
 
 ## External comparison
 
-The [OpenGCode evaluation](external/README.md) compares stock Bambu Studio,
+The [OpenGCode recheck](external/RECHECK.md) compares stock Bambu Studio,
 Hotend orientation and Hotend print settings on 20 outside models. It also
 checks 60 archived G-code files. Its results are separate from the 12-case pilot.
 
@@ -70,3 +70,19 @@ diagonal of the usable volume. An arbitrary refusal cannot earn that point.
 The pilot reports software outcomes on one printer profile. A larger evaluation
 should freeze unseen shapes, record slicer-only baselines, check fidelity separately
 from preparation efficiency and measure physical fit and repeatability on hardware.
+
+
+## Orientation regression checks
+
+With the same payload, slicer and build as above, run the separate probes with
+
+```sh
+python3 -B benchmarks/manufacturing/run.py "$PAYLOAD" --slicer "$STUDIO" \
+  --cli "${CARGO_TARGET_DIR:-target}/debug/hotend" --orientation-checks-only \
+  --out "$work/orientations.json"
+```
+
+One test retains the turn and one restores the original pose. Check that the
+selected layout and plan persist on reslicing, a user-specified axis takes
+precedence, and a thin wall still prevents slicing. These probes stay outside
+the 12-case score.

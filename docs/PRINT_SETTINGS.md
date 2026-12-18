@@ -171,7 +171,10 @@ inner loops or fit entries, more than 256 pieces, region areas that do not sum t
 fit pair name outside `^[a-z][a-z0-9_.-]{0,63}$`. An overhang region is
 `{area_mm2, kind, span_mm, diameter_mm, reach_mm, over_part}` with `kind` one of `bridge`,
 `hole_ceiling`, `free`; the length of the region's own kind (span, diameter, reach) is required
-and the other two may be absent or `null`. The error names the fact and the kind of problem in
+and the other two may be absent or `null`. Free regions may also report
+`bed_ramp_reach_mm` for a bed-grown transition. This optional length cannot exceed
+`reach_mm` and requires bed contact with no material under the region.
+The error names the fact and the kind of problem in
 Hotend's words and repeats no text of the engine.
 
 Only the text shows some faults, so facts that arrive as text go through `from_json`: a key
@@ -574,6 +577,12 @@ baseline in the sliced file. With any other preset the plan writes the four base
   overhang reaching at most 2 mm. Under 20 mm2 supports
   are off; `on` is offered when the plate's whole overhang is at least 4 mm2. From 20 mm2
   they are on. For flexible materials the limits are 50 and 200 mm2.
+- **Bed transitions.** A continuous rounded edge can grow outward from the first
+  layer. At the 30° threshold, SUP-1 can use its measured shallow reach plus the full
+  0.30 mm allowance for first-layer compensation. The usual 2 mm limit still applies.
+  Flexible materials, mating surfaces, other support thresholds, missing measurements
+  and previous records use the full reach. This estimate leaves sliced support and
+  position checks in force.
 - **What forces supports.** `off` leaves the allowed set only when the counted bridges and
   free overhangs of the classified pieces are above 100 mm2 (200 for a flexible material).
   The ceiling of a round hole wider than 8 mm counts toward "on" and never toward "forced":
@@ -1473,6 +1482,18 @@ the edge (a wall under a ceiling) or lies on the bed.
   it faces down: a bottom fillet reaches its radius (a 2 mm fillet gives 2.0),
   although only its flat part counts as area. An overhang that nothing carries reaches the
   diagonal of its box.
+
+For two touching solids within a single piece, a horizontal underside has zero free
+reach when its complete projection lies on upward faces at the same height, within
+one millionth of a millimetre. A gap or a partial ledge retains its original reach.
+The projected polygon difference checks holes and slots between triangle corners.
+
+For a roundover growing from the bed, the engine also measures how far the surface
+flatter than 30° extends beyond the section at 0.08 mm, halfway through the thinnest
+permitted first layer. It clips the shallow triangles at this plane and expands their
+footprint until it covers the shallow projection. The optional result is omitted for
+a folded projection, disconnected sections, flat shelves, open edges or measurements
+outside the computation budget. This geometric estimate does not measure adhesion.
 
 Past 64 regions the 63 largest are listed and the rest are merged into one `free` region with
 their summed area and, as `reach_mm`, the longest box diagonal among them, which no reach

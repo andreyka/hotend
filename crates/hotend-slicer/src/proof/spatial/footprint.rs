@@ -1,5 +1,6 @@
-//! Fixed-size maps for the 256 mm X2D bed, with padding. Larger coordinates, mixed
-//! extrusion heights on one layer, and work beyond budget omit the respective assessment.
+//! Fixed-size maps with padding. The advisory first layer allows a 512 mm bed.
+//! Out-of-bounds coordinates, mixed extrusion heights on one layer and work beyond
+//! budget omit the respective assessment.
 //! Neither allocation nor a flood fill scales with the number of moves in a file.
 use super::{Kind, SpatialEvidence};
 
@@ -30,27 +31,31 @@ fn neighbours(i: usize, stride: usize) -> [usize; 8] {
 // Split the first-layer and vertical assessments. Only the first layer needs a fine
 // raster and exact distance to a nominal extrusion bead. Count overlaps once.
 const SCALE: usize = 6;
-const N: usize = SIDE * SCALE;
 const MODEL: u8 = 1;
 const NEAR_BRIM: u8 = 2;
 
 pub(super) struct Contact {
+    stride: usize,
     cells: Vec<u8>,
     budget: usize,
     has_brim: bool,
 }
 
 impl Contact {
-    pub(super) fn new() -> Self {
+    pub(super) fn new(large: bool) -> Self {
+        let side_mm = if large { 512 } else { BED };
+        let stride = (side_mm + 2 * PAD) * SCALE;
         Self {
-            cells: vec![0; N * N],
+            stride,
+            cells: vec![0; stride * stride],
             budget: 24_000_000,
             has_brim: false,
         }
     }
 
     pub(super) fn line(&mut self, a: [f64; 2], b: [f64; 2], width: f64, brim: bool) -> bool {
-        if !in_map(a, b) {
+        let limit = (self.stride / SCALE - 2 * PAD) as f64 + 4.0;
+        if !a.into_iter().chain(b).all(|v| (-4.0..=limit).contains(&v)) {
             return false;
         }
         self.has_brim |= brim;
@@ -83,11 +88,15 @@ impl Contact {
             let mid = y + dy * (along / dx).clamp(0.0, 1.0);
             let low = (mid - 2.0 * radius).ceil() as usize;
             let high = (mid + 2.0 * radius).floor() as usize;
-            for v in low..=high.min(N - 1) {
+            for v in low..=high.min(self.stride - 1) {
                 let across = v as f64 - y;
                 let t = ((along * dx + across * dy) / len2).clamp(0.0, 1.0);
                 if (along - t * dx).powi(2) + (across - t * dy).powi(2) <= radius * radius {
-                    let index = if swap { u * N + v } else { v * N + u };
+                    let index = if swap {
+                        u * self.stride + v
+                    } else {
+                        v * self.stride + u
+                    };
                     self.cells[index] |= bit;
                 }
             }
@@ -110,7 +119,7 @@ impl Contact {
                 let i = i as usize;
                 size += 1;
                 near |= self.cells[i] & NEAR_BRIM != 0;
-                for next in neighbours(i, N) {
+                for next in neighbours(i, self.stride) {
                     if self.cells[next] & MODEL != 0 {
                         self.cells[next] &= !MODEL;
                         todo.push(next as u32);

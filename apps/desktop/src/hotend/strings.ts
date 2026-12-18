@@ -909,6 +909,7 @@ export const S = {
     spin: (angle: string) => `Rotated ${angle}° on the plate. Dimensions unchanged.`,
     paths: {
       title: "Inspect sliced paths",
+      comparison: "Why this orientation",
       scope: "Estimated from model extrusion in bed coordinates. Physical fit and adhesion still depend on the print.",
       contact: "First-layer contact",
       patches: (total: string, count: number) => `${total} across ${count} ${count === 1 ? "patch" : "patches"}`,

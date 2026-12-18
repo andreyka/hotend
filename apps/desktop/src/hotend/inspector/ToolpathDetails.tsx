@@ -6,13 +6,19 @@ const words = S.prepare.paths;
 const dimensions = (axes: number[]) => axes.map((value) => plain(value)).join(" × ") + " mm";
 
 /** Evidence from a current real slice. Unknown quantities never read as passing checks. */
-export function ToolpathDetails({ paths }: { paths: ToolpathAssessment }) {
+export function ToolpathDetails({ paths, comparison }: { paths: ToolpathAssessment; comparison?: string | undefined }) {
   const contact = paths.first_layer_contact_mm2;
   const patches = paths.first_layer_islands;
   const islands = paths.unsupported_islands;
   return (
     <details className="t-caption space-y-1 py-1 text-app-text-2" data-testid="toolpath-details">
       <summary className="t-ui-strong text-app-text">{words.title}</summary>
+      {comparison ? (
+        <div className="space-y-1 py-1" data-testid="orientation-comparison">
+          <p className="t-ui-strong text-app-text">{words.comparison}</p>
+          <p className="num">{comparison}</p>
+        </div>
+      ) : null}
       <p>{words.scope}</p>
       <dl className="num space-y-1">
         <div>

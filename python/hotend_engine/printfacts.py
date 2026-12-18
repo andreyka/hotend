@@ -74,6 +74,11 @@ lies on the bed: the layer that prints the edge then lies on material.
   fillet reaches as far as its radius, although only its flat half counts as area. An
   overhang that nothing carries reaches as far as it is large.
 
+An underside seated across its entire area on a coplanar face has zero free reach.
+A continuous roundover growing from the bed may also supply `bed_ramp_reach_mm`.
+This describes how much shallow surface remains beyond a first-layer section.
+It leaves the full reach intact for other support angles and materials.
+
 At most `MAX_ENTRIES` regions are listed, largest first; the smaller ones are merged into
 one `free` region whose reach is the longest box diagonal among them, an upper bound.
 
@@ -869,6 +874,94 @@ def _spread(triangles: np.ndarray) -> np.ndarray:
     return corners if inside is None else np.concatenate([corners, grid[inside]])
 
 
+# A horizontal seam is hidden inside two touching solids only if the entire
+# footprint lies on the opposite face. Do not spend unbounded time clipping large
+# triangle soups. The fallback is the original, conservative reach.
+_MAX_PATCH_TRIANGLES = 2048
+_COPLANAR_MM = 1e-6  # one decimal unit of the generated plate, in mm
+# The thinnest allowed first layer is 0.16 mm. Use its middle plane rather than
+# treating everything below a whole layer as flat contact.
+_FIRST_SECTION_MM = 0.08
+_SUPPORT_COS = math.cos(math.radians(30.0))
+
+
+def _seated_patch(patch: np.ndarray, tops: np.ndarray) -> bool:
+    """Full projected cover at one Z, including holes. A point sample cannot
+    establish contact across a broad shelf or a thin slot."""
+    from manifold3d import CrossSection, FillRule
+
+    if (not len(tops) or len(patch) > _MAX_PATCH_TRIANGLES
+            or np.ptp(patch[:, :, 2]) > _COPLANAR_MM):
+        return False
+    z = patch[0, 0, 2]
+    below = tops[(np.abs(tops[:, :, 2] - z) <= _COPLANAR_MM).all(axis=1)]
+    if not len(below) or len(below) > _MAX_PATCH_TRIANGLES:
+        return False
+    underside = CrossSection(patch[:, :, :2], FillRule.Negative)
+    supporting = CrossSection(below[:, :, :2])
+    # Round-off at STL seams can leave a sub-micron gap.
+    return (not underside.is_empty() and not supporting.is_empty()
+            and (underside - supporting.offset(_COPLANAR_MM)).is_empty())
+
+
+def _bed_ramp_reach(patch: np.ndarray, bed: float) -> float | None:
+    """Upper bound on the shallow part of a bed-grown roundover beyond the
+    first-layer section, in mm. A shelf, separate foot or folded projection
+    cannot borrow support from an unrelated nearby feature."""
+    from manifold3d import CrossSection, FillRule
+
+    if (len(patch) > _MAX_PATCH_TRIANGLES
+            or abs(patch[:, :, 2].min() - bed) > _COPLANAR_MM):
+        return None
+    cross = np.cross(patch[:, 1] - patch[:, 0], patch[:, 2] - patch[:, 0])
+    length = np.linalg.norm(cross, axis=1)
+    if np.any(length <= 1e-12):
+        return None
+    cosine = -cross[:, 2] / length
+    shallow = cosine >= _SUPPORT_COS - 1e-6
+    if (not shallow.any() or shallow.all() or (cosine <= 0).any()
+            or (cosine > 1. - 1e-8).any()):
+        return None
+    # A single-valued bottom surface, with one continuous shallow footprint.
+    flat = CrossSection(patch[:, :, :2], FillRule.Negative)
+    if abs(flat.area() + 0.5 * cross[:, 2].sum()) > 1e-5:
+        return None
+    exposed = CrossSection(patch[shallow, :, :2], FillRule.Negative)
+    if exposed.is_empty() or len(exposed.decompose()) != 1:
+        return None
+    # Clip each downward triangle at the sampling plane, preserving winding.
+    plane = bed + _FIRST_SECTION_MM
+    contours = []
+    for triangle in patch[shallow]:
+        loop = []
+        for i, b in enumerate(triangle):
+            a = triangle[i - 1]
+            if (a[2] < plane) != (b[2] < plane):
+                t = (plane - a[2]) / (b[2] - a[2])
+                loop.append(a[:2] + t * (b[:2] - a[:2]))
+            if b[2] < plane:
+                loop.append(b[:2])
+        if len(loop) >= 3:
+            contours.append(np.array(loop))
+    if not contours:
+        return None
+    base = CrossSection(contours, FillRule.Negative)
+    if base.is_empty() or len(base.decompose()) != 1:
+        return None
+    # Find a conservative covering radius. Rounded offsets use inscribed chords.
+    # Only short runs can change a support decision.
+    lo, hi = 0, 2000
+    if not (exposed - base.offset(hi / 1000., circular_segments=32)).is_empty():
+        return None
+    while hi - lo > 1:
+        mid = (lo + hi) // 2
+        if (exposed - base.offset(mid / 1000., circular_segments=32)).is_empty():
+            hi = mid
+        else:
+            lo = mid
+    return hi / 1000.
+
+
 def _overhang_regions(geometry: PartGeometry, mesh: PartMesh, faces: list, up: np.ndarray,
                       turn: np.ndarray, threshold: float, low: float,
                       overhang: float) -> tuple[list[dict], float] | None:
@@ -969,6 +1062,8 @@ def _overhang_regions(geometry: PartGeometry, mesh: PartMesh, faces: list, up: n
     ranked = [r for r in ranked if region_area[r] > 1e-9]
     listed = ranked if len(ranked) <= MAX_ENTRIES else ranked[:MAX_ENTRIES - 1]
     cylinders: dict[int, Any] = {}
+    tops = points[down > 1. - 1e-10]
+    bed_edges = resting & planar[face_of[outer]] & level[face_of[outer]]
     result = []
     for r in listed:
         mine = np.flatnonzero(region == r)
@@ -977,12 +1072,26 @@ def _overhang_regions(geometry: PartGeometry, mesh: PartMesh, faces: list, up: n
         # and every carried edge of that whole patch.
         patch = wider[mine[0]]
         holds = (edge_wider == patch) & edge_carried
-        result.append(_classify(
+        entry = _classify(
             float(region_area[r]), float(over_area[r]), points[mine], face_of[mine],
             edge_start[borders], edge_end[borders], edge_carried[borders],
             points[(hanging | follows) & (wider == patch)],
             np.stack([edge_start[holds][:, :2], edge_end[holds][:, :2]], axis=1),
-            faces, level, turn, cylinders))
+            faces, level, turn, cylinders)
+        if entry["kind"] == FREE:
+            if _seated_patch(points[mine], tops):
+                # Retain the measured area. The material at this height carries
+                # the entire region, including a seam between STL components.
+                entry["reach_mm"] = 0.0
+                entry["over_part"] = True
+                over[mine] = True
+            elif (entry["reach_mm"] > 2.0 and not over[mine].any()
+                  and (bed_edges & (region[inner] == r)).any()
+                  and not (region[open_owner] == r).any()):
+                ramp = _bed_ramp_reach(points[mine], bed_level)
+                if ramp is not None:
+                    entry["bed_ramp_reach_mm"] = ramp
+        result.append(entry)
     rest = ranked[len(listed):]
     if rest:
         # The many small ones as one free overhang; its reach is the largest size among

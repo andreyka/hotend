@@ -62,7 +62,7 @@ def measure(directory, driver):
         row["advisories"] = [
             w["code"]
             for w in verdict["slice"]["warnings"]
-            if w["code"].startswith("toolpath_")
+            if w["code"].startswith("toolpath_") or w["code"] == "printed_outside_parts"
         ]
     else:
         # Inspect rejected outputs only for aggregate measurements, never handoff.
@@ -71,7 +71,9 @@ def measure(directory, driver):
             if entry.file_size > 1 << 30:
                 raise ValueError("over scan limit")
             probe = json.loads(
-                subprocess.check_output([driver], input=z.read(entry), timeout=300)
+                subprocess.check_output(
+                    [driver, "--proof"], input=z.read(entry), timeout=300
+                )
             )
         if probe["incomplete"] or not probe["part_moves"]:
             raise ValueError("unassessed G-code")
@@ -135,6 +137,19 @@ def rows_for(corpus, root, driver):
         for arm, row in arms.items():
             if "profiles" in row and row["profiles"] != arms["stock"]["profiles"]:
                 raise ValueError(f"{model} {arm} uses a different base profile")
+        trial = {}
+        if (folder / "selection.json").exists():
+            selection = load(folder / "selection.json")
+            if selection["chosen"] not in {"planned", "original"}:
+                raise ValueError("Unknown selection")
+            original = measure(folder / "original", driver)
+            if digest(folder / "original/plate.3mf") != digest(
+                folder / "centered/plate.3mf"
+            ):
+                raise ValueError("Original candidate does not match fixed control")
+            if selection["chosen"] == "original" and original["verdict"] != "sliced":
+                raise ValueError("Rejected original cannot replace a verified slice")
+            trial = dict(selection=selection, original=original)
         output.append(
             dict(
                 model=model,
@@ -144,6 +159,7 @@ def rows_for(corpus, root, driver):
                 yaw=pose["yaw"],
                 reader_notes=pose["reader_notes"],
                 arms=arms,
+                **trial,
             )
         )
     return output
@@ -170,6 +186,19 @@ def aggregate(rows):
             size_flags=sum(max(x, y) > 0.4 or z > 0.2 for x, y, z in sizes)
             if sizes
             else None,
+        )
+    if any("selection" in r for r in rows):
+        # Keep the initial single-pose results intact so improvements can be attributed.
+        selected = []
+        for r in rows:
+            arms = dict(r["arms"])
+            if r.get("selection", {}).get("chosen") == "original":
+                arms["planned"] = r["original"]
+            selected.append(dict(arms=arms))
+        out["selected"] = aggregate(selected)["planned"]
+        out["compared"] = sum("selection" in r for r in rows)
+        out["reverted_to_original"] = sum(
+            r.get("selection", {}).get("chosen") == "original" for r in rows
         )
     return out
 

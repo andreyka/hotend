@@ -247,6 +247,11 @@ pub struct OverhangRegion {
     pub reach_mm: Option<f64>,
     /// Whether the region hangs over the same piece.
     pub over_part: bool,
+    /// For a connected ramp growing from the bed only, projected reach of the
+    /// shallow (up to 30 degree) surface beyond the 0.08 mm section. Full
+    /// reach is always present separately. Older measurements omit this.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bed_ramp_reach_mm: Option<f64>,
 }
 
 impl OverhangRegion {
@@ -259,6 +264,7 @@ impl OverhangRegion {
             diameter_mm: None,
             reach_mm: None,
             over_part,
+            bed_ramp_reach_mm: None,
         }
     }
 
@@ -271,6 +277,7 @@ impl OverhangRegion {
             diameter_mm: Some(diameter_mm),
             reach_mm: None,
             over_part,
+            bed_ramp_reach_mm: None,
         }
     }
 
@@ -283,6 +290,7 @@ impl OverhangRegion {
             diameter_mm: None,
             reach_mm: Some(reach_mm),
             over_part,
+            bed_ramp_reach_mm: None,
         }
     }
 
@@ -450,6 +458,16 @@ impl PieceFacts {
                     .flatten()
                 {
                     bounded("overhang_regions.length", other, MAX_LENGTH_MM)?;
+                }
+                if let Some(ramp) = region.bed_ramp_reach_mm {
+                    bounded("overhang_regions.bed_ramp_reach_mm", ramp, MAX_LENGTH_MM)?;
+                    if region.kind != RegionKind::Free
+                        || region.over_part
+                        || ramp > length
+                        || self.contact_mm2 <= 0.0
+                    {
+                        return Err(FactsError::plate("overhang_regions", Problem::Inconsistent));
+                    }
                 }
                 sum += region.area_mm2;
             }

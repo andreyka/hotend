@@ -151,6 +151,7 @@
         "overhang_regions": [
           {
             "area_mm2": 1.0,
+            "bed_ramp_reach_mm": null,
             "diameter_mm": null,
             "kind": "bridge",
             "over_part": false,
@@ -235,6 +236,7 @@
           "overhang_regions": [
             {
               "area_mm2": 1.0,
+              "bed_ramp_reach_mm": null,
               "diameter_mm": null,
               "kind": "bridge",
               "over_part": false,
@@ -300,6 +302,7 @@
         "overhang_regions": [
           {
             "area_mm2": 1.0,
+            "bed_ramp_reach_mm": null,
             "diameter_mm": null,
             "kind": "bridge",
             "over_part": false,
@@ -419,6 +422,7 @@
             "overhang_regions": [
               {
                 "area_mm2": 1.0,
+                "bed_ramp_reach_mm": null,
                 "diameter_mm": null,
                 "kind": "bridge",
                 "over_part": false,

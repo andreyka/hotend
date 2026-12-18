@@ -11,7 +11,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts/installer"))
-from prove_payload import Installed, check_slice, choose, sha256
+from prove_payload import Installed, check_slice, choose, sha256  # noqa: E402 - installer helper path above
 
 BASE = "1d92d061848cda81db48cfc074676341de9adbd85cf7636171a4a49e09a41f37"
 # Fixed inputs, in mm, on the same printer profile. Includes an already rotated control.
@@ -89,6 +89,71 @@ def evaluate(app: Installed, name: str, body: str) -> dict:
     return row
 
 
+def check_orientations(app: Installed) -> list[dict]:
+    """Real CAD and slicer probes kept separate from the frozen twelve inputs."""
+    results = []
+    for name, body, expected in [
+        ("tunnel", "Box(72,38,6)-Rot(90,0,0)*Cylinder(1.6,55)", "as_modelled"),
+        ("upright", "Box(18,35,65)", "face"),
+        ("thin", "Box(60,16,6)-Rot(0,90,0)*Cylinder(2.4,70)", "min_wall"),
+    ]:
+        path = app.home / f"{name}.py"
+        path.write_text(
+            "from build123d import Box, Cylinder, Rot\nPARAMS = {}\n"
+            f"def build(p,ctx):\n    return {body}\n"
+        )
+        if expected == "min_wall":
+            pattern = "projects/*/versions/1/result.json"
+            before = set(app.data.glob(pattern))
+            app.run("build", str(path), "--project", name)
+            [saved] = set(app.data.glob(pattern)) - before
+            failed = {
+                c["id"]
+                for c in json.loads(saved.read_text())["checks"]
+                if c["status"] == "fail"
+            }
+            blocked = app.run("slice", "--project", name, "--json")
+            assert failed == {"min_wall"}
+            assert blocked.returncode and "failed its checks" in blocked.stderr
+            results.append(dict(case=name, blocked_by="min_wall"))
+            continue
+        app.must("build", str(path), "--project", name)
+        command = ("slice", "--project", name, "--json")
+        first = json.loads(app.must(*command))
+        check_slice(first, MATERIAL, 0)
+        layout = first["preparation"]
+        [pose] = layout["orientations"]
+        [comparison] = [
+            w["message"]
+            for w in first["summary"]["warnings"]
+            if w["code"] == "orientation_compared"
+        ]
+        assert pose["source"] == expected and not layout["options"]["orientations"]
+        if expected == "as_modelled":
+            again = json.loads(app.must(*command))
+            check_slice(again, MATERIAL, 0)
+            assert again["preparation"]["created_at_ms"] == layout["created_at_ms"]
+            assert (
+                again["record"]["job"]["plan_sha256"]
+                == first["record"]["job"]["plan_sha256"]
+            )
+            assert all(
+                w["code"] != "orientation_compared"
+                for w in again["summary"]["warnings"]
+            )
+        app.must("prepare", "--project", name, "--up", pose["part"] + "=+z", "--json")
+        manual = json.loads(app.must(*command))
+        check_slice(manual, MATERIAL, 0)
+        assert manual["preparation"]["orientations"][0]["up"] == [0, 0, 1]
+        assert all(
+            w["code"] != "orientation_compared" for w in manual["summary"]["warnings"]
+        )
+        results.append(
+            dict(case=name, selected=expected, comparison=comparison, manual_up="+z")
+        )
+    return results
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("archive", type=Path)
@@ -99,6 +164,11 @@ def main() -> None:
         help="test a built CLI and this checkout's engine in a disposable copy",
     )
     parser.add_argument("--out", type=Path, required=True)
+    parser.add_argument(
+        "--orientation-checks-only",
+        action="store_true",
+        help="run automatic selection, manual override and wall rejection probes separately",
+    )
     args = parser.parse_args()
     if sha256(args.archive) != BASE:
         raise ValueError("expected the original 0.1.4 release payload")
@@ -116,6 +186,10 @@ def main() -> None:
                 ignore=shutil.ignore_patterns("__pycache__", "*.pyc"),
             )
         choose(app, MATERIAL)
+        if args.orientation_checks_only:
+            probes = check_orientations(app)
+            args.out.write_text(json.dumps(probes, indent=2) + "\n")
+            return
         rows = []
         for name, body in CASES.items():
             row = evaluate(app, name, body)

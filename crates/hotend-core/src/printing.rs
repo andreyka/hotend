@@ -1049,6 +1049,7 @@ fn toolpath_notices(summary: &SliceSummary) -> impl Iterator<Item = LintFinding>
         "toolpath_brim_gap",
         "toolpath_partial",
         "toolpath_unavailable",
+        "printed_outside_parts",
     ]
     .into_iter()
     .filter_map(|code| slice_notice(summary, code))

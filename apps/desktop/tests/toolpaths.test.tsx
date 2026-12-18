@@ -44,3 +44,12 @@ it("takes the recommendation from the planner and rejects an unreachable suggest
   expect(ways.map(w => w.recommended)).toEqual([false, false, true]);
   expect(ways.map(w => w.limit)).toEqual(["Outside printer reach","Above verified print height",null]);
 });
+
+it("shows the full sliced pose comparison only when one was made", () => {
+  const { rerender } = render(<ToolpathDetails paths={assessment} />);
+  expect(screen.queryByTestId("orientation-comparison")).toBeNull();
+  const message = "Used the original orientation for more first-layer contact.";
+  rerender(<ToolpathDetails paths={assessment} comparison={message} />);
+  expect(screen.getByText("Why this orientation")).toBeTruthy();
+  expect(screen.getByText(message)).toBeTruthy();
+});

@@ -410,6 +410,52 @@ fn sup1_does_not_count_short_bridges_small_holes_and_short_reaches() {
 }
 
 #[test]
+fn bed_roundovers_use_only_verified_reach_with_compensation_room() {
+    let ramp = |reach: f64| {
+        let mut region = OverhangRegion::free(300.0, 4.0, false);
+        region.bed_ramp_reach_mm = Some(reach);
+        region
+    };
+    let disabled = hang(vec![ramp(1.70)]);
+    assert_eq!(value(&disabled, Field::SupportsEnabled), Value::Flag(false));
+    assert_eq!(
+        allowed(&disabled, Field::SupportsEnabled),
+        [Value::Flag(false), Value::Flag(true)]
+    );
+    let enabled = hang(vec![ramp(1.701)]);
+    assert_eq!(value(&enabled, Field::SupportsEnabled), Value::Flag(true));
+    let mut piece = with_regions(calm(), vec![ramp(1.2)]);
+    let flexible = plan(&inputs(
+        Family::Tpu,
+        PlateType::TexturedPei,
+        vec![piece.clone()],
+    ));
+    assert_eq!(value(&flexible, Field::SupportsEnabled), Value::Flag(true));
+    piece.fit_overhang_mm2 = 8.0;
+    assert_eq!(
+        value(&plan(&pla(piece)), Field::SupportsEnabled),
+        Value::Flag(true)
+    );
+    // An old record with no measured section retains its full reach.
+    let old = hang(vec![OverhangRegion::free(300.0, 4.0, false)]);
+    assert_eq!(value(&old, Field::SupportsEnabled), Value::Flag(true));
+}
+
+#[test]
+fn inconsistent_bed_ramp_evidence_is_refused() {
+    use hotend_settings::facts::PlateFacts;
+    for mut region in [
+        OverhangRegion::free(120.0, 8.0, true),
+        OverhangRegion::free(120.0, 1.0, false),
+        OverhangRegion::bridge(120.0, 40.0, false),
+    ] {
+        region.bed_ramp_reach_mm = Some(1.5);
+        let piece = with_regions(calm(), vec![region]);
+        assert!(PlateFacts::new(Family::Pla, vec![piece]).is_err());
+    }
+}
+
+#[test]
 fn unclassified_overhang_counts_in_full_and_keeps_off_allowed_at_every_area() {
     for area in [0.0, 3.0, 4.0, 20.0, 100.0, 101.0, 5000.0, 1.0e6] {
         let mut piece = calm();

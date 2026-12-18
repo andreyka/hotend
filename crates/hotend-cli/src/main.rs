@@ -24,6 +24,7 @@ mod commands;
 mod demo;
 mod doctor;
 mod error;
+mod inspect_gcode;
 mod ops;
 mod plan;
 mod print;
@@ -62,6 +63,14 @@ enum Command {
     /// Check this machine: sandbox, Python environment, engine and agent self-tests, slicers,
     /// key store.
     Doctor(DoctorArgs),
+    /// Inspect a plain FDM G-code file offline. No print job is created.
+    InspectGcode {
+        /// Plain ASCII G-code from Bambu Studio, OrcaSlicer, PrusaSlicer or Cura.
+        file: PathBuf,
+        /// Report all measurements as JSON. Unknown measurements are null.
+        #[arg(long)]
+        json: bool,
+    },
     /// Run the offline end-to-end demo: scripted agent, real engine and checks, stand-in
     /// slicer, simulated printer.
     Demo(DemoArgs),
@@ -1131,6 +1140,7 @@ fn main() -> ExitCode {
 async fn run(cli: Cli) -> Result<(), CliError> {
     let data_dir = cli.data_dir;
     match cli.command {
+        Command::InspectGcode { file, json } => inspect_gcode::run(&file, json),
         Command::Doctor(args) => doctor::run(args.json, data_dir).await,
         Command::Demo(args) => demo::run(args.out, args.simulate_print, data_dir).await,
         Command::Project(command) => commands::project(command, data_dir).await,

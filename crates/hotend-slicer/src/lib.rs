@@ -13,6 +13,7 @@
 //! | [`input`] | A 3MF model file that holds anything but the model (settings, per-layer G-code) is not handed to a slicer |
 //! | [`system`] | A Bambu Studio is given the system profiles of its own installation, selected only through the ids of a table (data); a real slice needs a plate somebody chose; the profile reader sees the vendor folder and its own file and writes into `profiles/` only |
 //! | [`keymap`] | Hotend's print settings reach a profile only through a data table checked against the fields' hard ranges and a constant deny list; a value never measured with the real program is refused unless the installed profile already holds it |
+//! | [`analysis`] | Plain G-code inspection recognizes Bambu Studio, PrusaSlicer, OrcaSlicer and Cura. Only model path centers are reported without bead widths. Inspection never grants print permission. |
 //! | [`proof`] | A sliced file made with print settings is judged against them from its settings block and its first-layer commands; a file that does not show enough is refused |
 //! | [`project`] | An editable project gets only its list of changed settings filled, and is handed over only when its lone re-slice passes the proof |
 //! | [`flatten`] | Installed profiles are read as hostile input by a helper program inside the sandbox: names stay inside the vendor's folder, links are never followed, depth, count and size are capped, circles are found, values are carried through untouched; only a preset of its role is used, G-code and scripts come from the machine profile only, and every override has a type and a range |
@@ -77,7 +78,7 @@ pub use crate::keymap::Keymap;
 pub use crate::output::OutputLimits;
 pub use crate::printer::{Printer, PrinterFacts};
 pub use crate::project::{ProjectExport, ProjectKeys};
-pub use crate::proof::{Expected, ProofReport};
+pub use crate::proof::{Expected, ProofReport, analysis};
 pub use crate::settings::{ProfileRole, SettingsStore};
 pub use crate::slicer::{Slicer, SlicerConfig};
 pub use crate::system::{BedType, SystemProfiles};

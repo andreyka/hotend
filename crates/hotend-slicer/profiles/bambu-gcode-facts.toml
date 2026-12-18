@@ -9,8 +9,8 @@
 # here, no profile or G-code text.
 
 schema = 1
-revision = "2026-12-01.1"
-measured_on = "Bambu Studio 02.09.01.70 for the X2D, 17, 18 and 30 November 2026"
+revision = "2026-12-17.1"
+measured_on = "Bambu Studio 02.09.01.70 for the X2D, 17, 18 and 30 November and 17 December 2026"
 
 # The comment that starts every layer, and the prefix of the comment that names the feature
 # of the moves that follow.
@@ -89,5 +89,14 @@ verified = true
 # the first layer speed of the walls (PLA: 30 mm/s with walls 30 and infill 50).
 [[feature]]
 name = "Support"
+bound = "wall"
+verified = true
+
+# A shallow step can put a support roof directly on the bed. Measured on
+# 17 December 2026 with 0.6 mm ledges at two adhesion levels (Generic PLA on
+# Textured PEI). The interface printed at 15 and 20 mm/s respectively, the
+# first-layer wall speeds. Keep enforcing the tighter limit on every line.
+[[feature]]
+name = "Support interface"
 bound = "wall"
 verified = true

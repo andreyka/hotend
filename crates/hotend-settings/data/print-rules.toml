@@ -6,7 +6,7 @@
 # constants in src/bounds.rs, and no number of this file can widen one.
 
 schema = 1
-revision = "2026-11-18.1"
+revision = "2026-12-17.1"
 
 # STK-1. The four sticking values Hotend does not write while the standard preset is used.
 # The proof demands them in the echo; another preset gets them written explicitly.
@@ -127,7 +127,8 @@ instead = "Generic TPU"
 
 # SUP-1 to SUP-4. A region does not count when it is a bridge of at most `bridge_max_mm`, the
 # ceiling of a round hole of at most `hole_max_mm`, or a free overhang reaching at most
-# `reach_max_mm`.
+# `reach_max_mm`. A non-flexible, non-mating bed ramp can use its shallow projected
+# reach at this support threshold with the maximum first-layer compensation added.
 [supports]
 bridge_max_mm = 20.0
 hole_max_mm = 8.0

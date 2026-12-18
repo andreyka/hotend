@@ -136,7 +136,30 @@ fn run() -> Result<Value, Box<dyn Error>> {
         "support_moves":scan.support_moves,"spatial":scan.spatial}))
 }
 
+/// Apply the same post-slice selector as the native CAD workflow.
+fn choose() -> Result<Value, Box<dyn Error>> {
+    use hotend_core::slicing::orientation::evidence;
+    let read = |dir: &str| -> Result<_, Box<dyn Error>> {
+        let value: Value =
+            serde_json::from_reader(fs::File::open(format!("{dir}/measured.json"))?)?;
+        if value["status"] != "sliced" {
+            return Ok(None);
+        }
+        let slice =
+            hotend_slicer::backend::to_summary(serde_json::from_value(value["slice"].clone())?)?;
+        Ok(evidence(&slice))
+    };
+    let reason = read("planned")?
+        .zip(read("original")?)
+        .and_then(|(a, b)| a.prefer_original(b));
+    Ok(json!({"chosen":if reason.is_some(){"original"}else{"planned"},"reason":reason}))
+}
+
 fn main() -> Result<(), Box<dyn Error>> {
+    if env::args().nth(1).as_deref() == Some("--choose") {
+        println!("{}", choose()?);
+        return Ok(());
+    }
     println!("{}", run()?);
     Ok(())
 }

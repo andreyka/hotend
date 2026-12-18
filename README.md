@@ -59,6 +59,21 @@ project. A failed attempt leaves the master unchanged. The pieces have flat mati
 faces. Choose a joining method and test the seams before relying on them. Hotend
 does not add fasteners, verify joint strength or start a print.
 
+### Review the sliced paths
+
+When automatic placement turns a single part, Hotend can try the original
+orientation in one extra slice. Both must pass the normal print checks.
+The comparison shows estimated time, filament and first-layer contact in Prepare.
+It also considers dimensional warnings, unsupported walls and brim coverage.
+An explicit orientation such as `hotend prepare --up part=+z` keeps your choice.
+Test pieces, multiple copies and assemblies skip this comparison.
+
+Use `hotend inspect-gcode part.gcode --json` for a read-only look at an
+uncompressed file from Bambu Studio, PrusaSlicer, OrcaSlicer or Cura.
+Model path bounds exclude supports, skirts and brims. Without a reliable
+line width, the inspector leaves model size and contact unknown.
+Inspection never authorizes printing. See the [offline evaluation](benchmarks/manufacturing/external/RECHECK.md).
+
 ## What makes it different
 
 - **Editable solids.** Keep the script and slider settings in your project. Export STEP
@@ -524,6 +539,7 @@ data directory: `--data-dir`, else `HOTEND_DATA_DIR`, else the platform's data f
 | `hotend prepare [--copies part=n] [--up part=-z]` | Lays the version out for printing: orientation of each part, copies, plates |
 | `hotend plan show` / `explain` | Hotend's print settings for a plate, what is assumed or still to answer, and the reason for each value |
 | `hotend slice [--profile <id>] [--fake]` | Prepares the current version if needed and slices the plate with an installed slicer; `--fake` uses the stand-in |
+| `hotend inspect-gcode <file> [--json]` | Reads plain G-code up to 1 GiB and reports layer count, path bounds and available contact estimates without opening a project |
 | `hotend gauge [--card '<json>'] --out <dir>` | Writes a gauge plate (3MF and views) for the version's joints or for the given cards |
 | `hotend calibrate [--reading hole:<drawn>=<measured>]` | Records what you measured on a printed gauge into the printer's calibration table, dated by Hotend; without a reading, shows the table |
 | `hotend baseline set` / `show` / `remove` | The sticking settings of a print you reported as good: the floor for later plans on the same printer, plate and material |

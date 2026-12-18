@@ -458,6 +458,21 @@ fn support_material_is_present_exactly_when_supports_were_asked_for() {
     let report = judge(&supported, &with_support(&on, "G1 X31 Y21 E1 F1200"));
     assert!(report.passed(), "{report:#?}");
     assert_eq!(fact(&report).measured, Some(1.0));
+    // The support roof can lie directly on the bed. A feed between the
+    // wall and fill limits is too fast even when the profile echo is correct.
+    let interface = |feed: u32| {
+        with_support(
+            &on,
+            &format!("; FEATURE: Support interface\nG1 X31 Y21 E1 F{feed}"),
+        )
+    };
+    assert!(judge(&supported, &interface(1200)).passed());
+    assert_eq!(
+        judge(&supported, &interface(1500)).code,
+        Some("first_layer_too_fast")
+    );
+    let unknown = interface(1200).replace("Support interface", "Support transition");
+    assert_eq!(judge(&supported, &unknown).code, Some("proof_incomplete"));
     // Present only higher up, under the interface feature: passes.
     let higher = on.replace(
         "G1 X40 Y30 E1\n",

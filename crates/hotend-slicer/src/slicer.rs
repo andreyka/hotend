@@ -1234,7 +1234,7 @@ impl Slicer {
             None => None,
         };
         if kind == SlicerKind::BambuStudio {
-            check_printed_extent(
+            check_printed_reach(
                 job,
                 printer,
                 parsed.extent.as_ref(),
@@ -1273,6 +1273,7 @@ impl Slicer {
 
         // The proof: the file must show the settings Hotend asked for.
         let proof_started = std::time::Instant::now();
+        let mut verified_paths = None;
         let proof = match (setup.settings, bed, prepared) {
             (Some(settings), Some(bed), Some(prepared)) => {
                 let written = prepared
@@ -1312,21 +1313,28 @@ impl Slicer {
                 if let Some((x, y)) = job_reach(job, printer) {
                     report.support_edge = crate::proof::SupportEdge::of(&scan, x, y);
                 }
-                let below = hotend_settings::RuleBook::builtin()
-                    .map_err(|error| SlicerError::Data {
+                let rules =
+                    hotend_settings::RuleBook::builtin().map_err(|error| SlicerError::Data {
                         file: "hotend-settings data/print-rules.toml",
                         message: error.to_string(),
-                    })?
-                    .data()
-                    .supports
-                    .edge_warn_mm;
-                if let Some(message) = report.support_edge.and_then(|edge| edge.warning(below)) {
+                    })?;
+                let supports = &rules.data().supports;
+                verified_paths = VerifiedPaths::from_scan(&scan, settings, supports.reach_mm);
+                if let Some(message) = report
+                    .support_edge
+                    .and_then(|edge| edge.warning(supports.edge_warn_mm))
+                {
                     warnings.push(SliceWarning::new(hotend_core::SUPPORTS_AT_EDGE, message));
                 }
                 Some(report)
             }
             _ => None,
         };
+        if kind == SlicerKind::BambuStudio
+            && let Some(printed) = extent.as_ref()
+        {
+            check_positions(job, printed, verified_paths.as_ref(), &mut warnings)?;
+        }
         let toolpath = proof.as_ref().and_then(|report| {
             crate::toolpath::assess(job, report.spatial.as_ref(), &mut warnings)
         });
@@ -1509,28 +1517,16 @@ fn job_reach(job: &SliceJob, printer: &Printer) -> Option<([f64; 2], [f64; 2])> 
     Some((reach(|r| r.x), reach(|r| r.y)))
 }
 
-/// Compares where the sliced file prints with where the nozzles can go and, when the
-/// slicer was told to keep the parts where the plate has them, with those positions.
-///
-/// - The printed box must lie inside the reach of the nozzle that prints (inside the box
-///   around the reaches when the job uses several nozzles). The reach was checked on the
-///   parts before slicing; the file is what the printer runs.
-/// - With `arrange` off, the printed box must cover the box of the placed parts to within
-///   [`POSITION_SLACK_MM`] and must not reach more than [`OUTSIDE_ALLOWANCE_MM`] beyond
-///   it. With more than one filament a prime tower stands apart from the parts, so there
-///   the excess is reported instead of refused.
-/// - With `arrange` off, a file that does not show where it prints is refused. For a real
-///   program only the G-code counts: the outline it records beside the G-code is its own
-///   claim. (`real` is false for the stand-in, whose G-code has no commands.)
-fn check_printed_extent(
+/// Always check the complete printed extent against the machine, including supports,
+/// skirt and brim. A placed plate needs real motion evidence before the settings proof.
+fn check_printed_reach(
     job: &SliceJob,
     printer: &Printer,
     printed: Option<&PrintedExtent>,
     real: bool,
     warnings: &mut Vec<SliceWarning>,
 ) -> Result<(), SlicerError> {
-    let placed: Vec<&Extent> = job.extents.iter().filter(|extent| extent.placed).collect();
-    let kept = !job.arrange && !placed.is_empty();
+    let kept = !job.arrange && job.extents.iter().any(|extent| extent.placed);
     let Some(printed) = printed else {
         if kept {
             return Err(SlicerError::PositionsUnknown {
@@ -1596,7 +1592,90 @@ fn check_printed_extent(
         }
     }
 
-    if !kept {
+    Ok(())
+}
+
+/// Only created from the native Bambu scan after its full settings proof passes.
+/// An incomplete or unclassified path cannot explain an oversized footprint.
+struct VerifiedPaths {
+    model: [[f64; 2]; 2],
+    support: Option<[[f64; 2]; 2]>,
+    clearance: f64,
+}
+
+impl VerifiedPaths {
+    fn from_scan(
+        scan: &crate::proof::ProofScan,
+        settings: &PrintSettings,
+        support_room: f64,
+    ) -> Option<Self> {
+        use hotend_settings::{Field, Value};
+        let model = scan.spatial.as_ref()?.model_bounds_mm?;
+        let support = if settings.get(Field::SupportsEnabled) == Value::Flag(true) {
+            scan.support_endpoints
+        } else {
+            None
+        };
+        // Same clearance as the layout: support room and, when present, the brim + 1 mm.
+        let brim = if scan.first_layer.brim_moves > 0 {
+            settings.get(Field::BrimWidth).whole()? as f64 + 1.
+        } else {
+            0.
+        };
+        Some(Self {
+            model,
+            support,
+            clearance: support_room + brim,
+        })
+    }
+
+    fn explains_extension(&self, job: &SliceJob, printed: &PrintedExtent, part: &Extent) -> bool {
+        let Some(support) = self.support else {
+            return false;
+        };
+        let Some(profile) = hotend_core::profiles::printer_layer_profile(&job.printer) else {
+            return false;
+        };
+        // Test the whole footprint, not just the model, against reserved areas.
+        if profile.keepouts().iter().any(|zone| {
+            printed.x[0] <= zone.x[1]
+                && printed.x[1] >= zone.x[0]
+                && printed.y[0] <= zone.y[1]
+                && printed.y[1] >= zone.y[0]
+        }) {
+            return false;
+        }
+        // Every side outside the ordinary allowance needs a corresponding
+        // support path. Clearance by itself is never evidence of support.
+        // Require the actual model to agree within a nozzle width too.
+        let tolerance = job.nozzle_diameter_mm.unwrap_or(0.4) + 0.01;
+        [printed.x, printed.y]
+            .iter()
+            .enumerate()
+            .all(|(axis, [lo, hi])| {
+                let left = part.min[axis] - lo;
+                let right = hi - part.max[axis];
+                left.max(right) <= self.clearance
+                    && (self.model[axis][0] - part.min[axis]).abs() <= tolerance
+                    && (self.model[axis][1] - part.max[axis]).abs() <= tolerance
+                    && (left <= OUTSIDE_ALLOWANCE_MM
+                        || (support[axis][0] - lo).abs() <= REACH_SLACK_MM)
+                    && (right <= OUTSIDE_ALLOWANCE_MM
+                        || (support[axis][1] - hi).abs() <= REACH_SLACK_MM)
+            })
+    }
+}
+
+/// The complete footprint still has to cover the placed parts. On a fixed single
+/// part also check the model itself, so a brim cannot hide a moved part.
+fn check_positions(
+    job: &SliceJob,
+    printed: &PrintedExtent,
+    verified: Option<&VerifiedPaths>,
+    warnings: &mut Vec<SliceWarning>,
+) -> Result<(), SlicerError> {
+    let placed: Vec<&Extent> = job.extents.iter().filter(|extent| extent.placed).collect();
+    if job.arrange || placed.is_empty() {
         return Ok(());
     }
     let low = |axis: usize| {
@@ -1620,7 +1699,7 @@ fn check_printed_extent(
         .iter()
         .map(|(range, axis)| (low(*axis) - range[0]).max(range[1] - high(*axis)))
         .fold(0.0, f64::max);
-    let not_kept = || SlicerError::PositionsNotKept {
+    let not_kept = |[x, y]: [[f64; 2]; 2]| SlicerError::PositionsNotKept {
         expected: format!(
             "X {:.1} to {:.1}, Y {:.1} to {:.1}",
             low(0),
@@ -1628,17 +1707,37 @@ fn check_printed_extent(
             low(1),
             high(1)
         ),
-        printed: format!(
-            "X {:.1} to {:.1}, Y {:.1} to {:.1}",
-            printed.x[0], printed.x[1], printed.y[0], printed.y[1]
-        ),
+        printed: format!("X {:.1} to {:.1}, Y {:.1} to {:.1}", x[0], x[1], y[0], y[1]),
     };
+    let full = [printed.x, printed.y];
     if !covered {
-        return Err(not_kept());
+        return Err(not_kept(full));
+    }
+    if let (Some(paths), [part]) = (verified, job.extents.as_slice()) {
+        if !paths.model.iter().enumerate().all(|(axis, [lo, hi])| {
+            (lo - part.min[axis]).abs() <= POSITION_SLACK_MM
+                && (hi - part.max[axis]).abs() <= POSITION_SLACK_MM
+        }) {
+            return Err(not_kept(paths.model));
+        }
+        if excess > OUTSIDE_ALLOWANCE_MM
+            && job.filaments.len() == 1
+            && paths.explains_extension(job, printed, part)
+        {
+            warnings.push(SliceWarning::new(
+                "printed_outside_parts",
+                format!(
+                    "Support extends {excess:.1} mm beyond the part within its planned \
+                         clearance. The model paths match the placement. Review the support \
+                         in the layer preview."
+                ),
+            ));
+            return Ok(());
+        }
     }
     if excess > OUTSIDE_ALLOWANCE_MM {
         if job.filaments.len() < 2 {
-            return Err(not_kept());
+            return Err(not_kept(full));
         }
         warnings.push(SliceWarning::new(
             "printed_outside_parts",
@@ -1959,6 +2058,79 @@ mod tests {
             family: "PLA".into(),
             nozzle_id,
         }
+    }
+
+    #[test]
+    fn only_measured_support_within_clearance_explains_extra_width() {
+        let mut job = job(Path::new("/unused"), vec![filament(1, 1)]);
+        job.arrange = false;
+        job.extents.push(Extent {
+            name: "plate".into(),
+            slot: 1,
+            min: [90., 25., 0.],
+            max: [110., 45., 4.],
+            placed: true,
+        });
+        let mut printed = PrintedExtent {
+            x: [85., 115.],
+            y: [9., 50.],
+            z: Some([0.2, 4.]),
+            source: "gcode".into(),
+        };
+        let mut paths = VerifiedPaths {
+            model: [[90., 110.], [25., 45.]],
+            support: Some([[91., 109.], [9., 25.]]),
+            clearance: 20.,
+        };
+        let mut warnings = Vec::new();
+        check_positions(&job, &printed, Some(&paths), &mut warnings).unwrap();
+        assert_eq!(warnings[0].code, "printed_outside_parts");
+        let refused = |printed: &PrintedExtent, paths: Option<&VerifiedPaths>| {
+            let failure = check_positions(&job, printed, paths, &mut Vec::new()).unwrap_err();
+            assert_eq!(failure.code(), "positions_not_kept");
+        };
+        refused(&printed, None);
+        paths.model[0] = [91., 111.];
+        refused(&printed, Some(&paths));
+        paths.model[0] = [90., 110.];
+        paths.support = None;
+        refused(&printed, Some(&paths));
+        paths.support = Some([[91., 109.], [18., 25.]]);
+        refused(&printed, Some(&paths));
+        paths.support = Some([[91., 109.], [9., 25.]]);
+        paths.clearance = 15.;
+        refused(&printed, Some(&paths));
+        paths.clearance = 20.;
+        // Actual support crossing the load-line exclusion fails even within the reach.
+        printed.y[0] = 7.;
+        paths.support = Some([[91., 109.], [7., 25.]]);
+        refused(&printed, Some(&paths));
+        // A wide brim making up for the shifted model cannot rescue the placement.
+        printed.y[0] = 20.;
+        paths.model[1] = [30., 50.];
+        refused(&printed, Some(&paths));
+        let printers = PrinterFacts::builtin().unwrap();
+        let printer = printers.printer("bambu-x2d").unwrap();
+        printed.y[0] = -2.;
+        let failure =
+            check_printed_reach(&job, printer, Some(&printed), true, &mut warnings).unwrap_err();
+        assert_eq!(failure.code(), "out_of_reach");
+    }
+
+    #[test]
+    fn untraversed_arc_and_start_routine_cannot_prove_a_support_reaches_an_edge() {
+        let text = "G90\nM83\n; FEATURE: Support\nG1 X1 Y1\nG1 X5 Y1 E1\n; MACHINE_START_GCODE_END\n; CHANGE_LAYER\n; FEATURE: Support\nG1 X40 Y40 Z0.2\nG3 X20 Y60 I-20 J0 E1\n; MACHINE_END_GCODE_START\nG1 X1 Y1 E1\n";
+        let scan = crate::proof::scan(
+            text.as_bytes(),
+            GcodeFacts::builtin().unwrap(),
+            &crate::output::gcode::ScanLimits {
+                header_bytes: 1024,
+                scan_bytes: 4096,
+                line_bytes: 256,
+            },
+        );
+        assert_eq!(scan.support_endpoints, Some([[20., 40.], [40., 60.]]));
+        assert_eq!(scan.support_box, Some([[0., 40.], [1., 60.]]));
     }
 
     #[test]

@@ -130,6 +130,36 @@ def oriented(args, folder, part, notes):
 
             facts = plate_facts(vertices, part.triangles, info["measures"], LIMIT)
         run(args.driver, target, arm, vertices, facts)
+        if arm == "planned" and args.compare:
+            choose(args.driver, folder, part, info)
+
+
+def choose(driver, folder, part, info):
+    """Trial is optional. A rejected or unmeasured alternate never wins."""
+    from hotend_engine.plate3mf import Piece, write_plate
+    from mesh_facts import plate_facts
+    from orient import LIMIT
+
+    measured = json.loads((folder / "planned/measured.json").read_text())
+    if (
+        measured["status"] != "sliced"
+        or info["up"][2] >= 1 - 1e-6
+        or info["as_received"]["contact"] < 1
+    ):
+        return
+    size = np.ptp(part.vertices, axis=0)
+    if np.any(size > [246, 246, 260]):
+        return
+    target = folder / "original"
+    target.mkdir()
+    points = (
+        part.vertices - part.vertices.min(axis=0) + np.r_[(256 - size[:2]) / 2, 0.0]
+    )
+    write_plate([Piece("model", points, part.triangles)], target / "plate.3mf")
+    facts = plate_facts(points, part.triangles, info["as_received"], LIMIT)
+    run(driver, target, "planned", points, facts)
+    decision = subprocess.check_output([driver, "--choose"], cwd=folder, timeout=30)
+    (folder / "selection.json").write_bytes(decision)
 
 
 def main():
@@ -138,6 +168,11 @@ def main():
     parser.add_argument("driver", type=Path)
     parser.add_argument("out", type=Path)
     parser.add_argument("--arms", nargs="+", choices=ARMS, default=ARMS)
+    parser.add_argument(
+        "--compare",
+        action="store_true",
+        help="also slice the original pose if eligible",
+    )
     parser.add_argument("--jobs", type=int, default=2)
     args = parser.parse_args()
     args.driver = args.driver.resolve(strict=True)
