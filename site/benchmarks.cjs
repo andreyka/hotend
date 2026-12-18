@@ -18,6 +18,12 @@ const base = new URL('/benchmarks/', process.argv[2]);
     };
     const data = await (await get('results.json')).json();
     const manifest = await (await get('baseline-step/index.json')).json();
+    const manufacturing = await (await get('manufacturing-2026-12-17.json')).json();
+    for (const build of manufacturing.builds) {
+      const poses = await (await get(build.poses)).body();
+      assert.equal(createHash('sha256').update(poses).digest('hex'),build.sha256);
+      assert.equal(poses.toString().trim().split('\n').length,12);
+    }
     const comparison = await (await get('comparison.json')).json();
     const {cad_bench: study, benchcad_samples: sample} = comparison;
     const pairedFile = 'cad-bench-2026-12-17.json';
@@ -78,6 +84,13 @@ const base = new URL('/benchmarks/', process.argv[2]);
       await page.locator('#paired-method summary').click();
       assert.ok(await page.locator('#paired-method p').first().isVisible());
       assert.match(await page.locator('#paired-method').textContent(),/no separate CAD-bench score/);
+      const placement = page.locator('#manufacturing');
+      assert.deepEqual(await placement.locator('tbody td').allTextContents(),['6/10','2/2','8/12','9/10','2/2','11/12']);
+      assert.match(await placement.textContent(), /No parts were physically printed/);
+      assert.equal(await placement.locator('.rowend a').first().getAttribute('href'),'https://huggingface.co/datasets/Avkov/FDM-Placement-12');
+      await placement.locator('summary').click();
+      assert.equal(await placement.locator('details a[download]').count(),2);
+      assert.ok(await placement.locator('details code').isVisible());
       assert.equal(await page.locator('#december-15 time').getAttribute('datetime'),comparison.date);
       assert.equal(await page.locator('#december-15 .control-score strong').textContent(),study.builds[0].mean.toFixed(4)+' / 1');
       assert.equal(await page.locator('#benchcad-samples strong').textContent(),sample.mean.toFixed(4));

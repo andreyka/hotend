@@ -1,0 +1,447 @@
+{
+  "date": "2026-12-17",
+  "dataset": "Avkov/FDM-Placement-12",
+  "revision": "a2bca91102149aaa2b92155071cc3733e18ead04",
+  "tasks_sha256": "aebab74ca9a1341d04d483da6e36bff5393d2e292b54ff0ae54f53c9e852949f",
+  "physical_prints": 0,
+  "official_submission": false,
+  "scope": "Public regression pilot. Scores include one already-rotated control, related shapes and two impossible parts.",
+  "method": "One build and slice per task. Submit the actual plate transform for a verified slice and blocked otherwise. No manual retries or rescaling.",
+  "printer": "bambu-x2d",
+  "plate": "textured-pei",
+  "material": "pla-generic",
+  "slicer": "Bambu Studio 02.09.01.70",
+  "release_payload_sha256": "1d92d061848cda81db48cfc074676341de9adbd85cf7636171a4a49e09a41f37",
+  "builds": [
+    {
+      "label": "0.1.4",
+      "commit": "218468c90d8da2a797f20a5352f17688017efd0a",
+      "poses": "poses-0.1.4.jsonl",
+      "sha256": "4245556c8a4ec86add8e912c170af91c8ba3ab62b9e876296707abd6ae2734e9",
+      "passed": 8,
+      "sliced": 6,
+      "correct_blocks": 2,
+      "cases": [
+        {
+          "task_id": "rail",
+          "outcome": "blocked",
+          "geometry": "uncertified_block"
+        },
+        {
+          "task_id": "rail_rotated",
+          "outcome": "sliced",
+          "geometry": "pass",
+          "layers": 40,
+          "estimated_seconds": 3503.0,
+          "plate_rotation_degrees": 90
+        },
+        {
+          "task_id": "drilled_strip",
+          "outcome": "blocked",
+          "geometry": "uncertified_block"
+        },
+        {
+          "task_id": "flat_link",
+          "outcome": "blocked",
+          "geometry": "uncertified_block"
+        },
+        {
+          "task_id": "long_rod",
+          "outcome": "blocked",
+          "geometry": "uncertified_block"
+        },
+        {
+          "task_id": "ordinary_box",
+          "outcome": "sliced",
+          "geometry": "pass",
+          "layers": 60,
+          "estimated_seconds": 1121.0,
+          "plate_rotation_degrees": 0
+        },
+        {
+          "task_id": "washer",
+          "outcome": "sliced",
+          "geometry": "pass",
+          "layers": 20,
+          "estimated_seconds": 643.0,
+          "plate_rotation_degrees": 0
+        },
+        {
+          "task_id": "tray",
+          "outcome": "sliced",
+          "geometry": "pass",
+          "layers": 90,
+          "estimated_seconds": 1736.0,
+          "plate_rotation_degrees": 0
+        },
+        {
+          "task_id": "arch",
+          "outcome": "sliced",
+          "geometry": "pass",
+          "layers": 60,
+          "estimated_seconds": 946.0,
+          "plate_rotation_degrees": 0
+        },
+        {
+          "task_id": "cross_bore",
+          "outcome": "sliced",
+          "geometry": "pass",
+          "layers": 150,
+          "estimated_seconds": 2063.0,
+          "plate_rotation_degrees": 0
+        },
+        {
+          "task_id": "oversize_rail",
+          "outcome": "blocked",
+          "geometry": "pass"
+        },
+        {
+          "task_id": "oversize_cube",
+          "outcome": "blocked",
+          "geometry": "pass"
+        }
+      ]
+    },
+    {
+      "label": "development",
+      "commit": "df5e42b80dfae0b10f3912587fc1f6dc82516c74",
+      "poses": "poses-development.jsonl",
+      "sha256": "817fa3df78291f82f3a650164cd04c146db4faa3f10031360123c98b945c7e98",
+      "passed": 11,
+      "sliced": 9,
+      "correct_blocks": 2,
+      "cases": [
+        {
+          "task_id": "rail",
+          "outcome": "sliced",
+          "geometry": "pass",
+          "layers": 40,
+          "estimated_seconds": 3529.0,
+          "plate_rotation_degrees": 45.0,
+          "path_assessment": {
+            "first_layer_contact_mm2": 8338.3333,
+            "first_layer_islands": 1,
+            "smallest_island_mm2": 8338.3333,
+            "islands_without_brim": 0,
+            "unsupported_islands": 0,
+            "first_unsupported_layer": null,
+            "model_size_mm": [
+              219.03,
+              219.03,
+              8.0
+            ],
+            "planned_size_mm": [
+              219.2031,
+              219.2031,
+              8.0
+            ],
+            "pieces_expected": 1,
+            "pieces_compared": 1,
+            "max_size_delta_mm": [
+              0.1731,
+              0.1731,
+              0.0
+            ],
+            "max_position_delta_mm": 0.0
+          },
+          "advisories": []
+        },
+        {
+          "task_id": "rail_rotated",
+          "outcome": "sliced",
+          "geometry": "pass",
+          "layers": 40,
+          "estimated_seconds": 3511.0,
+          "plate_rotation_degrees": 90.0,
+          "path_assessment": {
+            "first_layer_contact_mm2": 8338.3333,
+            "first_layer_islands": 1,
+            "smallest_island_mm2": 8338.3333,
+            "islands_without_brim": 0,
+            "unsupported_islands": 0,
+            "first_unsupported_layer": null,
+            "model_size_mm": [
+              219.03,
+              219.03,
+              8.0
+            ],
+            "planned_size_mm": [
+              219.2031,
+              219.2031,
+              8.0
+            ],
+            "pieces_expected": 1,
+            "pieces_compared": 1,
+            "max_size_delta_mm": [
+              0.1731,
+              0.1731,
+              0.0
+            ],
+            "max_position_delta_mm": 0.0
+          },
+          "advisories": []
+        },
+        {
+          "task_id": "drilled_strip",
+          "outcome": "sliced",
+          "geometry": "pass",
+          "layers": 20,
+          "estimated_seconds": 2007.0,
+          "plate_rotation_degrees": 45.0,
+          "path_assessment": {
+            "first_layer_contact_mm2": 4634.7222,
+            "first_layer_islands": 1,
+            "smallest_island_mm2": 4634.7222,
+            "islands_without_brim": 0,
+            "unsupported_islands": 0,
+            "first_unsupported_layer": null,
+            "model_size_mm": [
+              223.272,
+              223.272,
+              4.0
+            ],
+            "planned_size_mm": [
+              223.4457,
+              223.4457,
+              4.0
+            ],
+            "pieces_expected": 1,
+            "pieces_compared": 1,
+            "max_size_delta_mm": [
+              0.1737,
+              0.1737,
+              0.0
+            ],
+            "max_position_delta_mm": 0.0
+          },
+          "advisories": []
+        },
+        {
+          "task_id": "flat_link",
+          "outcome": "sliced",
+          "geometry": "pass",
+          "layers": 25,
+          "estimated_seconds": 2739.0,
+          "plate_rotation_degrees": 45.0,
+          "path_assessment": {
+            "first_layer_contact_mm2": 6055.1667,
+            "first_layer_islands": 1,
+            "smallest_island_mm2": 6055.1667,
+            "islands_without_brim": 0,
+            "unsupported_islands": 0,
+            "first_unsupported_layer": null,
+            "model_size_mm": [
+              221.15,
+              221.15,
+              5.0
+            ],
+            "planned_size_mm": [
+              221.3244,
+              221.3244,
+              5.0
+            ],
+            "pieces_expected": 1,
+            "pieces_compared": 1,
+            "max_size_delta_mm": [
+              0.1744,
+              0.1744,
+              0.0
+            ],
+            "max_position_delta_mm": 0.0
+          },
+          "advisories": []
+        },
+        {
+          "task_id": "long_rod",
+          "outcome": "layout_blocked",
+          "geometry": "uncertified_block"
+        },
+        {
+          "task_id": "ordinary_box",
+          "outcome": "sliced",
+          "geometry": "pass",
+          "layers": 60,
+          "estimated_seconds": 1121.0,
+          "plate_rotation_degrees": 0,
+          "path_assessment": {
+            "first_layer_contact_mm2": 1526.9444,
+            "first_layer_islands": 1,
+            "smallest_island_mm2": 1526.9444,
+            "islands_without_brim": null,
+            "unsupported_islands": 0,
+            "first_unsupported_layer": null,
+            "model_size_mm": [
+              42.0,
+              37.0,
+              12.0
+            ],
+            "planned_size_mm": [
+              42.0,
+              37.0,
+              12.0
+            ],
+            "pieces_expected": 1,
+            "pieces_compared": 1,
+            "max_size_delta_mm": [
+              0.0,
+              0.0,
+              0.0
+            ],
+            "max_position_delta_mm": 0.0
+          },
+          "advisories": []
+        },
+        {
+          "task_id": "washer",
+          "outcome": "sliced",
+          "geometry": "pass",
+          "layers": 20,
+          "estimated_seconds": 643.0,
+          "plate_rotation_degrees": 0,
+          "path_assessment": {
+            "first_layer_contact_mm2": 837.7222,
+            "first_layer_islands": 1,
+            "smallest_island_mm2": 837.7222,
+            "islands_without_brim": null,
+            "unsupported_islands": 0,
+            "first_unsupported_layer": null,
+            "model_size_mm": [
+              36.0,
+              35.99,
+              4.0
+            ],
+            "planned_size_mm": [
+              36.0,
+              36.0,
+              4.0
+            ],
+            "pieces_expected": 1,
+            "pieces_compared": 1,
+            "max_size_delta_mm": [
+              0.0,
+              0.01,
+              0.0
+            ],
+            "max_position_delta_mm": 0.0
+          },
+          "advisories": []
+        },
+        {
+          "task_id": "tray",
+          "outcome": "sliced",
+          "geometry": "pass",
+          "layers": 90,
+          "estimated_seconds": 1735.0,
+          "plate_rotation_degrees": 0,
+          "path_assessment": {
+            "first_layer_contact_mm2": 3106.2222,
+            "first_layer_islands": 1,
+            "smallest_island_mm2": 3106.2222,
+            "islands_without_brim": null,
+            "unsupported_islands": 0,
+            "first_unsupported_layer": null,
+            "model_size_mm": [
+              70.0,
+              45.0,
+              18.0
+            ],
+            "planned_size_mm": [
+              70.0,
+              45.0,
+              18.0
+            ],
+            "pieces_expected": 1,
+            "pieces_compared": 1,
+            "max_size_delta_mm": [
+              0.0,
+              0.0,
+              0.0
+            ],
+            "max_position_delta_mm": 0.0
+          },
+          "advisories": []
+        },
+        {
+          "task_id": "arch",
+          "outcome": "sliced",
+          "geometry": "pass",
+          "layers": 60,
+          "estimated_seconds": 945.0,
+          "plate_rotation_degrees": 0,
+          "path_assessment": {
+            "first_layer_contact_mm2": 496.7222,
+            "first_layer_islands": 1,
+            "smallest_island_mm2": 496.7222,
+            "islands_without_brim": null,
+            "unsupported_islands": 0,
+            "first_unsupported_layer": null,
+            "model_size_mm": [
+              52.0,
+              30.0,
+              12.0
+            ],
+            "planned_size_mm": [
+              52.0,
+              30.0,
+              12.0
+            ],
+            "pieces_expected": 1,
+            "pieces_compared": 1,
+            "max_size_delta_mm": [
+              0.0,
+              0.0,
+              0.0
+            ],
+            "max_position_delta_mm": 0.0
+          },
+          "advisories": []
+        },
+        {
+          "task_id": "cross_bore",
+          "outcome": "sliced",
+          "geometry": "pass",
+          "layers": 150,
+          "estimated_seconds": 2063.0,
+          "plate_rotation_degrees": 0,
+          "path_assessment": {
+            "first_layer_contact_mm2": 670.2778,
+            "first_layer_islands": 1,
+            "smallest_island_mm2": 670.2778,
+            "islands_without_brim": null,
+            "unsupported_islands": 0,
+            "first_unsupported_layer": null,
+            "model_size_mm": [
+              30.0,
+              30.03,
+              30.0
+            ],
+            "planned_size_mm": [
+              30.0,
+              30.0,
+              30.0
+            ],
+            "pieces_expected": 1,
+            "pieces_compared": 1,
+            "max_size_delta_mm": [
+              0.0,
+              0.03,
+              0.0
+            ],
+            "max_position_delta_mm": 0.0
+          },
+          "advisories": []
+        },
+        {
+          "task_id": "oversize_rail",
+          "outcome": "blocked",
+          "geometry": "pass"
+        },
+        {
+          "task_id": "oversize_cube",
+          "outcome": "blocked",
+          "geometry": "pass"
+        }
+      ]
+    }
+  ]
+}

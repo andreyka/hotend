@@ -3,8 +3,8 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>CAD benchmark results · Hotend</title>
-  <meta name="description" content="Compare Hotend&rsquo;s paired CAD-bench scores across 68 submissions. See earlier runs, CADGenBench file checks, BenchCAD coverage and 27 models from the 0.1.2 release tests.">
+  <title>CAD and print preparation benchmarks · Hotend</title>
+  <meta name="description" content="See Hotend&rsquo;s placement and slicing results for 12 designs and paired CAD-bench scores across 68 submissions. See earlier runs, CADGenBench file checks, BenchCAD coverage and 27 models from the 0.1.2 release tests.">
   <link rel="canonical" href="https://hotend.dev/benchmarks/">
   <link rel="icon" href="/favicon.svg">
   <meta property="og:image" content="https://hotend.dev/benchmarks/gallery-preview.png">
@@ -15,7 +15,7 @@
 <a class="skip" href="#results">Skip to results</a>
 <header class="mast"><div class="wrap bar">
 <a class="brand" href="/" aria-label="Hotend home"><img width="38" height="38" src="/favicon.svg" alt=""><span>hotend</span></a>
-<nav aria-label="Results"><a href="#results">CAD-bench</a><a href="#benchcad">Other tests</a><a href="#release">v0.1.2</a><a href="#archive">Archive</a></nav>
+<nav aria-label="Results"><a href="#results">CAD-bench</a><a href="#manufacturing">Slicing</a><a href="#benchcad">Other tests</a><a href="#archive">Archive</a></nav>
 <a class="github" href="cad-bench-2026-12-17.json" download>Scores JSON ↓</a>
 </div></header>
 <main class="wrap">
@@ -50,6 +50,39 @@
 <p>A saved model can pass the CAD checks even when it fails a printer check. Requiring the printer checks too gives 24/34 for the control and 29/34 for the candidate. All 68 submissions received a review. The reviewer requested one correction.</p>
 <p>The team had seen the public suite before. Four tasks had appeared in development tests. These local runs repeat the same tasks, so the difference may change on another run. They do not measure physical print quality. The 0.1.4 release has no separate CAD-bench score.</p></details>
 </section>
+<section class="run-intro history" id="manufacturing" aria-labelledby="placement-title">
+<div class="stamp"><time datetime="2026-12-17">17 Dec 2026</time> &nbsp; / &nbsp; FDM Placement 12 pilot</div>
+<h2 id="placement-title">Three more parts sliced in one piece</h2>
+<p class="lede">On the same 256 mm square plate, the development build sliced 9 of 10 designs, up from 6 in v0.1.4. Both builds correctly refused two oversized parts. We ran the slicer offline. No parts were physically printed.</p>
+<div class="comparison">
+<figure class="rail-figure"><svg viewBox="0 0 612 302" role="img" aria-label="A 280 mm rail extends beyond both edges of the plate at zero degrees and fits diagonally at 45 degrees.">
+<defs><pattern id="bed-grid" width="32" height="32" patternUnits="userSpaceOnUse"><path d="M32 0H0V32" fill="none" stroke="#455459" stroke-width="2"/></pattern></defs>
+<g transform="translate(150 151)"><rect x="-128" y="-128" width="256" height="256" fill="url(#bed-grid)" stroke="#a3b4bb" stroke-width="3"/>
+<path d="M-140 0H140" stroke="#acc3ce" stroke-width="30"/><path d="M-140 0H-128M128 0H140" stroke="#ff8052" stroke-width="30"/></g>
+<g transform="translate(462 151)"><rect x="-128" y="-128" width="256" height="256" fill="url(#bed-grid)" stroke="#a3b4bb" stroke-width="3"/>
+<rect x="-109.6" y="-109.6" width="219.2" height="219.2" fill="none" stroke="#acc3ce" stroke-dasharray="9 6" stroke-width="2"/>
+<rect x="-140" y="-15" width="280" height="30" transform="rotate(-45)" fill="#ff895c"/></g></svg>
+<figcaption><span>0° · blocked</span><span>45° · 40 layers</span></figcaption></figure>
+<div class="rounds"><table class="run-matrix"><caption class="sr">FDM Placement 12 scores for both Hotend builds</caption>
+<thead><tr><th scope="col">Hotend</th><th scope="col">One-piece slices</th><th scope="col">Correct refusals</th><th scope="col">Points</th></tr></thead>
+<tbody><tr>
+<th scope="row"><a href="https://github.com/andreyka/hotend/commit/218468c90d8da2a797f20a5352f17688017efd0a">v0.1.4 <span>218468c</span></a></th>
+<td data-round="Sliced">6/10</td><td data-round="Refusals">2/2</td>
+<td data-round="Points">8/12</td></tr>
+<tr>
+<th scope="row"><a href="https://github.com/andreyka/hotend/commit/df5e42b80dfae0b10f3912587fc1f6dc82516c74">Development <span>df5e42b</span></a></th>
+<td data-round="Sliced">9/10</td><td data-round="Refusals">2/2</td>
+<td data-round="Points">11/12</td></tr></tbody></table>
+<p>Hotend rotated the 280 mm rail, a drilled strip and a flat link by 45° without resizing them. The 310 mm rod fits by itself. With room reserved for its brim and supports, the planner could not place it. That costs one point.</p></div>
+</div>
+<div class="rowend"><a href="https://huggingface.co/datasets/Avkov/FDM-Placement-12">Get the 12 designs and checker ↗</a><a href="manufacturing-2026-12-17.json" download>Download results (JSON) ↓</a></div>
+<details class="explain" id="placement-method"><summary>Reproduce the placement scores</summary>
+<p>We designed these public cases to test specific failures. They include two orientations of the same rail. This small sample cannot predict first-print success. The development changes are separate from the v0.1.4 installer.</p>
+<p>We repeated the comparison and saw the same decisions and layer counts for all 12 tasks. The downloads cover one run per build. See the <a href="https://github.com/andreyka/hotend/tree/df5e42b80dfae0b10f3912587fc1f6dc82516c74/benchmarks/manufacturing">runner and measurement limits</a>.</p>
+<p>Each build used the X2D profile, Generic PLA, Textured PEI and Bambu Studio 02.09.01.70. Each successful slice contributed its actual rigid placement. All refusals counted as blocked. The independent checker awards one point for a valid placement or a provably impossible part correctly refused.</p>
+<p>Download the <a href="poses-0.1.4.jsonl" download>v0.1.4 poses</a> and <a href="poses-development.jsonl" download>development poses</a>. In the <a href="https://huggingface.co/datasets/Avkov/FDM-Placement-12/tree/a2bca91102149aaa2b92155071cc3733e18ead04">tested dataset revision</a>, run <code>python3 verify.py poses-development.jsonl</code> or substitute the other filename. The checker needs Python 3.10 or newer.</p>
+<p>The development build also estimated first-layer contact, checked for disconnected layers and compared model bounds with the prepared design. Those diagnostics earn no points. They cannot establish physical fit, support removal or adhesion.</p>
+</details></section>
 <section class="run-intro history" id="history" aria-labelledby="history-title">
 <div class="stamp">Previous experiments</div>
 <h2 id="history-title">Earlier CAD-bench runs</h2>

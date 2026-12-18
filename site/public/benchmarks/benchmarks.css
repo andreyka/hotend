@@ -198,7 +198,7 @@ table,tbody,th,td{display:block;width:100%}thead{display:none}table{margin-top:2
 
 /* Link run pairs to their exact source, keeping older experiments distinct. */
 .run-matrix th a span{margin-left:6px;font:400 13px var(--mono);color:#555f61}
-.run-intro :is(#history-title,#diagnostics-title){font:680 clamp(31px,3.8vw,55px)/1.07 var(--display);letter-spacing:-.05em;margin:12px 0 22px}
+.run-intro :is(#history-title,#diagnostics-title,#placement-title){font:680 clamp(31px,3.8vw,55px)/1.07 var(--display);letter-spacing:-.05em;margin:12px 0 22px}
 .history .lede{max-width:76ch;margin-bottom:34px}
 .intro-line p a{text-decoration:underline;text-underline-offset:3px}
 .history .lede code{display:inline;padding:0;font:500 .88em var(--mono)}
@@ -208,4 +208,15 @@ table,tbody,th,td{display:block;width:100%}thead{display:none}table{margin-top:2
   .run-matrix th a span{display:inline}
   .run-intro .explain{padding-inline:14px}
   .run-intro .explain summary{gap:12px}
+}
+
+#manufacturing{scroll-margin-top:90px}
+.rail-figure{background:#1b2122;color:#fff;border-radius:14px;margin:0;padding:clamp(14px,2vw,24px)}
+.rail-figure svg{display:block;width:100%;height:auto}
+.rail-figure figcaption{display:grid;grid-template-columns:1fr 1fr;font:500 clamp(12px,1vw,15px)/1.4 var(--mono);text-align:center;margin-top:4px}
+#manufacturing .explain a{text-decoration:underline;text-underline-offset:3px}
+#manufacturing .explain code{display:inline;white-space:normal;overflow-wrap:anywhere;font-size:.88em}
+@media(max-width:760px){
+  #manufacturing .run-matrix tbody tr{grid-template-columns:repeat(3,1fr)}
+  #manufacturing .explain{padding-inline:12px}
 }

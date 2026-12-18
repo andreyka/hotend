@@ -48,6 +48,10 @@ The [results page](public/benchmarks/index.html) leads with the December 17
 [paired CAD-bench runs](public/benchmarks/cad-bench-2026-12-17.json).
 The renderer checks the difficulty weights, the two means, coverage and
 the difference between a first CAD pass and a pass including printer checks.
+The [manufacturing pilot](../benchmarks/manufacturing/README.md) has a separate
+score for the actual placements produced by real slices and for impossible
+cases. Generate its report and both pose files with `report.py` before running
+the renderer. It checks the pinned task list, outcomes and pose checksums.
 Retain the original [December 15 comparison](public/benchmarks/comparison.json)
 and its source links. These experiments ran on development builds.
 

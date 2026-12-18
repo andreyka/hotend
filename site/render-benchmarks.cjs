@@ -347,6 +347,7 @@ const content = `<section class="run-intro" id="results" aria-labelledby="headli
 <p>A saved model can pass the CAD checks even when it fails a printer check. Requiring the printer checks too gives ${sum(baseline.runs,'first_all_checks')}/${attempts} for the control and ${sum(candidate.runs,'first_all_checks')}/${attempts} for the candidate. All ${sum(allRuns,'reviewed')} submissions received a review. The reviewer requested one correction.</p>
 <p>The team had seen the public suite before. Four tasks had appeared in development tests. These local runs repeat the same tasks, so the difference may change on another run. They do not measure physical print quality. The 0.1.4 release has no separate CAD-bench score.</p></details>
 </section>
+${require("./render-placement.cjs")(read)}
 <section class="run-intro history" id="history" aria-labelledby="history-title">
 <div class="stamp">Previous experiments</div>
 <h2 id="history-title">Earlier CAD-bench runs</h2>
