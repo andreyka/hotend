@@ -182,10 +182,11 @@ mod tests {
             placed: true,
         }
     }
-    fn paths() -> SpatialEvidence {
+
+    fn paths(height: f64, x: [f64; 2]) -> SpatialEvidence {
         SpatialEvidence {
-            model_size_mm: Some([15.1, 10., 6.1]),
-            model_bounds_mm: Some([[5., 20.1], [3., 13.]]),
+            model_size_mm: Some([15.1, 10., height]),
+            model_bounds_mm: Some([x, [3., 13.]]),
             ..Default::default()
         }
     }
@@ -198,9 +199,7 @@ mod tests {
             (4., [5., 20.1], true),
             (6.1, [10., 25.1], true),
         ] {
-            let mut e = paths();
-            e.model_size_mm.as_mut().unwrap()[2] = size;
-            e.model_bounds_mm.as_mut().unwrap()[0] = bounds;
+            let e = paths(size, bounds);
             let mut r = ToolpathAssessment::default();
             dimensions(&[part(5.)], &e, 0.41, 0.21, &mut r, &mut warnings);
             assert_eq!(r.pieces_compared, 1);
