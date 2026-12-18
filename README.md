@@ -91,6 +91,10 @@ Inspection never authorizes printing. See the [offline evaluation](benchmarks/ma
   combination or suggest a verified numeric edit while keeping measurements fixed.
   [Plan a design](docs/DESIGN_PLANNING.md) to account for assumed tolerances,
   try settings without saving, and measure the finished part against a locked size.
+- **Assembly review.** Describe which parts should line up. Hotend can estimate
+  missing sizes, check signed spacing, and inspect bore positions in the exported
+  STEP. It can [repair one feature](docs/MODULAR_DESIGN.md) and check that a
+  named part stayed unchanged. See the [spaced panel example](docs/DESIGN_PLANNING.md#check-an-assembly-layout).
 - **Geometry checks.** Hotend checks solids, watertightness, build volume and
   unintended overlap in the modelled position. Declare [motion paths](docs/MOTION.md)
   to check slides and hinges. [Joint checks](docs/JOINTS.md) also measure running

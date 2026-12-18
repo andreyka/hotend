@@ -29,7 +29,7 @@ struct Sample {
     other_inputs: BTreeMap<String, f64>,
 }
 
-// Only probe an extent with one explicitly linked adjustable length. A measured
+// Only probe a signed coordinate, offset or extent with one linked adjustable length. A measured
 // residual gives a useful first probe, then two measurements give a local slope.
 // Neither estimate counts as evidence. Only a new build can confirm a candidate.
 fn sample(trial: &Trial, adjust: &[String]) -> Option<Sample> {
@@ -40,7 +40,10 @@ fn sample(trial: &Trial, adjust: &[String]) -> Option<Sample> {
     result.checks.iter().find_map(|check| {
         let d = &check.data;
         if check.id != "contract"
-            || d["requirement_kind"] != "dimension"
+            || !matches!(
+                d["requirement_kind"].as_str(),
+                Some("dimension" | "position" | "offset")
+            )
             || d["met"] != false
             || d["provenance"] == "guessed"
         {

@@ -534,3 +534,41 @@ def test_high_end_witness_requires_a_single_straight_slope_and_retains_the_base(
         [(-20, 0), (20, 0), (10, 9), (-15, 9)],  # tapered sides
     ]:
         assert witness(profile(points)) is None
+
+
+def test_offset_is_a_signed_relative_axis_measurement_even_when_both_extents_match():
+    target = {"kind": "offset", "id": "pitch", "between": ["rear", "front"],
+              "axis": "y", "bounds": ["max", "min"], "value": -16, "tolerance": 0.125,
+              "provenance": "measured"}
+
+    def check(shift=0.0, gap=0.0, **changes):
+        shapes = {"rear": Pos(0, 7 + shift, 0) * Box(10, 4, 2),
+                  "front": Pos(0, -4 + shift + gap, 0) * Box(10, 6, 2)}
+        env = env_for(shapes, [{**target, **changes}], only=("contract",))
+        return run_checks(env)[0]
+
+    correct = check()
+    assert correct.status == check(shift=-50).status == check(gap=0.125).status == "pass"
+    assert correct.part is None and correct.data["parts"] == ["rear", "front"]
+    assert (correct.data["start"], correct.data["end"], correct.data["actual"]) == (9, -7, -16)
+    wrong = check(gap=0.1250001)
+    assert wrong.status == "fail" and wrong.data["met"] is False
+    assert float(wrong.data["actual_decimal"]) > -15.875
+    assert wrong.data["target_sha256"] == correct.data["target_sha256"]
+    assert "front.min - rear.max" in wrong.message
+    for change in ({"bounds": ["min", "max"]}, {"between": ["front", "rear"]}, {"axis": "x"}):
+        other = check(**change)
+        assert other.status == "fail" and other.data["target_sha256"] != correct.data["target_sha256"]
+    guessed = check(bounds=["center", "center"], value=-11, provenance="guessed")
+    assert guessed.status == "warn" and guessed.data["met"] is True and guessed.data["question"]
+
+
+@pytest.mark.parametrize("change", [
+    {"between": ["a", "a"]}, {"between": ["a", "c"]}, {"bounds": ["max"]},
+    {"bounds": ["origin", "min"]}, {"value": True}, {"axis": "w"}, {"tolerance": 0},
+])
+def test_strict_offset_declaration(change):
+    target = {"kind": "offset", "id": "pitch", "between": ["a", "b"], "value": 0,
+              "axis": "x", "bounds": ["min", "max"], "provenance": "measured"}
+    with pytest.raises(ValueError):
+        parse_contract({"name": "Frame", "parts": ["a", "b"], "requirements": [{**target, **change}]})

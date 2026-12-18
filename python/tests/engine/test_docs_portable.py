@@ -12,6 +12,7 @@ from hotend_engine import docs
 from hotend_engine.context import BuildContext
 from hotend_engine.docs_portable import GUIDES
 from hotend_engine.model import Params, StdoutCapture, parse_model, run_build
+from hotend_engine.readback import holes
 
 
 @pytest.fixture(scope="module")
@@ -20,7 +21,7 @@ def index():
 
 
 def test_one_portable_lookup_lists_the_set_and_preserves_api_search(index):
-    hits = docs.search(index, "portable", 5)
+    hits = docs.search(index, "portable", len(GUIDES))
     assert {hit["name"] for hit in hits} == {f"portable.{key}" for key in GUIDES}
     assert docs.search(index, "loft", 1)[0]["name"] == "build123d.loft"
     assert docs.search(index, "threaded pair", 1)[0]["name"] == "hotend_fit.recipes.threaded_pair"
@@ -30,7 +31,7 @@ def test_portable_guides_are_available_with_build123d_alone(monkeypatch):
     monkeypatch.setattr(docs, "PACKAGES", ("build123d",))
     entries, _ = docs.build_index()
     assert docs.search(entries, "standalone", 1)[0]["name"] == "portable.assembly"
-    assert {h["name"] for h in docs.search(entries, "portable", 5)} == {
+    assert {h["name"] for h in docs.search(entries, "portable", len(GUIDES))} == {
         f"portable.{key}" for key in GUIDES
     }
 
@@ -119,3 +120,38 @@ def test_assembly_registers_an_offset_component_and_preserves_clocking(index):
     box = result["pin"].bounding_box()
     assert tuple(box.center()) == pytest.approx((-1, 4, 8))
     assert tuple(box.size) == pytest.approx((2, 6, 4))
+
+
+@pytest.mark.parametrize(("normal", "mark", "axes", "phase", "count"), [
+    ((0, 0, 1), (1, 0, 0), (0, 1, 2), -17, 5),
+    ((1, 0, 0), (0, 0, 1), (2, 1, 0), 32, 7),
+])
+def test_pattern_keeps_the_requested_datum_phase_and_pitch(index, normal, mark, axes, phase, count):
+    # Offset the pattern from both the world origin and the plate centre.
+    slot = normal.index(1)
+    origin = (8, -3, 11)
+    center = tuple(x if d == slot else x + 2 for d, x in enumerate(origin))
+    plate = build_example(
+        index, "pattern",
+        f"bolt_circle(Plane(origin={center}, z_dir={normal}, x_dir={mark}).location * "
+        f"Cylinder(32, 6), {origin}, {normal}, {mark}, 40, {count}, {phase}, 4.5, 6)")
+    assert plate.is_valid and len(plate.solids()) == 1
+    actual = holes(plate)
+    assert len(actual) == count
+    u, v, w = axes
+    points = []
+    for hole in actual:
+        assert hole["through"] and hole["diameter"] == 4.5 and hole["length"] == 6
+        assert tuple(hole["axis"]) == normal
+        delta = [a - b for a, b in zip(hole["center"], origin, strict=True)]
+        assert delta[w] == 0
+        # In the transverse frame +X cross +Z points towards world -Y.
+        x, y = delta[u], delta[v] if w == 2 else -delta[v]
+        assert math.hypot(x, y) == pytest.approx(20, abs=0.001)
+        points.append((x, y))
+    first = (20 * math.cos(math.radians(phase)), 20 * math.sin(math.radians(phase)))
+    assert min(math.dist(p, first) for p in points) < 0.001
+    angles = sorted(math.degrees(math.atan2(y, x)) % 360 for x, y in points)
+    assert min(abs(math.remainder(a - phase, 360)) for a in angles) < 0.003
+    for a, b in zip(angles, angles[1:] + [angles[0] + 360], strict=True):
+        assert b - a == pytest.approx(360 / count, abs=0.005)

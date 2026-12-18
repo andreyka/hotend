@@ -205,6 +205,7 @@ pub(in crate::modeling) struct Corrections {
 enum Target {
     Extent(f64),
     Position(f64),
+    Offset(f64),
     BoreDiameter(f64),
     MinimumWall(f64),
 }
@@ -508,16 +509,31 @@ impl Corrections {
             }
             // A size inferred from prose must never move a datum. The maker must
             // name the sole measured input that already equals this coordinate.
-            "position"
+            "position" | "offset"
                 if matches!(
                     maker.directives.get(name),
                     Some(Directive::Set { .. } | Directive::Lock { .. })
                 ) && a["params"].as_array()?.len() == 1
                     && matches!(a["axis"].as_str(), Some("x" | "y" | "z"))
-                    && matches!(a["bound"].as_str(), Some("min" | "max"))
                     && decimal(a, "value_decimal") == Some(current) =>
             {
-                Some(Target::Position(value))
+                match a["requirement_kind"].as_str()? {
+                    "position" if matches!(a["bound"].as_str(), Some("min" | "max")) => {
+                        Some(Target::Position(value))
+                    }
+                    "offset"
+                        if matches!(a["parts"].as_array()?.as_slice(), [a,b] if a.is_string() && b.is_string() && a!=b)
+                            && a["bounds"].as_array().is_some_and(|v| {
+                                v.len() == 2
+                                    && v.iter().all(|b| {
+                                        matches!(b.as_str(), Some("min" | "max" | "center"))
+                                    })
+                            }) =>
+                    {
+                        Some(Target::Offset(value))
+                    }
+                    _ => None,
+                }
             }
             "through_bore" if name.ends_with("radial_clearance") => {
                 clearance::linked_target(before, old, name, current, value)
@@ -587,7 +603,7 @@ impl Corrections {
                 return false;
             }
             match target {
-                Target::Extent(value) | Target::Position(value) => {
+                Target::Extent(value) | Target::Position(value) | Target::Offset(value) => {
                     // The witness excludes the upper height. All other
                     // coordinates and the direction of rise must survive.
                     if self.high_end
@@ -601,6 +617,8 @@ impl Corrections {
                     };
                     (!matches!(target, Target::Position(_))
                         || (tol > 0.0 && a["bound"] == b["bound"]))
+                        && (!matches!(target, Target::Offset(_))
+                            || (tol > 0.0 && a["bounds"] == b["bounds"]))
                         && decimal(b, "value_decimal") == Some(*value)
                         && decimal(b, "tolerance_decimal") == Some(tol)
                         && decimal(b, "actual_decimal")
@@ -631,6 +649,7 @@ impl Corrections {
         let (field, value) = match target {
             Target::Extent(v) => ("extent", v),
             Target::Position(v) => ("coordinate", v),
+            Target::Offset(v) => ("signed offset", v),
             Target::BoreDiameter(v) => ("bore diameter", v),
             Target::MinimumWall(v) => ("part-wide minimum wall", v),
         };

@@ -65,10 +65,65 @@ def test_inspection_discloses_only_identifiers_and_source_coordinates(tmp_path):
     fn = index["function", "make_lid"]
     assert fn["signature"] == "make_lid(p, ctx, /, *, title)"
     assert fn["dependencies"] == ["_rim", "p.lid", "p.radius"]
+    assert report["partial"] is False
+    assert fn["parts"] == ["shell"]
+    assert index["function", "_rim"]["parts"] == []  # reached through make_lid
+    assert index["requirement", "rim"]["parts"] == ["shell"]
     assert index["function", "_rim"]["dependencies"] == ["p.lid"]
     assert index["requirement", "rim"]["dependencies"] == ["p.lid"]
     assert index["parameter", "lid"]["signature"] == ""
     assert run.files() == {"model.py", "request.json", "result.json"}
+
+
+def test_assignment_flow_keeps_independent_halves_separate(tmp_path):
+    source = SOURCE.split("CONTRACT =")[0] + """
+def body(p):
+    return Box(1, 2, 3)
+def cap(p):
+    return Box(1, 2, 1)
+def build(p, ctx):
+    a, b = body(p), cap(p)
+    width: float = p["radius"] + 0.2
+    b += Cylinder(width, p.get("lid"))
+    cover = b
+    b = a
+    return {"box": b, "lid": cover}
+"""
+    report = edit_features(snapshot(tmp_path, source), ())
+    assert report["partial"] is False
+    index = items(report)
+    assert index["function", "body"]["parts"] == ["box"]
+    assert index["function", "cap"]["parts"] == ["lid"]
+    assert index["parameter", "radius"]["parts"] == ["lid"]
+    assert index["parameter", "lid"]["parts"] == ["lid"]
+
+
+@pytest.mark.parametrize("body", [
+    'return {ctx.name: make_lid(p, ctx)}',
+    'return {"shell": make_lid(p, ctx), **ctx.extra}',
+    'return {"shell": make_lid(p, ctx), "shell": p.radius}',
+    'return {"not a part": p.radius}',
+    'if p.radius: return {"shell": p.radius}\n    return {"shell": p.lid}',
+    'out = {}\n    out["shell"] = make_lid(p, ctx)\n    return out',
+    'return make_lid(p, ctx)',
+])
+def test_unknown_part_mapping_never_invents_an_output(tmp_path, body):
+    source = SOURCE.split("def build(")[0] + "def build(p, ctx):\n    " + body
+    report = edit_features(snapshot(tmp_path, source), ())
+    assert report["partial"] is True
+    assert all(not i["parts"] for i in report["items"] if i["kind"] != "requirement")
+
+
+@pytest.mark.parametrize("expr", [
+    'getattr(p, ctx.key)', 'p[ctx.key]', 'p.get(ctx.key)', 'ctx.select(p)',
+    'globals()[ctx.alias](p, ctx)', 'ctx.select(make_lid)', 'alias(p)',
+])
+def test_dynamic_parameter_or_helper_marks_map_partial(tmp_path, expr):
+    source = SOURCE.replace('def build(p, ctx):', 'def alias(q): return q.radius\ndef build(p, ctx):')
+    source = source.replace('return {"shell": make_lid(p, ctx)}', 'return {"shell": ' + expr + '}')
+    report = edit_features(snapshot(tmp_path, source), ())
+    assert report["partial"] is True
+    assert "ctx.key" not in str(report)
 
 
 def test_atomic_edit_preserves_every_byte_outside_the_selected_nodes(tmp_path):

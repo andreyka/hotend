@@ -380,7 +380,7 @@ const MAY_FIT: u8 = 2;
 
 /// The kinds of requirement a fit or a given size depends on (`dimension` may be a mounting
 /// pattern).
-const FIT_REQUIREMENTS: [&str; 12] = [
+const FIT_REQUIREMENTS: [&str; 13] = [
     "keepout_box",
     "through_bore",
     "d_shaft",
@@ -393,6 +393,7 @@ const FIT_REQUIREMENTS: [&str; 12] = [
     "standoff",
     "dimension",
     "position",
+    "offset",
 ];
 
 /// Uncertainties for the designer to disclose (requirements that rest on a guess, what is not

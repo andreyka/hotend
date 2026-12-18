@@ -74,17 +74,26 @@ impl Gateway {
                     quoted_to(reason, 600)
                 );
             }
+            if sizes_only
+                && adjust.is_empty()
+                && let Some(layout) = r.checks.iter().find(|row| row.id == "layout")
+            {
+                let _ = writeln!(text, "Envelope plan {}", quoted_to(&layout.message, 400));
+            }
             for row in r
                 .checks
                 .iter()
                 .filter(|row| {
                     row.id == "contract"
                         && row.data["axis"].is_string()
-                        && row.data["requirement_kind"] == "dimension"
+                        && matches!(
+                            row.data["requirement_kind"].as_str(),
+                            Some("dimension" | "position" | "offset")
+                        )
                 })
                 .take(if i + 1 == trials.len() { 8 } else { 3 })
             {
-                let _ = writeln!(text, "Extent check {}", quoted_to(&row.message, 300));
+                let _ = writeln!(text, "Axis check {}", quoted_to(&row.message, 300));
             }
             if i + 1 != trials.len() {
                 text.push_str("Measurement missed. Replanning with a new slider probe.\n");

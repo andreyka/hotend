@@ -638,3 +638,79 @@ def build(p, ctx):
     assert!(!refused.ok);
     assert_eq!(before, state(core, t.tmp.path(), &p.id).await);
 }
+
+#[tokio::test]
+async fn layout_before_cad_and_local_offset_probe_leave_no_versions() {
+    let Some(t) = common::open_core(
+        "layout_before_cad_and_local_offset_probe_leave_no_versions",
+        CoreConfig::default(),
+    )
+    .await
+    else {
+        return;
+    };
+    let core = &t.core;
+    let p = core.project_create("Stand and panel").await.unwrap();
+    let gateway = core.gateway();
+    let session = RunSession::new("layout", &p.id, &p.id);
+    let before = state(core, t.tmp.path(), &p.id).await;
+    let spec = r#"
+PARAMS = {"lift":{"default":8, "min":4, "max":16, "provenance":"style"}}
+CONTRACT = {"name":"Spacing","parts":["stand","panel"],"requirements":[
+    {"kind":"position","id":"top","part":"stand","bound":"max","axis":"z","value":4,"provenance":"measured"},
+    {"kind":"position","id":"bottom","part":"panel","bound":"min","axis":"z","value":10,"provenance":"measured"},
+    {"kind":"offset","id":"gap","between":["stand","panel"],"bounds":["max","min"],
+     "axis":"z","value":6,"params":["lift"],"provenance":"measured"}]}
+"#;
+    for (source, expected) in [
+        (spec.to_owned(), "Nominal targets are jointly consistent"),
+        (
+            spec.replace(r#""value":10"#, r#""value":13"#),
+            "Incompatible envelope targets",
+        ),
+    ] {
+        let result = gateway
+            .call(
+                &session,
+                "plan_design",
+                json!({"code":source,"sizes_only":true,"adjust":[]}),
+            )
+            .await;
+        assert!(
+            result.ok && result.text_content().contains(expected),
+            "{:?} {}",
+            result.error,
+            result.text_content()
+        );
+    }
+    let code = format!(
+        "{spec}{}",
+        r#"
+from build123d import Box, Pos
+LAWS = {"require":{"rise":"lift >= 5 * mm"}}
+USE = {"kind":"other","purpose":"Keep panels apart","characteristics":[
+    {"id":"spacing","feature":"gap","part":"panel","what":"Panel clears the stand",
+     "proof":{"requirement":"gap"}}]}
+def build(p, ctx):
+    return {"stand": Pos(0,0,2)*Box(30,20,4), "panel": Pos(0,0,p.lift+1)*Box(30,20,2)}
+"#
+    );
+    let result = gateway
+        .call(
+            &session,
+            "plan_design",
+            json!({"code":code,"adjust":["lift"]}),
+        )
+        .await;
+    let report = result.text_content();
+    assert!(
+        result.ok
+            && report.contains("Trial 1 (CAD) check_error")
+            && report.contains("Trial 2 (CAD) ok")
+            && report.contains("lift=10 mm")
+            && report.contains("panel.min - stand.max is 6 mm"),
+        "{:?} {report}",
+        result.error
+    );
+    assert_eq!(before, state(core, t.tmp.path(), &p.id).await);
+}

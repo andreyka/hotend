@@ -30,6 +30,29 @@ axes inside the overlap of full cylinders. radial_gap_mm checks minimum
 radial space. gap_mm checks nearest distance. Add seat_at inside a flat
 face of the mate for a local gap (0 for contact). Default tolerance_mm
 0.01. Omit guessed targets. Check access, motion and retention separately.""",
+    "pattern": """Cut a clocked bolt circle in a plate with build123d. Place the
+pattern origin at mid-thickness. Set normal along the drill axis and mark
+along the zero-angle ray, perpendicular to normal. Positive phase turns
+counterclockwise looking from +normal. Use an integer count >= 2.
+
+    from build123d import Cylinder, Plane, Pos, Rot
+
+    def bolt_circle(plate, origin, normal, mark, pcd, count, phase_deg, bore, thickness):
+        frame = Plane(origin=origin, x_dir=mark, z_dir=normal)
+        tool = Pos(pcd / 2, 0, 0) * Cylinder(bore / 2, thickness + 2)
+        cuts = [frame.location * Rot(0, 0, phase_deg + i * 360 / count) * tool
+                for i in range(count)]
+        return plate.cut(*cuts)
+
+pcd is the pitch circle diameter. Rotate the offset tool locally before
+placing the frame so an offset origin stays fixed. The cutters overshoot
+each face by 1 mm. Isolate the plate before adding nearby features.
+Read the actual through bores back. Project centers onto the frame and
+check count, bore diameter and radius pcd/2. For phase a in radians, verify
+the first point (pcd*cos(a)/2, pcd*sin(a)/2) in the local frame.
+Check atan2(y,x) against phase modulo 360/count in degrees and adjacent
+pitches including wraparound. The center chord is pcd*sin(pi/count).
+Subtract bore from this chord to check the web. Check edge distances too.""",
     "profile": """Control a curved silhouette with a dimensioned section. Specify
 the largest diameter, axial length, bore diameter and radial crown. At both
 ends the outer diameter must be diameter - 2*crown. Use 0 < crown < length/2

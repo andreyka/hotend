@@ -652,6 +652,8 @@ by a build with `outputs.brep`) from the job folder; the core copies the two fil
   The result has exactly one `checks` row, id `exported_files`, severity `error`, `pass` or `fail`.
   - STEP compares each part's name, solid count, box (0.01 mm), volume (0.01 %, minimum
     0.01 mm³) and round holes by diameter, axis, center, depth and through clearance.
+    Each STEP part reports `min` and `max` XYZ coordinates rounded to 0.001 mm
+    as well as its `size`. Older reports can lack these coordinates.
     A through hole must clear its full radius along its axis across the part. Two coaxial
     pockets separated by material are measured separately. Each reloaded solid must be
     valid with no open or non-manifold edges. The worker also tessellates the STEP at
@@ -706,7 +708,12 @@ by a build with `outputs.brep`) from the job folder; the core copies the two fil
   The result's `features` holds `source_sha256`, `items` and optional `code`
   for an edited candidate. Each item gives `kind`, `name`, `sha256`, half-open
   UTF-8 byte offsets `start` and `end`, `signature` and direct `dependencies`.
-  The core checks the source and span hashes against the original bytes.
+  Optional `parts` names up to 64 literal outputs that read the item in
+  `build`, or parts named by the requirement. The index reports `partial`
+  when links could not be resolved (default true for older workers).
+  `list_features` follows callers transitively and suggests checks to repeat.
+  These hints cannot stand in for a geometry comparison. The core checks
+  the source and span hashes against the original bytes.
 - A `build` with `preserve_parts` reads `prior.brep` and `prior.parts.json`
   before model execution. Each requested name needs one passing `preserved_part`
   result at error severity. The core requires both `added_mm3` and `removed_mm3`
@@ -720,7 +727,13 @@ by a build with `outputs.brep`) from the job folder; the core copies the two fil
   declarations without running model code. With `sizes_only` the script can omit
   `build`. It returns the proposed `params`, original `param_specs` and
   `design_laws` checks. Infeasibility, unknown feasibility and invalid selections
-  produce a model error with the reason. See [design planning](DESIGN_PLANNING.md).
+  produce a model error with the reason.
+  With `sizes_only=true`, default goal and `adjust=[]`, `plan` checks the literal
+  CONTRACT's axis dimensions, positions and signed offsets jointly. The `layout`
+  row names the targets considered and counts other requirements excluded.
+  Nominal consistency is a pass. Agreement only within tolerance gives a warning.
+  A conflict or undecided result returns a model error for this study only.
+  No slider can change. See [design planning](DESIGN_PLANNING.md).
 - `sweep`: `{"op": "sweep", "model_path": "model.py", "params": {...the current version's
   values}, "settings": [{"wall": 1.2}, {"wall": 1.6}], "context": {...}, "min_wall": 0.8,
   "budget_seconds": 180}` builds the script at each setting (1 to 16, each naming 1 to 8
@@ -2716,10 +2729,10 @@ with `denied`):
 | Tool | Args | Effect |
 | --- | --- | --- |
 | `write_model_code` | `code`, `note` | Builds the script with checks and saves a version if accepted. Returns status, errors with line numbers, check results, part summary |
-| `list_features` | none | Lists the current version, parameter values, editable names, signatures and direct dependencies. Omits function bodies |
+| `list_features` | none | Lists the current version, parameter values, editable names, signatures, callers, affected parts and checks. Static hints can be incomplete. Omits function bodies |
 | `edit_features` | `version`, `edits` (1–8), optional `restore_from`, `preserve_parts` (1–16), `note` | Replaces selected features together and checks the complete model before saving one new version |
 | `set_parameter` | `name`, `value` | Rebuilds the current version with one parameter changed |
-| `plan_design` | `code`, `adjust`, `goal?`, `sizes_only?` | Read-only. Solves dimension rules before saving. Unless sizes_only, rebuilds candidates with the normal product checks in fresh sandboxes. See [planning](DESIGN_PLANNING.md). |
+| `plan_design` | `code`, `adjust`, `goal?`, `sizes_only?` | Read-only. Checks fixed envelope relationships or solves dimension rules before saving. Unless sizes_only, rebuilds candidates with the normal product checks in fresh sandboxes. See [planning](DESIGN_PLANNING.md). |
 | `compare_designs` | `candidates` (two distinct `{code}` scripts of up to 100,000 characters each, or two `{edits}` objects with a shared `version` and optional `preserve_parts`) | Read-only. Returns checks, part sizes and volumes, overall dimensional changes and labelled `iso`, `top` and `front` views when available. Scripts work before the first version |
 | `sweep_parameters` | `params` (1 to 6 of `{name}` (current setting once and both limits of each named slider, corners only with `combine`), `{name, values}` or `{name, from, to, steps?}`), `combine?` | Read-only. Builds the current version at up to 16 settings (one parameter at a time, the others as the version has them, or every combination with `combine`) through the engine's `sweep` op (section 3.2: the range sampler of section 4.5 in the model process) and returns per setting whether it builds and passes the error checks, the failed checks, every contract requirement (met, NOT met, not checkable, resting on a guess) and the part sizes, then per parameter the values that passed and failed. Creates no version and saves no sampled geometry. A local `review_sweep` audit entry tracks up to 16 recent failed settings of this version for the reviewer, using only requested parameter values and failure categories. A successful retest can clear the corresponding setting. A sweep cannot change a build verdict. Refused (`invalid_sweep`, not a refusal) for an unknown parameter, one without a range, a value outside the declared range, a count that is not whole, or more than 16 settings |
 | `run_checks` | `checks?` | Runs checks on the current version. It does not run the range sampler (`sweep_parameters` does) |
@@ -2892,6 +2905,19 @@ linked measured millimetre parameter, e.g. `Set base_z to -3 mm`. Its old
 value must match the old target. Preserve the part, axis, bound, links and
 tolerance. A general request to resize a part does not move a locked datum.
 
+An `offset` requirement measures signed displacement between two distinct
+parts in the assembled frame. Set `between` to `[a,b]`, `axis` to x, y or z and
+`bounds` to a pair of selectors from `min`, `max` and `center`. The center is
+the midpoint of the bounding interval on this axis. Subtract the first
+coordinate from the second, then compare the result with `value` using
+positive `tolerance` in mm (default 0.1). The check records `start`, `end`,
+`actual` and signed `error_mm`. It decides before rounding. Both part names,
+selectors, axis, target and tolerance are bound to the target digest.
+A maker may explicitly set a single linked measured input that already equals
+the old offset, as for position. Preserve the part order, both selectors, axis
+and tolerance. This checks projected placement. A local face, bore or path
+needs its own test.
+
 For a D-shaped drive, `d_shaft` tests the full-length nominal shaft for interference
 and samples profile clearance and centered free rotation in both directions.
 Where resolved, the worker also reports `entry_negative_clear` and
@@ -2952,7 +2978,7 @@ Real build errors, machine compatibility and explicit print confirmation still a
 The designer can call `plan_design` before review. The core preserves the current
 version and compatible saved adjustments. It checks input locks during planning.
 Full studies use independent `build` jobs with `USE` required, no outputs and normal
-validation against the saved design and pending locks. A failed measured extent
+validation against the saved design and pending locks. A failed extent, position or offset
 linked to a single adjustable length can drive another bounded probe. Up to three
 trials are reported, including the misses. Probes do not establish optimality or
 general infeasibility. Saving requires a separate checked write.
@@ -3173,7 +3199,11 @@ declared local probes. It also sees measured cylindrical spans, plus the station
 target and actual values of explicit seat and pin checks when available. These
 measurements cover the current pose only. The review includes STEP and 3MF measurements, up to 12 individual bore spans with available centres, axes and
 lengths, check names and outcomes, and parameters. When available, the reviewer
-compares dimension targets to STEP extents, sees sampled drive or thread results
+compares declared extents, positions and offsets with independent STEP measurements.
+Missing datums and uncertainty from rounded coordinates stay explicit. Complete
+axis-aligned through-bore inventories can show pitch, projected center shifts
+or an unmatched opening. These observations alone cannot establish mate intent.
+The reviewer sees sampled drive or thread results
 and sees recent slider results for this version. Failed settings take priority. The
 review includes up to four known part extents per successful build, distinguishing
 incomplete contract evidence from measured targets. Thread evidence distinguishes
@@ -3181,7 +3211,10 @@ radial engagement from the declared axial check span, pitch and sampled travel. 
 priority to failed checks and reserve space for STEP measurements and bores. STEP volume divided
 by bounding-box volume helps identify changes in stock. A low ratio alone cannot
 establish missing material, especially for curved or open shapes. Views include the card's 768 × 768
-pixel images and two sections through the middle, XZ from the front and YZ from the left.
+pixel images and two sections, XZ from the front and YZ from the right. Both face the cut
+surface. Hotend keeps one plane through the middle and can move the other through a verified
+STEP bore axis if that exposes more measured spans. The review names the plane offsets in
+millimetres. Its hash includes the exact offsets and camera directions.
 
 When the provider-specific picture agreement includes design reviews, a review can also
 include the original drawing and a later correction or a second view from the brief.
@@ -5243,7 +5276,11 @@ A message without a cycle returns `not_started`. Scripted chat cannot enable rev
   (`fix_message`), each one a numbered, quoted line at its full length, with the words that
   they are another model's and not the maker's wishes. It is kept under the transcript role `reviewer`, never as
   the maker's own words. That run has no web research and only the tools of
-  `gateway::tools::FIX_TOOLS`: none that slices, proposes a print or uses the network. A
+  `gateway::tools::FIX_TOOLS`. When partial edits are available, a correction
+  can inspect the feature graph and replace existing functions. The correction
+  path for `edit_features` refuses parameter edits, requirement edits and restores.
+  Version matching, optional solid preservation and cycle rollback still apply.
+  No tool in this round slices, proposes a print or uses the network. A
   question about what the maker wants (kind `goal`) is never in it: it goes to the maker. A
   doubt raised again after the designer answered it goes to the maker too.
 - **Repeated corrections.** After checking a correction for regressions, Hotend stops

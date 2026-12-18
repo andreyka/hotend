@@ -513,6 +513,12 @@ pub(crate) fn target_summary(row: &CheckResult) -> String {
                 a["bound"], a["axis"], a["value"], a["tolerance"]
             )
         }
+        "offset" if a["value"].is_number() && a["tolerance"].is_number() => {
+            format!(
+                " {} {} on {} axis {} +/-{} mm",
+                a["parts"], a["bounds"], a["axis"], a["value"], a["tolerance"]
+            )
+        }
         // A named dimension is a target only. Older versions lack both fields.
         "dimension" if a["value"].is_number() && a["tolerance"].is_number() => {
             if let Some(axis) = a["axis"].as_str() {
@@ -621,6 +627,7 @@ fn check_with_history(
                         | "keepout_box"
                         | "through_bore"
                         | "position"
+                        | "offset"
                         | "d_shaft"
                         | "thread_pair"
                 )

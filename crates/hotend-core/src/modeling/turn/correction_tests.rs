@@ -1045,3 +1045,49 @@ fn clearance_edits_update_only_the_matching_journal_target() {
     off.checks[1].data["pin_at"] = json!([0, 0, -1]);
     assert!(apply(&off, &after).is_err());
 }
+
+#[test]
+fn a_maker_can_revise_a_signed_offset_but_not_switch_its_datums() {
+    let model = |mm| {
+        let mut result = measured_extent("seat_gap", "Seat gap", mm, &["tray"], "z");
+        let row = &mut result.checks[0];
+        row.part = None;
+        row.data["requirement_kind"] = json!("offset");
+        row.data["parts"] = json!(["tray", "cap"]);
+        row.data["bounds"] = json!(["max", "min"]);
+        row.data["actual"] = json!(mm);
+        result
+    };
+    let before = model(4.);
+    let after = model(-2.);
+    let turn = DesignTurn::for_maker("Set seat_gap to -2 mm");
+    let allowed = check(1, &before, &after, None, Some(&turn)).unwrap();
+    assert_eq!(
+        json!(allowed)["requirements_mm"]["tray_seat_gap"]["offset"],
+        json!(-2.0)
+    );
+    rejects(&before, &after);
+    for fields in [
+        json!({"parts":["cap","tray"]}),
+        json!({"bounds":["min","max"]}),
+        json!({"bounds":["max","center"]}),
+        json!({"axis":"x"}),
+        json!({"params":[]}),
+        json!({"actual_decimal":"-1.89"}),
+        json!({"tolerance_decimal":"0.10001"}),
+        json!({"met":false}),
+        json!({"provenance":"guessed"}),
+    ] {
+        assert!(
+            check(
+                1,
+                &before,
+                &change(&after, fields.clone()),
+                None,
+                Some(&turn)
+            )
+            .is_err(),
+            "{fields}"
+        );
+    }
+}

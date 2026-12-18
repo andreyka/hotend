@@ -304,6 +304,7 @@
     "feature_index": {
       "source_sha256": "text",
       "items": "[@feature_item]",
+      "partial": "bool?",
       "code": "text|null?"
     },
     "feature_item": {
@@ -313,7 +314,8 @@
       "start": "count",
       "end": "count",
       "signature": "text",
-      "dependencies": "[text]"
+      "dependencies": "[text]",
+      "parts": "[name]?"
     },
     "sweep": {
       "protocol": "count",
@@ -383,6 +385,7 @@
   "max_items": {
     "feature_index.items": 192,
     "feature_item.dependencies": 64,
+    "feature_item.parts": 64,
     "result.timings": 32,
     "result.params": 64,
     "result.param_specs": 64,

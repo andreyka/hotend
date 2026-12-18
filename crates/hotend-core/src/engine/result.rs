@@ -687,6 +687,9 @@ pub struct CalibrationChange {
 pub struct FeatureIndex {
     pub source_sha256: String,
     pub items: Vec<FeatureItem>,
+    /// Missing in older workers, where only direct dependencies are known.
+    #[serde(default = "missing_part_links")]
+    pub partial: bool,
     pub code: Option<String>,
 }
 
@@ -700,6 +703,13 @@ pub struct FeatureItem {
     pub end: usize,
     pub signature: String,
     pub dependencies: Vec<String>,
+    /// Literal build outputs reading this feature, or parts named by a requirement.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub parts: Vec<String>,
+}
+
+fn missing_part_links() -> bool {
+    true
 }
 
 impl FeatureIndex {
@@ -734,6 +744,8 @@ impl FeatureIndex {
                     .signature
                     .bytes()
                     .all(|b| b.is_ascii_alphanumeric() || b"_(), */".contains(&b))
+                || item.parts.len() > 64
+                || item.parts.iter().any(|p| !crate::util::is_model_name(p))
                 || item.dependencies.len() > 64
                 || item
                     .dependencies

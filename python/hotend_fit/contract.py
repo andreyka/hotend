@@ -285,6 +285,43 @@ class Position(_Requirement):
         return f"the {self.coordinate_label} of '{self.part}' ({self.value:g} mm)"
 
 
+Datum = Literal["min", "center", "max"]
+
+
+class Offset(_Requirement):
+    """Signed displacement between two part envelopes on one world axis in mm.
+
+    Use between [a,b] and bounds [max,min] for b.min - a.max, or [center,center]
+    for pitch between envelope midpoints. These are projections of entire solids.
+    Check local contacts, bore axes, access and collisions separately.
+    """
+
+    kind: Literal["offset"]
+    between: tuple[Name, Name]
+    axis: Literal["x", "y", "z"]
+    bounds: tuple[Datum, Datum]
+    value: StrictFloat
+    tolerance: StrictFloat = Field(default=0.1, gt=0)
+
+    @model_validator(mode="after")
+    def _distinct(self) -> Offset:
+        if self.between[0] == self.between[1]:
+            raise ValueError("offset requires two different parts")
+        return self
+
+    def parts_named(self) -> tuple[str, ...]:
+        return self.between
+
+    @property
+    def coordinate_label(self) -> str:
+        a, b = self.between
+        start, end = self.bounds
+        return f"{self.axis.upper()} offset {b}.{end} - {a}.{start}"
+
+    def subject(self) -> str:
+        return f"the {self.coordinate_label} ({self.value:g} mm)"
+
+
 class Fit(_Requirement):
     """Two parts mate through a feature card with a named fit class."""
 
@@ -532,7 +569,7 @@ class ThreadPair(_RadialFit):
 
 
 Requirement = Annotated[
-    CavityMin | CylinderMin | ThroughBore | KeepoutBox | OuterMax | WallMin | Dimension | Position
+    CavityMin | CylinderMin | ThroughBore | KeepoutBox | OuterMax | WallMin | Dimension | Position | Offset
     | Fit | ReferenceFit | Standoff | HeatLimit | Stability | DShaft | ThreadPair,
     Field(discriminator="kind")
 ]

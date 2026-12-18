@@ -515,7 +515,7 @@ class PlanRequest(_Request):
     model_path: str = "model.py"
     saved_parameters: dict[ModelName, SavedParameter] = {}
     params: dict[ModelName, float] = Field(default_factory=dict, max_length=6)
-    adjust: tuple[ModelName, ...] = Field(min_length=1, max_length=6)
+    adjust: tuple[ModelName, ...] = Field(max_length=6)
     goal: Literal["nearest", "min", "max"] = "nearest"
     sizes_only: bool = False
     limits: Limits = Limits()

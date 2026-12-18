@@ -73,7 +73,7 @@ fn the_instructions_are_pinned() {
     }
 }
 
-const PROMPT_SHA256: &str = "df461f7f6d91b6e94b06615c62961d549f4be3857eb92a6eae26168b11ef9aba";
+const PROMPT_SHA256: &str = "5fe8d7fe0a0a5381170b0acc5007eaa6fb966c1d9c8c37f8c93d91bf8970c821";
 
 /// Every kind card Hotend ships is read for its views and look-for lines, and every view it
 /// names is one Hotend can draw; a part of no kind gets the default views and no lines.
@@ -190,7 +190,7 @@ fn the_input_is_the_version_alone() {
         assert!(text.contains(&line), "{line}");
     }
     assert!(text.contains(
-        "Pictures: iso, top, front, left; section XZ and section YZ through the centre.\n"
+        "Pictures: iso, top, front, left; section XZ at Y=0 mm (front), section YZ at X=10 mm (right).\n"
     ));
     assert!(text.contains("Look for (from the kind's card):\n- a lip that runs unbroken"));
     assert!(text.contains("checks: 0 fail, 1 warn, 0 pass, 0 skipped"));
@@ -302,6 +302,83 @@ fn the_sections_cut_through_the_centre() {
     let mut empty = result();
     empty.parts.clear();
     assert_eq!(section_offsets(&empty), (0.0, 0.0));
+}
+
+/// Two cutouts share a Y coordinate away from the middle. A central YZ
+/// cut still exposes the third. STEP order must not affect the decision.
+#[test]
+fn review_sections_keep_context_and_show_the_extra_profiles() {
+    let r = result();
+    let hole = |x: i32, y: i32| {
+        json!({"center":[x,y,6],"axis":[0,0,1],
+        "through":true,"diameter":3,"length":12})
+    };
+    let mut row = bore_row(vec![hole(4, -7), hole(10, 13), hole(18, -7)], 0);
+    row.data["step"][0]["name"] = json!("case");
+    let cuts = Sections::for_model(&r, Some(&row));
+    let [(a, front, xz), (b, right, yz)] = cuts.views();
+    assert_eq!(
+        (a, front, xz.plane, xz.offset),
+        ("section XZ", "front", crate::engine::SectionPlane::XZ, -7.)
+    );
+    assert_eq!(
+        (b, right, yz.plane, yz.offset),
+        ("section YZ", "right", crate::engine::SectionPlane::YZ, 10.)
+    );
+    let text = input_text(&r, &[], &[], &[], Some(&row));
+    assert!(text.contains("section XZ at Y=-7 mm (front), section YZ at X=10 mm (right)"));
+    row.data["step"][0]["holes"]
+        .as_array_mut()
+        .unwrap()
+        .reverse();
+    assert_eq!(Sections::for_model(&r, Some(&row)), cuts);
+    // The full cut identity matters even with identical (e.g. truncated) text.
+    assert_ne!(
+        input_hash_at("p", 1, &r, "", cuts),
+        input_hash("p", 1, &r, "")
+    );
+}
+
+#[test]
+fn review_sections_prioritise_a_blind_depth_and_reject_unusable_axes() {
+    let r = result();
+    let mut row = bore_row(
+        vec![
+            json!({"center":[20,7,6],"axis":[0,1,0],"through":false,"length":4,"diameter":3}),
+            json!({"center":[-5,7,6],"axis":[0,1,0],"through":true,"length":80,"diameter":3}),
+        ],
+        0,
+    );
+    let centre = Sections::for_model(&r, None);
+    assert_eq!(Sections::for_model(&r, Some(&row)), centre, "unknown host");
+    let step = &mut row.data["step"][0];
+    step["name"] = json!("case");
+    let cuts = Sections::for_model(&r, Some(&row));
+    assert_eq!(cuts.views()[1].2.offset, 20.);
+    assert_eq!(cuts.views()[0].2.offset, 0.);
+    row.status = crate::engine::CheckStatus::Fail;
+    assert_eq!(
+        Sections::for_model(&r, Some(&row)),
+        centre,
+        "unverified STEP"
+    );
+    row.status = crate::engine::CheckStatus::Pass;
+    let hole = row.data["step"][0]["holes"][0].clone();
+    for (key, value) in [
+        ("center", json!(null)),
+        ("center", json!([30, 7, 6])),
+        ("center", json!([80, 7, 6])),
+        ("center", json!([10, 7, 6])),
+        ("length", json!(0)),
+        ("axis", json!([0.6, 0.8, 0])),
+        ("axis", json!([0, 0, 0])),
+        ("axis", json!([1, 0])),
+        ("through", json!("yes")),
+    ] {
+        row.data["step"][0]["holes"] = json!([hole]);
+        row.data["step"][0]["holes"][0][key] = value;
+        assert_eq!(Sections::for_model(&r, Some(&row)), centre, "{key}");
+    }
 }
 
 /// A review is shown only while its input is the same: another version, another text or
@@ -2354,4 +2431,43 @@ fn checked_mates_identify_the_tested_station_and_targets() {
         invalid.checks[0].data[key] = value;
         assert!(!interfaces::text(&invalid).contains("nearest gap"));
     }
+}
+
+#[test]
+fn planned_envelopes_are_checked_against_step_not_script_actuals() {
+    let mut r = result();
+    let mut check = r.checks[0].clone();
+    check.id = "contract".into();
+    check.part = None;
+    check.status = crate::engine::CheckStatus::Pass;
+    check.data = json!({"kind":"requirement","requirement":"spacing","requirement_kind":"offset",
+        "parts":["case","lid"],"axis":"z","bounds":["max","min"],"value":0.0,
+        "actual":0,"met":true,"tolerance":0.1,"provenance":"guessed","note":MARKER});
+    r.checks.push(check);
+    let mut row = bore_row(vec![], 0);
+    row.data["step"] = json!([
+        {"name":"case","min":[-10,-40,0],"max":[30,40,12],"size":[40,80,12],"solids":1},
+        {"name":"lid","min":[-10,-40,12.2],"max":[30,40,14.2],"size":[40,80,2],"solids":1}]);
+    let text = input_text(&r, &[], &[], &[], Some(&row));
+    assert!(
+        text.contains(
+            r#""spacing" (estimate) z "lid".min - "case".max: STEP 0.2, target 0 +/- 0.1, outside"#
+        ),
+        "{text}"
+    );
+    assert!(!text.contains(MARKER));
+    r.checks[1].data["value"] = json!(0.1);
+    assert!(targets::text(&r, Some(&row)).contains("rounding inconclusive"));
+    r.checks[1].data["bounds"] = json!(["center", "center"]);
+    r.checks[1].data["value"] = json!(7.2);
+    assert!(targets::text(&r, Some(&row)).contains("STEP 7.2, target 7.2 +/- 0.1, within"));
+    let missing = "lacks an independent STEP axis comparison";
+    assert!(targets::text(&r, None).contains(missing));
+    row.status = crate::engine::CheckStatus::Fail;
+    assert!(targets::text(&r, Some(&row)).contains(missing));
+    row.status = crate::engine::CheckStatus::Pass;
+    row.data["step"][0]["min"] = Value::Null;
+    assert!(targets::text(&r, Some(&row)).contains(missing));
+    r.checks[1].data["bounds"] = json!(["max", MARKER]);
+    assert!(!targets::text(&r, Some(&row)).contains(MARKER));
 }

@@ -319,6 +319,7 @@ def check_step(parts: list[NamedPart], path: Path) -> dict:
         mine, theirs = holes(part.shape), holes(shape)
         solids = len(shape.solids())
         rows.append({"name": part.name, "solids": solids, "size": _size(box),
+                     "min": box[0].round(3).tolist(), "max": box[1].round(3).tolist(),
                      "volume": round(volume, 3), "holes": theirs[:MAX_HOLES],
                      "more_holes": max(0, len(theirs) - MAX_HOLES)})
         if solids != len(part.solids):

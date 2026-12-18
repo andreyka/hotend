@@ -774,27 +774,7 @@ impl Gateway {
                     .await?;
                 detail["version"] = json!(version.number);
                 detail["items"] = json!(index.items.len());
-                let mut summary = format!(
-                    "Version {}. Editable features (direct dependencies only). Values: {}\n",
-                    version.number,
-                    json!(version.params)
-                );
-                for item in index.items {
-                    let label = if item.kind == "function" {
-                        &item.signature
-                    } else {
-                        &item.name
-                    };
-                    summary.push_str(&format!("{} {}", item.kind, label));
-                    if !item.dependencies.is_empty() {
-                        summary.push_str(&format!(" uses {}", item.dependencies.join(", ")));
-                    }
-                    summary.push('\n');
-                }
-                if detail["items"] == 0 {
-                    summary
-                        .push_str("No editable features. Use write_model_code for a new design.");
-                }
+                let summary = index.repair_summary(version.number, &version.params);
                 Ok(ToolOutcome::text(crate::util::truncate(&summary, 16_000)))
             }
             "write_model_code" | "edit_features" => {
@@ -805,13 +785,10 @@ impl Gateway {
                 let mut report = if name == "edit_features" {
                     let edit = serde_json::from_value(args.clone())
                         .map_err(|_| ModelingError::Invalid("Invalid feature edit.".into()))?;
-                    Box::pin(self.modeler.edit_features(
-                        &scope,
-                        project_id,
-                        chat_id,
-                        edit,
-                        &session.design,
-                    ))
+                    Box::pin(
+                        self.modeler
+                            .edit_features(&scope, project_id, chat_id, edit, turn),
+                    )
                     .await?
                 } else {
                     self.modeler
@@ -946,7 +923,12 @@ impl Gateway {
                 // the engine's limit for one search text; the search needs no more.
                 let query = [text("topic"), text("query")].join(" ");
                 let query = truncate_chars(query.trim(), MAX_DOCS_QUERY_CHARS);
-                let limit = args.get("limit").and_then(Value::as_u64).unwrap_or(5) as u32;
+                let default = if query.eq_ignore_ascii_case("portable") {
+                    6
+                } else {
+                    5
+                };
+                let limit = args.get("limit").and_then(Value::as_u64).unwrap_or(default) as u32;
                 let (versions, docs) = self.modeler.docs(&scope, query.trim(), limit).await?;
                 Ok(ToolOutcome::text(render::docs_report(&versions, &docs)))
             }

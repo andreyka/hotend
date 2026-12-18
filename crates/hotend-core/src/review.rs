@@ -6,7 +6,7 @@
 //! Guarantees:
 //! - The input is built from the stored version alone ([`input_text`], [`views_for`]): the
 //!   pictures of the views its kind's card names (the default set for kind other) and two
-//!   sections through its centre, the maker's own words and up to two authorised reference
+//!   sections through the centre or an exported bore, the maker's own words and up to two authorised reference
 //!   pictures from those messages in this chat, its use table, the look-for lines of
 //!   its card, the sizes and bore positions measured in its exported files, its local clearance probes and check table,
 //!   its parameters, reported results at sampled settings of this version and the
@@ -27,11 +27,15 @@
 //!   every other model is told in tokens ([`cost_sentence`]). No price is written from memory.
 
 mod evidence;
+mod geometry;
 mod interfaces;
 mod probes;
 pub(crate) mod references;
+mod sections;
+mod targets;
 pub(crate) use evidence::{record_sweep, sampled_settings};
 pub(crate) use interfaces::{cylinder_text, turn_collision};
+pub(crate) use sections::Sections;
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -107,7 +111,7 @@ const FILE_HOLES: usize = 12;
 /// The most parts told in the measured files.
 const FILE_PARTS: usize = 20;
 /// The names of the two sections, as the input and a finding's place name them: the XZ
-/// plane through the centre (seen from the front) and the YZ plane (seen from the left).
+/// plane (seen from the front) and the YZ plane (seen from the right).
 pub const SECTIONS: [&str; 2] = ["section XZ", "section YZ"];
 /// The day the price table was read from Anthropic's own price list, and its month.
 pub const PRICES_DATE: &str = "2026-12-05";
@@ -232,7 +236,7 @@ pub fn views_for(result: &EngineResult) -> (Vec<String>, Vec<String>) {
     )
 }
 
-/// Where the two sections cut: the centre of the version's bounding box, as (y for the XZ
+/// Default offsets before any STEP bore is selected: the centre of the version's bounding box, as (y for the XZ
 /// plane, x for the YZ plane); 0 without parts.
 pub fn section_offsets(result: &EngineResult) -> (f64, f64) {
     let mut min = [f64::INFINITY; 3];
@@ -245,7 +249,7 @@ pub fn section_offsets(result: &EngineResult) -> (f64, f64) {
     }
     let centre = |axis: usize| {
         if min[axis].is_finite() && max[axis].is_finite() {
-            (min[axis] + max[axis]) / 2.0
+            min[axis].midpoint(max[axis])
         } else {
             0.0
         }
@@ -697,12 +701,7 @@ pub(crate) fn input_for_project(
         };
         purpose = lines + "\n";
     }
-    let mut pictures = format!(
-        "Pictures: {}; {} and {} through the centre.\n",
-        views.join(", "),
-        SECTIONS[0],
-        SECTIONS[1]
-    );
+    let mut pictures = Sections::for_model(result, files).caption(&views);
     if !look_for.is_empty() {
         pictures.push_str("Look for (from the kind's card):\n");
         for line in &look_for {
@@ -772,6 +771,8 @@ pub(crate) fn input_for_project(
     let blocks = [
         (motion, 900),
         (interfaces::text(result), 500),
+        (targets::text(result, files), 380),
+        (geometry::text(result, files), 380),
         (cylinder_text(result), 390),
         (open, 550),
         (purpose, 450),
@@ -1034,18 +1035,34 @@ fn newest_answer(text: &str) -> String {
     format!("{head} [Hotend left out {left_out} characters here] {end}")
 }
 
-/// The hash a review is kept and shown under: the instructions, the version, the pictures it
-/// names, where the sections cut and its input text as built now.
+/// The review hash for the default central cuts without STEP evidence.
 pub fn input_hash(project_id: &str, version: u32, result: &EngineResult, text: &str) -> String {
+    input_hash_at(
+        project_id,
+        version,
+        result,
+        text,
+        Sections::for_model(result, None),
+    )
+}
+
+/// Bind the exact cameras, planes and offsets used by the renderer, even
+/// when the text budget shortened the picture captions.
+pub(crate) fn input_hash_at(
+    project_id: &str,
+    version: u32,
+    result: &EngineResult,
+    text: &str,
+    sections: Sections,
+) -> String {
     let (views, _) = views_for(result);
-    let (y, x) = section_offsets(result);
     crate::util::sha256_hex(
         json!({
             "prompt": REVIEW_PROMPT,
             "project": project_id,
             "version": version,
             "views": views,
-            "sections": [y, x],
+            "sections": sections.views(),
             "size": REVIEW_VIEW_PX,
             "text": text,
         })

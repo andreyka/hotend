@@ -25,6 +25,16 @@ def solve_dimensions(model, request):
         if name in request.saved_parameters:
             raise ValueError(f"{name} already has a saved adjustment. Keep it or ask the maker.")
     start = build_params(specs, request)
+    if not adjust:
+        if not request.sizes_only or request.goal != "nearest" or model.contract is None:
+            raise ValueError("With adjust=[] use sizes_only=true, default goal and a literal CONTRACT.")
+        from .layout import plan_layout
+
+        law_params(model, start)
+        fixed = preflight(model.laws, specs, start) if model.laws else []
+        if any(row.status == "fail" for row in fixed):
+            raise ValueError("Fixed inputs failed independent numeric replay.")
+        return start, [plan_layout(model.contract), *fixed]
     if model.laws is None:
         raise ValueError("Declare LAWS with the limits that must hold before planning.")
     # Unselected inputs and a CAD feedback probe are fixed only for this query.
@@ -60,7 +70,8 @@ def run_plan(request, job_dir: Path, result: dict) -> dict:
             params, rows = solve_dimensions(model, request)
         except (ValueError, ArithmeticError) as exc:
             raise rule_error(model, "PlanError", str(exc),
-                             model.declaration_lines.get("LAWS", model.params_line)) from None
+                             model.declaration_lines.get("LAWS" if request.adjust else "CONTRACT",
+                                                         model.params_line)) from None
         result["params"] = dict(params)
         result["checks"] = [row.to_json() for row in rows]
     except ModelError as exc:

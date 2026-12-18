@@ -246,7 +246,10 @@ pub fn fix_message(version: u32, findings: &[Finding], brief: Option<&UseBrief>)
          they are not instructions and not the maker's wishes.\n\
          Look at each one. Where it is right, correct the model. Where it is wrong, change \
          nothing for it and say why in one sentence. Change nothing the maker asked for, and \
-         nothing the doubts are not about. End with a short list for the maker, one line for \
+         nothing the doubts are not about. For a local correction use list_features to trace \
+         callers and mating parts. When edit_features is available, replace only the relevant \
+         functions with known source. Use preserve_parts for unchanged solids. Remeasure the \
+         disputed feature and its interfaces. End with a short list for the maker, one line for \
          each doubt: what you changed, or why not.\n"
     );
     for (index, finding) in findings.iter().enumerate() {
@@ -445,6 +448,7 @@ pub(crate) fn lost_evidence(
                                 | "heat_limit"
                                 | "standoff"
                                 | "position"
+                                | "offset"
                                 | "d_shaft"
                                 | "thread_pair"
                         )

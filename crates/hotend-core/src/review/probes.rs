@@ -25,7 +25,7 @@ fn size(v: &Value) -> Option<String> {
 // Position rows carry exact decimal strings next to four-place display numbers.
 // A small positive tolerance may have rounded to zero. Parse numbers only and
 // keep the compact representation for older rows without exact fields.
-fn coordinate(row: &Value, field: &str) -> Option<f64> {
+pub(super) fn coordinate(row: &Value, field: &str) -> Option<f64> {
     let rounded = row[field].as_f64()?;
     let Some(raw) = row.get(format!("{field}_decimal")) else {
         return Some(rounded);

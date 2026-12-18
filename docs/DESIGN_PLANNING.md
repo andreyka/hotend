@@ -4,6 +4,48 @@ Ask Hotend to try sizes and show you what the finished part measures. Its
 `plan_design` tool runs a read-only study. You can use it before the first
 version. The study creates no version and sends no print job.
 
+## Check an assembly layout
+
+Try “Make a pair of guide plates with matching bolt holes. Leave 6 mm
+between the plates.” Hotend can choose the other sizes and mark its
+assumptions. You can change them later. You never need to write a contract.
+
+For script authors, the following declaration checks the plate spacing in
+the assembled pose. Run `plan_design` with `adjust=[]`, `sizes_only=true`
+and the default goal before writing geometry. This checks the fixed targets
+together, without running the script or moving any slider.
+
+```python
+PARAMS = {}
+CONTRACT = {"name": "Guide plates", "parts": ["base", "cap"], "requirements": [
+    {"id": "base_top", "kind": "position", "part": "base", "axis": "z",
+     "bound": "max", "value": 4, "provenance": "guessed"},
+    {"id": "cap_seat", "kind": "position", "part": "cap", "axis": "z",
+     "bound": "min", "value": 10, "provenance": "guessed"},
+    {"id": "space", "kind": "offset", "between": ["base", "cap"],
+     "axis": "z", "bounds": ["max", "min"], "value": 6, "provenance": "measured"}
+]}
+```
+
+The check subtracts the top of the base from the bottom of the cap.
+10 − 4 gives 6 mm. Changing the cap seat to 13 mm makes those three
+targets incompatible. The planner identifies the conflicting requirements.
+Revisit the estimated seat and keep the requested gap. A warning means
+the targets agree only within their tolerances. A solver timeout leaves
+feasibility open. The study does not infer unprovided dimensions.
+
+Use `["center", "center"]` for the pitch between two envelope midpoints.
+A negative result describes displacement in the opposite direction along
+the axis. Projected spacing alone cannot establish contact or clearance
+between particular faces. Use a local seat probe when that matters.
+
+The build measures the finished solids. Review then compares the targets
+with coordinates from the verified STEP and flags missing comparisons or
+rounding uncertainty. To check registration separately, review can compare
+projected through holes and move one section through an off-center opening.
+Use `read_docs` with `portable pattern` for a reusable bolt circle.
+Keep collision, entry, travel and print checks separate.
+
 ## Lock an outside measurement
 
 Paste these lines into chat without the code fences. Use each lock on its
@@ -85,7 +127,7 @@ without a verified candidate.
   checks arithmetic without executing the script. Outside locks, geometry,
   assembly and compatibility with saved geometry need a full build.
 - The default full study takes a complete model with `USE`. For feedback,
-  link a failed axis measurement to exactly one selected millimetre slider
+  link a failed extent, position or signed offset to one selected millimetre slider
   using `params`. Hotend can try two more builds within the bounds. Other
   failures may require a design change. An unsuccessful search leaves open
   whether a different design would work.

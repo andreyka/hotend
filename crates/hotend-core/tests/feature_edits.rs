@@ -36,7 +36,10 @@ async fn a_lid_edit_preserves_the_body_and_slider_and_can_be_undone_in_isolation
         index.contains("Version 1")
             && index.contains("make_lid(")
             && index.contains("parameter width")
-            && index.contains("requirement lid_snaps"),
+            && index.contains("requirement lid_snaps | checks parts box, lid")
+            && index.contains("parameter cable | used by cut_cable_exit | may affect box, lid")
+            && index.contains("preserve_parts")
+            && !index.contains("Partial map"),
         "{index}"
     );
     assert!(!index.contains("return ") && !index.contains("build123d"));
@@ -272,4 +275,74 @@ async fn linked_parameter_and_requirement_updates_are_atomic() {
         t.core.version_get(p, 1).await.unwrap().result.params["cable"],
         12.0
     );
+}
+
+#[tokio::test]
+async fn linked_offset_rechecks_both_parts_without_broadening_a_local_edit() {
+    let Some(t) = common::open_core(
+        "linked_offset_rechecks_both_parts_without_broadening_a_local_edit",
+        CoreConfig::default(),
+    )
+    .await
+    else {
+        return;
+    };
+    let project = t.core.project_create("Offset plates").await.unwrap();
+    let gateway = t.core.gateway();
+    let run = RunSession::new("plates", &project.id, &project.id);
+    let code = r#"
+from build123d import Box, Pos
+PARAMS = {}
+CONTRACT = {"name": "Plates", "parts": ["a", "b"], "requirements": [
+    {"id": "span", "kind": "offset", "between": ["a", "b"], "axis": "z",
+     "bounds": ["min", "max"], "value": 4, "provenance": "guessed"}]}
+USE = {"kind": "other", "purpose": "Two plates in a common envelope", "characteristics": [
+    {"id": "profile", "what": "Fits the vertical space", "feature": "plates",
+     "proof": {"requirement": "span"}}]}
+def blank(p):
+    return Box(18, 18, 4)
+def first(p):
+    return blank(p)
+def second(p):
+    return Pos(25, 0, 0) * Box(16, 16, 4)
+def build(p, ctx):
+    return {"a": first(p), "b": second(p)}
+"#;
+    let built = gateway
+        .call(&run, "write_model_code", json!({"code":code}))
+        .await;
+    assert!(built.ok, "{:?} {}", built.error, built.text_content());
+    let list = gateway.call(&run, "list_features", json!({})).await;
+    assert!(list.ok, "{:?}", list.error);
+    let text = list.text_content();
+    assert!(
+        text.contains("requirement span | checks parts a, b"),
+        "{text}"
+    );
+    assert!(
+        text.contains("function blank(p) | used by first | may affect a | recheck span"),
+        "{text}"
+    );
+    assert!(
+        text.contains("function second(p) | may affect b | recheck span"),
+        "{text}"
+    );
+
+    // The reviewer may request a geometric repair, never a new target or a restore.
+    let fix = RunSession::new("plate-fix", &project.id, &project.id).with_fix(true);
+    for edit in [
+        json!({"version":1,"edits":[{"kind":"requirement","name":"span","replacement":"{}"}]}),
+        json!({"version":1,"edits":[{"kind":"parameter","name":"height","replacement":"{}"}]}),
+        json!({"version":1,"restore_from":1,"edits":[{"kind":"function","name":"first"}]}),
+    ] {
+        let reply = gateway.call(&fix, "edit_features", edit).await;
+        assert!(
+            !reply.ok
+                && reply
+                    .error
+                    .unwrap()
+                    .message
+                    .contains("existing functions only")
+        );
+    }
 }

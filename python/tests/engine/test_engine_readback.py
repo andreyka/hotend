@@ -140,6 +140,7 @@ def test_good_files_match_and_say_what_they_hold(tmp_path, design):
                               "all 2 parts, sizes, volume and holes.")
     step, mesh = result.data["step"], result.data["threemf"]
     assert [entry["name"] for entry in step] == [entry["name"] for entry in mesh] == ["plate", "lid"]
+    assert step[0]["min"] == [-30, -20, 0] and step[0]["max"] == [30, 20, 10]
     assert step[0]["size"] == mesh[0]["size"] == [60.0, 40.0, 10.0]
     assert [entry["closed"] for entry in mesh] == [True, True]
     assert [(h["diameter"], h["at"], h["length"], h["through"]) for h in step[0]["holes"]] == [

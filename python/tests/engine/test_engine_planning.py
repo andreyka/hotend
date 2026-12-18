@@ -150,3 +150,50 @@ USE = {"kind":"other","purpose":"A protective cap", "characteristics":[
 """)
     with pytest.raises(ModelError, match="different part"):
         load_model(file)
+
+
+LAYOUT = """
+PARAMS = {}
+CONTRACT = {"name":"Spaced panels","parts":["base","cover"], "requirements":[
+    {"kind":"position","id":"foot","part":"base","axis":"z","bound":"min","value":-3,"provenance":"measured"},
+    {"kind":"dimension","id":"height","part":"base","name":"height","axis":"z","value":6,"provenance":"measured"},
+    {"kind":"offset","id":"space","between":["base","cover"],"axis":"z",
+     "bounds":["max","min"],"value":2,"provenance":"guessed"},
+    {"kind":"position","id":"seat","part":"cover","axis":"z","bound":"min","value":5,"provenance":"measured"},
+    {"kind":"wall_min","id":"rim","part":"cover","value":1,"provenance":"guessed"}]}
+raise RuntimeError("model must never run")
+"""
+
+
+@pytest.mark.parametrize(("seat", "expected"), [(5, "pass"), (5.4, "warn"), (5.4000001, "conflict")])
+def test_fixed_layout_closes_signed_stack_with_decimal_tolerance_and_no_geometry(tmp_path, seat, expected):
+    source = LAYOUT.replace('"value":5', f'"value":{seat}')
+    run = submit(tmp_path, source, plan(adjust=[], goal="nearest"))
+    assert run.files() == {"model.py", "request.json", "result.json"}
+    if expected == "conflict":
+        assert run.result["status"] == "model_error"
+        text = run.result["error"]["message"]
+        assert "Incompatible" in text and all(s in text for s in ("foot", "seat", "height", "space"))
+        return
+    assert run.result["status"] == "ok", run.result
+    (row,) = run.checks("layout")
+    assert row["status"] == expected
+    assert row["data"] == {"targets": ["foot", "height", "space", "seat"],
+                           "nominal": expected == "pass", "excluded": 1}
+    assert "Arithmetic only" in row["message"]
+
+
+def test_layout_centers_are_midpoints_and_never_collapse_a_solid(tmp_path):
+    # base.center is 0, so a negative center pitch puts the cover below its own lower bound.
+    source = LAYOUT.replace('"max","min"', '"center","center"').replace('"value":2', '"value":-2')
+    run = submit(tmp_path, source, plan(adjust=[], goal="nearest"))
+    assert "Incompatible" in run.result["error"]["message"]
+
+
+@pytest.mark.parametrize(("source", "opts"), [
+    (SIZES, {}), (LAYOUT, {"sizes_only": False}), (LAYOUT, {"goal": "min"}),
+    (LAYOUT, {"params": {"width": 1}}), ('PARAMS={}\nCONTRACT={"name":"empty","parts":["p"]}', {}),
+])
+def test_layout_rejects_inapplicable_or_ambiguous_studies(tmp_path, source, opts):
+    run = submit(tmp_path, source, {**plan(adjust=[], goal="nearest"), **opts})
+    assert run.result["status"] == "model_error"

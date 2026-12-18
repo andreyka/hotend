@@ -183,7 +183,7 @@ pub fn web_tool_specs() -> [ToolSpec; 2] {
 /// leads to a print or makes a file for one (`list_print_profiles`, `print_plan`, `slice`,
 /// `propose_print`), and what only follows a maker's wish (`snapshot_model`). No tool of a
 /// designer reaches the printer or its camera or asks for a confirmation.
-pub const FIX_TOOLS: [&str; 10] = [
+pub const FIX_TOOLS: [&str; 12] = [
     "write_model_code",
     "set_parameter",
     SWEEP_PARAMETERS,
@@ -194,6 +194,8 @@ pub const FIX_TOOLS: [&str; 10] = [
     "list_cards",
     LIST_COMPONENTS,
     LIST_KINDS,
+    "list_features",
+    "edit_features",
 ];
 
 fn edits_schema() -> Value {
@@ -514,13 +516,13 @@ pub fn tool_specs() -> Vec<ToolSpec> {
         },
         ToolSpec {
             name: PLAN_DESIGN,
-            description: "Read-only. Solve PARAMS and LAWS before saving. Give a complete script to check the proposed settings on actual solids. A missed axis dimension linked to one adjustable length can trigger up to two more builds. Or pass sizes_only=true with declarations alone for arithmetic. No version is created. Preserve fixed inputs, copy chosen settings into the final script and rebuild.",
+            description: "Read-only. Before complex builds use sizes_only=true, adjust=[] with PARAMS and CONTRACT to check fixed axis dimensions, positions and signed offsets together without CAD. Otherwise select bounded style sliders to solve PARAMS and LAWS. A full script checks actual solids and can retry a missed axis target twice. No version saved. Preserve targets, carry chosen settings into the final script and rebuild.",
             input_schema: object(
                 json!({
                     "code":{"type":"string","minLength":1,"maxLength":100_000},
-                    "adjust":{"type":"array","minItems":1,"maxItems":6,"uniqueItems":true,
+                    "adjust":{"type":"array","minItems":0,"maxItems":6,"uniqueItems":true,
                         "items":{"type":"string","pattern":"^[a-z][a-z0-9_]{0,31}$"},
-                        "description":"Names of bounded style choices only. Saved slider changes stay fixed."},
+                        "description":"Empty for a fixed envelope plan. Otherwise bounded style sliders only. Saved choices stay fixed."},
                     "goal":{"type":"string","enum":["nearest","min","max"],
                         "description":"Default nearest. Min or max optimizes the first selected slider subject to all declared limits."},
                     "sizes_only":{"type":"boolean","description":"If true, check declarations without executing the script. Default false."}
@@ -533,7 +535,7 @@ pub fn tool_specs() -> Vec<ToolSpec> {
         },
         ToolSpec {
             name: "list_features",
-            description: "Read the current version, parameters and editable names, signatures and direct dependencies. No source code. Use before editing an existing model.",
+            description: "Trace parameters and helpers to callers, affected parts and checks before a local repair. Static hints may miss dynamic links. Includes current version and signatures, no function bodies.",
             input_schema: object(json!({}), &[]),
             max_calls_per_run: 12,
             needs_current_version: true,
@@ -541,7 +543,7 @@ pub fn tool_specs() -> Vec<ToolSpec> {
         },
         ToolSpec {
             name: "edit_features",
-            description: "Edit named features together on the exact version from list_features. Rebuild and verify the whole model. A failed edit leaves the current version unchanged. To undo selected features, omit their replacement and set restore_from to an earlier version in this chat.",
+            description: "Edit named features together on the exact version from list_features. Rebuild and verify the whole model. A failed edit leaves the current version unchanged. In a reviewer correction replace existing functions only. On maker turns, undo selected features by omitting replacements and setting restore_from to an earlier version in this chat.",
             input_schema: object(
                 json!({
                     "version":{"type":"integer","minimum":1,"maximum":4294967295_u64},
@@ -697,13 +699,11 @@ mod tests {
             "slice",               // makes the file of a print
             "propose_print",       // asks the person for a confirmation
             "snapshot_model",      // only on the maker's wish
-            "list_features",       // interactive editing only
-            "edit_features",
-            "plan_design",     // design study before review
-            "compare_designs", // the designer chooses a concept before review
-            "record_source",   // web research
-            "web_search",      // the network
-            "web_fetch",       // the network
+            "plan_design",         // design study before review
+            "compare_designs",     // the designer chooses a concept before review
+            "record_source",       // web research
+            "web_search",          // the network
+            "web_fetch",           // the network
         ];
         for (name, _) in ALL_TOOLS {
             assert!(

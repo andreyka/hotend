@@ -1,6 +1,6 @@
 //! Targeted authoring. Parse only in the worker, keep the script as the single source
 //! of truth and send candidates through the regular verified build/commit path.
-use std::collections::VecDeque;
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use super::{
     BuildReport, DesignTurn, EngineLimits, EngineRequest, EngineResult, JobFile, JobScope, Modeler,
@@ -86,6 +86,109 @@ pub(super) fn require_preserved(
         }
     }
     Ok(())
+}
+
+/// Bound each field independently so a shared parameter cannot hide the part hints.
+fn append_links(summary: &mut String, label: &str, links: BTreeSet<&str>) {
+    if links.is_empty() {
+        return;
+    }
+    let count = links.len();
+    let shown = links.into_iter().take(8).collect::<Vec<_>>();
+    summary.push_str(&format!(" | {label} {}", shown.join(", ")));
+    if count > shown.len() {
+        summary.push_str(&format!(" (+{} more)", count - shown.len()));
+    }
+}
+
+impl FeatureIndex {
+    /// Reverse direct references, following shared helpers without unrolling cycles.
+    /// The worker bounds the graph to 192 items. These hints never exempt a part
+    /// from comparison or change the meaning of the maker's requirements.
+    pub(crate) fn repair_summary(&self, version: u32, params: &BTreeMap<String, f64>) -> String {
+        let mut summary = format!(
+            "Version {version}. Editable features. Static impact hints can miss links. \
+             Edit the smallest owning helper. Use preserve_parts for solids that must stay fixed \
+             and recheck affected geometry and mating parts.\n"
+        );
+        if self.partial {
+            summary.push_str("Partial map: dynamic or unresolved links. Inspect the source before choosing the repair.\n");
+        }
+        summary.push_str(&format!("Values: {}\n", serde_json::json!(params)));
+        if self.items.is_empty() {
+            summary.push_str("No editable features. Use write_model_code for a new design.");
+            return summary;
+        }
+        let mut users = BTreeMap::<&str, Vec<usize>>::new();
+        let mut checks = BTreeMap::<&str, Vec<&str>>::new();
+        for (id, item) in self.items.iter().enumerate() {
+            for dep in &item.dependencies {
+                users.entry(dep).or_default().push(id);
+            }
+            if item.kind == "requirement" {
+                for part in &item.parts {
+                    checks.entry(part).or_default().push(&item.name);
+                }
+            }
+        }
+        for (root, item) in self.items.iter().enumerate() {
+            let label = if item.kind == "function" {
+                &item.signature
+            } else {
+                &item.name
+            };
+            summary.push_str(&format!("{} {}", item.kind, label));
+            append_links(
+                &mut summary,
+                "uses",
+                item.dependencies.iter().map(String::as_str).collect(),
+            );
+            let mut callers = BTreeSet::new();
+            let mut parts = BTreeSet::new();
+            let mut recheck = BTreeSet::new();
+            let mut seen = BTreeSet::from([root]);
+            let mut pending = vec![root];
+            while let Some(id) = pending.pop() {
+                let node = &self.items[id];
+                parts.extend(node.parts.iter().map(String::as_str));
+                if node.kind == "requirement" {
+                    continue;
+                }
+                let key = if node.kind == "parameter" {
+                    format!("p.{}", node.name)
+                } else {
+                    node.name.clone()
+                };
+                for &user in users.get(key.as_str()).into_iter().flatten() {
+                    if !seen.insert(user) {
+                        continue;
+                    }
+                    let dependent = &self.items[user];
+                    if dependent.kind == "requirement" {
+                        // Depending on a check does not change its mating solid.
+                        recheck.insert(dependent.name.as_str());
+                    } else {
+                        callers.insert(dependent.name.as_str());
+                        pending.push(user);
+                    }
+                }
+            }
+            if item.kind == "requirement" {
+                append_links(&mut summary, "checks parts", parts);
+            } else {
+                for part in &parts {
+                    if let Some(names) = checks.get(part) {
+                        recheck.extend(names);
+                    }
+                }
+                append_links(&mut summary, "used by", callers);
+                append_links(&mut summary, "may affect", parts);
+                append_links(&mut summary, "recheck", recheck);
+            }
+            summary.push('\n');
+        }
+        summary
+    }
 }
 
 #[derive(Debug, Default)]
@@ -302,8 +405,21 @@ impl Modeler {
         project_id: &str,
         chat_id: &str,
         edit: EditRequest,
-        design: &DesignTurn,
+        turn: Option<&DesignTurn>,
     ) -> Result<BuildReport, ModelingError> {
+        // Reviewer feedback has no authority to issue a maker correction or
+        // roll back targets. The normal cycle checks the resulting version.
+        if turn.is_none()
+            && (edit.restore_from.is_some()
+                || edit
+                    .edits
+                    .iter()
+                    .any(|e| e.kind != "function" || e.replacement.is_none()))
+        {
+            return Err(invalid(
+                "Review repairs can replace existing functions only. Keep parameters and requirements unchanged.",
+            ));
+        }
         let base = Base {
             number: edit.version,
             preserve: &edit.preserve_parts,
@@ -348,7 +464,7 @@ impl Modeler {
             "edit_features",
             &note,
             true,
-            Some(turn::Edit {
+            turn.map(|design| turn::Edit {
                 design,
                 parameter: None,
             }),
@@ -363,6 +479,73 @@ mod tests {
     use super::*;
     use crate::engine::CheckResult;
     use serde_json::json;
+
+    fn feature(
+        kind: &str,
+        name: &str,
+        deps: &[&str],
+        parts: &[&str],
+    ) -> crate::engine::FeatureItem {
+        crate::engine::FeatureItem {
+            name: name.into(),
+            kind: kind.into(),
+            signature: format!("{name}(p)"),
+            start: 0,
+            end: 10,
+            sha256: "a".repeat(64),
+            dependencies: deps.iter().copied().map(String::from).collect(),
+            parts: parts.iter().copied().map(String::from).collect(),
+        }
+    }
+
+    #[test]
+    fn repair_follows_cycles_and_checks_without_marking_the_mate_as_changed() {
+        let index = FeatureIndex {
+            source_sha256: "b".repeat(64),
+            code: None,
+            partial: false,
+            items: vec![
+                feature("parameter", "width", &[], &[]),
+                feature("function", "width", &[], &["base"]),
+                feature("function", "rim", &["p.width", "lid"], &[]),
+                feature("function", "lid", &["rim"], &["cap"]),
+                feature("requirement", "joint", &[], &["cap", "base"]),
+                feature("requirement", "clear", &["p.width"], &["base"]),
+                feature("requirement", "floor", &[], &["base"]),
+            ],
+        };
+        let text = index.repair_summary(3, &BTreeMap::new());
+        assert!(
+            text.lines().any(|l| l
+                == "parameter width | used by lid, rim | may affect cap | recheck clear, joint"),
+            "{text}"
+        );
+        assert!(text.lines().any(|l| l == "function rim(p) | uses lid, p.width | used by lid | may affect cap | recheck joint"), "{text}");
+        assert!(text.contains("requirement joint | checks parts base, cap"));
+        assert!(!text.contains("Partial map"));
+    }
+
+    #[test]
+    fn partial_and_wide_graphs_announce_their_limits() {
+        let mut items = vec![feature("parameter", "width", &[], &[])];
+        for n in 0..11 {
+            items.push(feature(
+                "function",
+                &format!("f{n}"),
+                &["p.width"],
+                &["rim"],
+            ));
+        }
+        let index = FeatureIndex {
+            source_sha256: "b".repeat(64),
+            code: None,
+            partial: true,
+            items,
+        };
+        let text = index.repair_summary(1, &BTreeMap::new());
+        assert!(text.contains("Partial map") && text.contains("preserve_parts"));
+        assert!(text.contains("(+3 more) | may affect rim"));
+    }
 
     #[test]
     fn a_pass_without_both_bounded_volume_measurements_is_insufficient() {

@@ -463,19 +463,19 @@
     "name": "compare_designs"
   },
   {
-    "description": "Read-only. Solve PARAMS and LAWS before saving. Give a complete script to check the proposed settings on actual solids. A missed axis dimension linked to one adjustable length can trigger up to two more builds. Or pass sizes_only=true with declarations alone for arithmetic. No version is created. Preserve fixed inputs, copy chosen settings into the final script and rebuild.",
+    "description": "Read-only. Before complex builds use sizes_only=true, adjust=[] with PARAMS and CONTRACT to check fixed axis dimensions, positions and signed offsets together without CAD. Otherwise select bounded style sliders to solve PARAMS and LAWS. A full script checks actual solids and can retry a missed axis target twice. No version saved. Preserve targets, carry chosen settings into the final script and rebuild.",
     "input_schema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
       "properties": {
         "adjust": {
-          "description": "Names of bounded style choices only. Saved slider changes stay fixed.",
+          "description": "Empty for a fixed envelope plan. Otherwise bounded style sliders only. Saved choices stay fixed.",
           "items": {
             "pattern": "^[a-z][a-z0-9_]{0,31}$",
             "type": "string"
           },
           "maxItems": 6,
-          "minItems": 1,
+          "minItems": 0,
           "type": "array",
           "uniqueItems": true
         },
@@ -507,7 +507,7 @@
     "name": "plan_design"
   },
   {
-    "description": "Read the current version, parameters and editable names, signatures and direct dependencies. No source code. Use before editing an existing model.",
+    "description": "Trace parameters and helpers to callers, affected parts and checks before a local repair. Static hints may miss dynamic links. Includes current version and signatures, no function bodies.",
     "input_schema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
@@ -518,7 +518,7 @@
     "name": "list_features"
   },
   {
-    "description": "Edit named features together on the exact version from list_features. Rebuild and verify the whole model. A failed edit leaves the current version unchanged. To undo selected features, omit their replacement and set restore_from to an earlier version in this chat.",
+    "description": "Edit named features together on the exact version from list_features. Rebuild and verify the whole model. A failed edit leaves the current version unchanged. In a reviewer correction replace existing functions only. On maker turns, undo selected features by omitting replacements and setting restore_from to an earlier version in this chat.",
     "input_schema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,

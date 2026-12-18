@@ -8,10 +8,10 @@ use serde_json::{Value, json};
 use super::{Core, CoreError, Inner};
 use crate::agent::{CancelHandle, ReviewAnswer, ReviewInput, RunRequest};
 use crate::egress::{Effort, PictureGrant};
-use crate::engine::{EngineResult, Section, SectionPlane};
+use crate::engine::EngineResult;
 use crate::review::references;
 use crate::review::{
-    self, DesignReview, REVIEW_PROMPT, REVIEW_VIEW_PX, ReviewOffer, ReviewRecord, SECTIONS,
+    self, DesignReview, REVIEW_PROMPT, REVIEW_VIEW_PX, ReviewOffer, ReviewRecord, Sections,
 };
 use crate::settings::Settings;
 use crate::store::NewAudit;
@@ -119,7 +119,7 @@ impl Core {
             .ok()
             .flatten()?;
         let settings = self.inner.modeler.settings().ok()?;
-        let (text, refs) = self.saved_review_input(
+        let (text, refs, sections) = self.saved_review_input(
             project_id,
             version,
             result,
@@ -129,7 +129,9 @@ impl Core {
         )?;
         review::shown(
             &stored,
-            &refs.hash(review::input_hash(project_id, version, result, &text)),
+            &refs.hash(review::input_hash_at(
+                project_id, version, result, &text, sections,
+            )),
         )
         .then(|| DesignReview::of(&stored, result.use_brief.as_deref()))
     }
@@ -153,7 +155,7 @@ impl Core {
         if !detail.files.as_ref()?.step_verified() {
             return None;
         }
-        let (text, refs) = self.saved_review_input(
+        let (text, refs, sections) = self.saved_review_input(
             project_id,
             version,
             &detail.result,
@@ -173,7 +175,8 @@ impl Core {
             }
             // Normalize only the version number for this comparison. The stored
             // hash and the display of a review remain bound to its actual version.
-            let hash = review::input_hash(project_id, old.version, &detail.result, &text);
+            let hash =
+                review::input_hash_at(project_id, old.version, &detail.result, &text, sections);
             review::shown(old, &refs.hash(hash))
                 && self
                     .inner
@@ -191,7 +194,7 @@ impl Core {
         proven: &[crate::outcomes::ProvenGuess],
         settings: &Settings,
         budget: references::Budget,
-    ) -> Option<(String, references::References)> {
+    ) -> Option<(String, references::References, Sections)> {
         let built = self.inner.store.version(project_id, version).ok()?;
         let entries = self.inner.store.asked_entries(project_id, version).ok()?;
         let mut goal = review::maker_goal(&entries, built.created_at_ms);
@@ -217,7 +220,7 @@ impl Core {
             &samples,
             source.as_deref(),
         );
-        Some((text, refs))
+        Some((text, refs, Sections::for_model(result, Some(&files))))
     }
 
     /// `review_run`: a design review of version `version` of a project (the one the print job
@@ -337,12 +340,8 @@ impl Core {
             .into_iter()
             .map(|view| (view.name, view.png))
             .collect();
-        let (y, x) = review::section_offsets(&result);
-        for (name, view, plane, offset) in [
-            (SECTIONS[0], "front", SectionPlane::XZ, y),
-            (SECTIONS[1], "left", SectionPlane::YZ, x),
-        ] {
-            let section = Some(Section { plane, offset });
+        let sections = Sections::for_model(&result, Some(&files));
+        for (name, view, section) in sections.views() {
             let cut = inner
                 .modeler
                 .render_version_views(
@@ -350,7 +349,7 @@ impl Core {
                     &project_id,
                     version,
                     vec![view.to_owned()],
-                    section,
+                    Some(section),
                     size,
                 )
                 .await?;
@@ -398,7 +397,13 @@ impl Core {
             source.as_deref(),
         );
         // Earlier rounds belong to the cycle, not to the version's own input.
-        let hash = refs.hash(review::input_hash(&project_id, version, &result, &text));
+        let hash = refs.hash(review::input_hash_at(
+            &project_id,
+            version,
+            &result,
+            &text,
+            sections,
+        ));
         text.push_str(&review::earlier_text(earlier, result.use_brief.as_deref()));
         let pictures = PictureGrant {
             known,

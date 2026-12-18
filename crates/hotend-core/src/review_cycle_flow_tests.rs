@@ -1746,3 +1746,181 @@ async fn manual_review_refreshes_incomplete_evidence_and_refuses_mismatched_step
     );
     assert_eq!(fx.requests().len(), 1);
 }
+
+/// The central cuts miss both blind pockets. Looking at the correct cut
+/// from the exterior also hides both, so inspect the actual reviewer PNG.
+#[tokio::test]
+async fn review_sections_reveal_two_off_centre_blind_pockets() {
+    use base64::Engine as _;
+    let Some(mut fx) = fixture("off_centre_pockets", |_| {}).await else {
+        return;
+    };
+    let code = plate("10").replace(
+        "Align.MIN))}",
+        "Align.MIN)) - Pos(8, -7, 8)*Cylinder(3, 8) - Pos(8, 7, 8)*Cylinder(3, 8)}",
+    );
+    designs(&fx.upstream, "toolu_1", &code, "Two blind pockets.");
+    reviews(&fx.upstream, &[]);
+    fx.maker_says("A plate with two blind pockets on the right.")
+        .await;
+    let summary = fx.end().await;
+    assert_eq!((summary.reviews, summary.fixes), (1, 0), "{summary:?}");
+    let sent = fx.requests();
+    let blocks = sent[2]["messages"][0]["content"].as_array().unwrap();
+    assert!(
+        blocks[0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("section XZ at Y=0 mm (front), section YZ at X=8 mm (right)")
+    );
+    let sections: Vec<_> = blocks
+        .windows(2)
+        .filter(|pair| {
+            pair[0]["text"]
+                .as_str()
+                .is_some_and(|s| s.starts_with("Picture: section "))
+        })
+        .collect();
+    assert_eq!(sections.len(), 2);
+    assert_eq!(sections[1][0]["text"], "Picture: section YZ");
+    let image = &sections[1][1]["source"];
+    assert_eq!(image["media_type"], "image/png");
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(image["data"].as_str().unwrap())
+        .unwrap();
+    let mut reader = png::Decoder::new(std::io::Cursor::new(bytes))
+        .read_info()
+        .unwrap();
+    let mut pixels = vec![0; reader.output_buffer_size().unwrap()];
+    let info = reader.next_frame(&mut pixels).unwrap();
+    // Across the interior, above the pocket floors, both halves must show
+    // edges. An uncut side of this plate is uniformly shaded there.
+    let middle = pixels
+        .chunks_exact(info.line_size)
+        .nth(info.height as usize * 2 / 5)
+        .unwrap();
+    let stride = info.line_size / info.width as usize;
+    for half in middle.chunks_exact(info.line_size / 2) {
+        let inside = &half[half.len() / 5..half.len() * 4 / 5];
+        assert!(
+            inside
+                .iter()
+                .zip(inside.iter().skip(stride))
+                .any(|(a, b)| a.abs_diff(*b) > 20),
+            "a pocket is hidden"
+        );
+    }
+    let detail = fx
+        .core
+        .version_get(&fx.project, fx.current())
+        .await
+        .unwrap();
+    assert!(
+        fx.core
+            .design_review_of(&fx.project, fx.current(), &detail.result, &detail.proven)
+            .is_some()
+    );
+}
+
+/// A displaced bolt pattern changes neither stock dimensions nor total volume.
+/// Only the scripted model answers are simulated. All CAD, STEP and preservation
+/// checks run in the same workers as a normal automatic review.
+#[tokio::test]
+async fn off_register_plate_is_repaired_locally_and_measured_again() {
+    let Some(mut fx) = fixture("off_register_plate", |_| {}).await else {
+        return;
+    };
+    let code = r#"
+from build123d import Box, Cylinder, Pos
+PARAMS = {}
+CONTRACT = {"name":"Spaced plates","parts":["base","cap"], "requirements":[
+    {"kind":"offset","id":"gap","between":["base","cap"],"bounds":["max","min"],
+     "axis":"z","value":6,"provenance":"measured"}]}
+USE = {"kind":"other","purpose":"Pair of spaced guide plates","characteristics":[
+    {"id":"spacing","feature":"gap","part":"cap","what":"Keep six millimetres between plates",
+     "proof":{"requirement":"gap"}}]}
+def plate(dx):
+    return Box(40,30,4) - Pos(-10+dx,4,0)*Cylinder(2,8) - Pos(10+dx,4,0)*Cylinder(2,8)
+def upper():
+    return Pos(0,0,12)*plate(0.6)
+def build(p, ctx):
+    return {"base":Pos(0,0,2)*plate(0), "cap":upper()}
+"#;
+    designs(&fx.upstream, "toolu_1", code, "Spaced plates.");
+    reviews(
+        &fx.upstream,
+        &[("contradiction", "Cap bores shifted 0.6 mm along X.", None)],
+    );
+    for (id, name, input) in [
+        ("toolu_2", "list_features", json!({})),
+        (
+            "toolu_3",
+            "edit_features",
+            json!({"version":1,"preserve_parts":["base"],"edits":[
+            {"kind":"function","name":"upper","replacement":"def upper():\n    return Pos(0,0,12)*plate(0)"}]}),
+        ),
+    ] {
+        fx.upstream.queue(answer(
+            &[json!({"type":"tool_use","id":id,"name":name,"input":input})],
+            "tool_use",
+        ));
+    }
+    says(
+        &fx.upstream,
+        &format!("I aligned the cap holes and preserved the base. {LOOKED}"),
+    );
+    reviews(&fx.upstream, &[]);
+    fx.maker_says("Two 40 by 30 by 4 mm guide plates with a 6 mm gap. Align both pairs of 4 mm through holes.").await;
+    let summary = fx.end().await;
+    assert_eq!(
+        (
+            summary.end.as_str(),
+            summary.reviews,
+            summary.fixes,
+            summary.to
+        ),
+        ("nothing_more", 2, 1, 2),
+        "{summary:?}"
+    );
+    let requests = fx.requests();
+    assert_eq!(requests.len(), 7);
+    let evidence = |i: usize| {
+        requests[i]["messages"][0]["content"][0]["text"]
+            .as_str()
+            .unwrap()
+    };
+    assert!(
+        evidence(2).contains("Largest centre shift") && evidence(2).contains("distance 0.6"),
+        "{}",
+        evidence(2)
+    );
+    for round in [2, 6] {
+        assert!(
+            evidence(round).contains("STEP 6, target 6 +/- 0.1, within"),
+            "{}",
+            evidence(round)
+        );
+    }
+    assert!(
+        requests[4]
+            .to_string()
+            .contains("may affect cap | recheck gap")
+    );
+    assert!(
+        !evidence(6).contains("Largest centre shift"),
+        "{}",
+        evidence(6)
+    );
+    let final_version = fx.core.version_get(&fx.project, 2).await.unwrap();
+    assert_eq!(final_version.version.origin, "edit_features");
+    assert!(
+        final_version
+            .result
+            .checks
+            .iter()
+            .any(|c| c.id == "preserved_part"
+                && c.part.as_deref() == Some("base")
+                && c.data["removed_mm3"] == 0.0
+                && c.data["added_mm3"] == 0.0)
+    );
+}

@@ -32,6 +32,7 @@ requirement becomes one result with the id `contract` and `data.kind` = `require
 - `dimension`: the total extent on one world axis. A name alone has no measurement location;
   it is reported as not checkable, so nobody reads it as checked.
 - `position`: the lowest or highest signed coordinate on one assembled model axis.
+- `offset`: the second part's selected envelope coordinate minus the first part's.
 
 Outcome: `pass` when the requirement is met; `fail` when it is not. A requirement Hotend
 cannot evaluate (a `dimension`, a kind this check has no measurement for, a part without a
@@ -923,16 +924,34 @@ def _position(env: CheckEnv, requirement) -> tuple[bool, str, dict]:
     box = _part(env, requirement.part).shape.bounding_box(optimal=True)
     point = box.min if requirement.bound == "min" else box.max
     actual = float(tuple(point)["xyz".index(requirement.axis)])
+    return _coordinate(requirement, actual, f"'{requirement.part}' {requirement.coordinate_label}",
+                       {"bound": requirement.bound})
+
+
+def _offset(env: CheckEnv, requirement) -> tuple[bool, str, dict]:
+    axis = "xyz".index(requirement.axis)
+
+    def datum(name, bound):
+        box = _part(env, name).shape.bounding_box(optimal=True)
+        lo, hi = float(tuple(box.min)[axis]), float(tuple(box.max)[axis])
+        return {"min": lo, "max": hi, "center": (lo + hi) / 2}[bound]
+
+    start, end = (datum(*pair) for pair in zip(requirement.between, requirement.bounds, strict=True))
+    return _coordinate(requirement, end - start, requirement.coordinate_label, {
+        "bounds": list(requirement.bounds), "start": start, "end": end,
+    })
+
+
+def _coordinate(requirement, actual, label, details) -> tuple[bool, str, dict]:
     value, tolerance = requirement.value, requirement.tolerance
     delta = actual - value
     if not math.isfinite(delta):
         raise ValueError("non-finite part coordinate")
-    data = {"axis": requirement.axis, "bound": requirement.bound, "value": value,
+    data = {**details, "axis": requirement.axis, "value": value,
             "tolerance": tolerance, "actual": actual, "error_mm": delta,
             "value_decimal": str(value), "tolerance_decimal": str(tolerance),
             "actual_decimal": str(actual)}
-    text = (f"'{requirement.part}' {requirement.coordinate_label} is {actual:.10g} mm, "
-            f"target {value:g} +/- {tolerance:g} mm")
+    text = f"{label} is {actual:.10g} mm, target {value:g} +/- {tolerance:g} mm"
     return value - tolerance <= actual <= value + tolerance, text, data
 
 
@@ -1109,7 +1128,7 @@ def _no_measure(env: CheckEnv, requirement) -> tuple[bool | None, str, dict]:
 _MEASURES = {"keepout_box": _keepout_box, "cavity_min": _cavity_min, "cylinder_min": _cylinder_min,
              "d_shaft": d_shaft, "thread_pair": thread_pair,
              "through_bore": _through_bore, "outer_max": _outer_max, "wall_min": _wall_min,
-             "fit": _fit, "dimension": _dimension, "position": _position,
+             "fit": _fit, "dimension": _dimension, "position": _position, "offset": _offset,
              "reference_fit": _reference_fit,
              "standoff": _standoff, "heat_limit": _heat_limit, "stability": _stability}
 
