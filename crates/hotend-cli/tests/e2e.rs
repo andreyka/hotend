@@ -867,6 +867,36 @@ fn the_demo_runs_the_job_on_the_simulated_printer_only_after_yes_at_a_terminal()
 }
 
 #[test]
+fn review_mode_round_trips_and_cannot_override_an_opt_out() {
+    if !ready("review_mode_round_trips_and_cannot_override_an_opt_out") {
+        return;
+    }
+    let tmp = tempfile::tempdir().unwrap();
+    let data = tmp.path().to_str().unwrap();
+    for (mode, enabled, selective) in [
+        ("selective", true, true),
+        ("off", false, true),
+        ("on", true, false),
+    ] {
+        json_of(hotend(&[
+            "--data-dir",
+            data,
+            "settings",
+            "set",
+            "--json",
+            "--reviews",
+            mode,
+            "--review-rounds",
+            "0",
+        ]));
+        let saved = json_of(hotend(&["--data-dir", data, "settings", "show", "--json"]));
+        assert_eq!(saved["review"]["automatic"], enabled);
+        assert_eq!(saved["review"]["selective"], selective);
+        assert_eq!(saved["review"]["fix_rounds"], 0);
+    }
+}
+
+#[test]
 fn a_missing_chat_in_a_replay_keeps_the_saved_provider_and_limits() {
     if !ready("a_missing_chat_in_a_replay_keeps_the_saved_provider_and_limits") {
         return;

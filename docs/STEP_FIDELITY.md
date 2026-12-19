@@ -36,6 +36,26 @@ solid intersections. Results depend on numerical precision. Limits are 64 solids
 and 128 MiB per STEP file. Geometry comparison alone cannot establish editability,
 assembly sequence, strength, physical fit or finish.
 
+## Check the working axis in Hotend
+
+Interactive STEP readback can also replay a saved [interface requirement](ASSEMBLY_FRAMES.md#should-the-shaft-turn-with-the-hub)
+on the imported parts. Check both the comparison and the verdict. A file can
+match a design that already missed its target.
+
+For example, an 8 mm round pin can sit 0.05 mm off center in an 8.2 mm bore.
+Rotating it about a line 2 mm away from the bore can drive it into both sides
+of the wall. Those collisions alone cannot establish a keyed connection.
+
+When Hotend finds one pair of nested, parallel cylindrical walls outside its
+usual coaxial journal check, it compares the declared rotation axis with both
+measured axes. If it agrees with neither, the rotation remains unverified.
+The `axis_conflict` measurements report both centers halfway along the overlap,
+their distances from the requested line in millimeters and the angle between
+the requested line and the bore axis in degrees. The same check runs at build
+time. It needs continuous cylindrical patches wider than half a turn on both
+parts. Multiple possible pairs, interrupted walls and noncylindrical pivots
+fall outside this additional check.
+
 ## Testing a parameter family
 
 1. Independently draw the expected solids at nominal settings and at each endpoint.

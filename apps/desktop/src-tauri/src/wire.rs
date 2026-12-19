@@ -2431,8 +2431,8 @@ pub struct Settings {
     #[serde(default)]
     pub research: Value,
     /// The design reviewer (`hotend_core::settings::ReviewSettings`): `provider` (`null` for
-    /// the designer's own model), `automatic` (`null` until the person says; on unless
-    /// `withdrawn`) and `fix_rounds`, 0 to 5. `withdrawn` and `about` (sentences to show:
+    /// the designer's own model), `automatic` (`null` until set, enabled only
+    /// when `true`), `selective` (default false) and `fix_rounds`, 0 to 5. `withdrawn` and `about` (sentences to show:
     /// the cost of a review, the daily limits) are filled in by the core, and it keeps its own `acknowledged_` fields of earlier builds, whatever is sent here.
     #[serde(default)]
     pub review: Value,
@@ -3069,7 +3069,7 @@ pub enum ShellEvent {
 #[derive(Debug, Serialize, Deserialize, Type)]
 #[serde(tag = "step", rename_all = "snake_case")]
 pub enum CycleStep {
-    /// No cycle started: `failed_checks`, `off`, `no_reviewer` or `no_key`, and the line that
+    /// The review was skipped, for example `not_needed`, `failed_checks`, `off` or `no_key`, with a line that
     /// says so.
     Waiting {
         why: String,

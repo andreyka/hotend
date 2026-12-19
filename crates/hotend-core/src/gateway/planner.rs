@@ -95,6 +95,20 @@ impl Gateway {
             {
                 let _ = writeln!(text, "Axis check {}", quoted_to(&row.message, 300));
             }
+            for row in r
+                .checks
+                .iter()
+                .filter(|c| {
+                    c.id == "contract"
+                        && matches!(
+                            c.data["requirement_kind"].as_str(),
+                            Some("interface" | "d_shaft" | "thread_pair")
+                        )
+                })
+                .take(6)
+            {
+                let _ = writeln!(text, "Interface check {}", quoted_to(&row.message, 360));
+            }
             if i + 1 != trials.len() {
                 text.push_str("Measurement missed. Replanning with a new slider probe.\n");
                 continue;

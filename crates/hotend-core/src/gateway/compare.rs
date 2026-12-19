@@ -24,6 +24,10 @@ fn is_requirement(row: &CheckResult) -> bool {
     row.id == "contract" && row.data["kind"] == "requirement"
 }
 
+fn is_assembly(row: &CheckResult) -> bool {
+    row.id == "fit_pairs" && row.data["kind"] == "assembly"
+}
+
 /// Do not let an alternative win by changing the use or the measurements behind
 /// the same contract IDs. Omit the proposed means (features, proofs and style)
 /// so different constructions can still be compared under a shared brief.
@@ -82,7 +86,22 @@ fn goal(result: &EngineResult) -> Value {
         .map(|c| (c.data["law"].as_str(), c.data["target_sha256"].as_str()))
         .collect::<Vec<_>>();
     laws.sort_unstable();
-    json!([sizes, usage, devices, travel, laws])
+    // Assembly digests exclude the mate name. Bind both participants in
+    // their original roles and count distinct targets on each pair.
+    let mut assembly = result
+        .checks
+        .iter()
+        .filter(|row| is_assembly(row))
+        .map(|row| {
+            (
+                row.data["parts"][0].as_str(),
+                row.data["parts"][1].as_str(),
+                row.data["target_sha256"].as_str(),
+            )
+        })
+        .collect::<Vec<_>>();
+    assembly.sort_unstable();
+    json!({"brief": [sizes, usage, devices, travel, laws], "assembly": assembly})
 }
 
 pub(super) fn assess(result: &EngineResult, conflict: bool) -> Assessment<'_> {
@@ -128,6 +147,12 @@ pub(super) fn assess(result: &EngineResult, conflict: bool) -> Assessment<'_> {
         .any(|c| c.data["met"] != true || c.status == CheckStatus::Skipped)
     {
         Some("unmet or unmeasured contract")
+    } else if result.checks.iter().any(|row| {
+        is_assembly(row)
+            && (row.status != CheckStatus::Pass
+                || row.data["target_sha256"].as_str().is_none_or(str::is_empty))
+    }) {
+        Some("unmet or unmeasured assembly target")
     } else {
         None
     };
@@ -149,6 +174,9 @@ pub(super) fn assess(result: &EngineResult, conflict: bool) -> Assessment<'_> {
 fn preference(a: &Assessment<'_>, b: &Assessment<'_>) -> &'static str {
     if !a.targets.is_empty() && !b.targets.is_empty() && a.targets != b.targets {
         return "No ranking. Contract targets or their sources differ. Use the same requirements.";
+    }
+    if a.goal["assembly"] != b.goal["assembly"] {
+        return "No ranking. Assembly targets or mating parts differ. Compare the same assembly.";
     }
     if a.goal != b.goal && a.excluded.is_none() && b.excluded.is_none() {
         return "No ranking. The use, dimension rules, travel tests or confirmed inputs differ. Compare the same brief.";
@@ -397,6 +425,37 @@ mod tests {
         result.checks[0].data =
             json!({"kind":"requirement","met":true,"target_sha256":"test","provenance":"measured"});
         result
+    }
+
+    #[test]
+    fn compare_keeps_assembly_targets_and_part_roles_but_excludes_inferred_intent() {
+        let mut first = plate();
+        for other in ["plate", "knob"] {
+            let mut mate = first.checks[0].clone();
+            mate.id = "fit_pairs".into();
+            mate.data = json!({"kind":"assembly","parts":["pin",other],"target_sha256":"same"});
+            first.checks.push(mate);
+        }
+        let verdict = |b: &EngineResult| preference(&assess(&first, false), &assess(b, false));
+        let mut next = first.clone();
+        next.checks.swap(1, 2);
+        next.checks[1].data["actual_gap_mm"] = json!(0.3);
+        assert!(verdict(&next).starts_with("Tied"));
+        let mut hint = next.checks[1].clone();
+        hint.data = json!({"kind":"functional_probe","behavior":"drive","met":false});
+        next.checks.push(hint);
+        assert_eq!(goal(&first), goal(&next));
+        next.checks.pop();
+        next.checks[1].data["target_sha256"] = Value::Null;
+        assert!(assess(&next, false).excluded.is_some());
+        assert!(verdict(&next).starts_with("No ranking"));
+        next.checks[1].data["target_sha256"] = json!("weaker");
+        assert!(verdict(&next).starts_with("No ranking"));
+        next.checks[1].data["target_sha256"] = json!("same");
+        next.checks[1].data["parts"] = json!(["knob", "pin"]);
+        assert!(verdict(&next).starts_with("No ranking"));
+        next.checks.pop();
+        assert!(verdict(&next).starts_with("No ranking"));
     }
 
     #[test]

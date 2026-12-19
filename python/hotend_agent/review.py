@@ -47,8 +47,8 @@ from .transport import CoreTransport
 
 log = logging.getLogger("hotend_agent.review")
 
-#: The most characters of the instructions and of the text the core may send.
-MAX_INSTRUCTIONS_CHARS = 8_000
+#: Bound user and design text separately. Core-owned instructions share the
+#: transport and provider request limits without a second character cap.
 MAX_TEXT_CHARS = 25_000
 #: The most pictures, and the most bytes of one.
 MAX_IMAGES = 8
@@ -59,11 +59,11 @@ _REFERENCES = ("Maker reference A", "Maker reference B")
 _NAME = re.compile(r"[A-Za-z][A-Za-z ]{0,23}\Z")
 
 
-def _string(params: dict[str, Any], key: str, limit: int) -> str:
+def _string(params: dict[str, Any], key: str, limit: int | None) -> str:
     value = params.get(key)
     if not isinstance(value, str) or not value.strip():
         raise BadRunParams(f"`{key}` must be a non-empty string")
-    if len(value) > limit:
+    if limit is not None and len(value) > limit:
         raise BadRunParams(f"`{key}` is longer than {limit} characters")
     return value
 
@@ -117,7 +117,7 @@ class ReviewSession:
         if not isinstance(run_id, str) or not run_id:
             raise BadRunParams("`run_id` must be a non-empty string")
         self.run_id = run_id
-        self._instructions = _string(params, "instructions", MAX_INSTRUCTIONS_CHARS)
+        self._instructions = _string(params, "instructions", limit=None)
         self._text = _string(params, "text", MAX_TEXT_CHARS)
         self._images = _images(params.get("images"))
         self._settings = model_settings(params.get("max_output_tokens"))

@@ -189,7 +189,7 @@
     "name": "render_views"
   },
   {
-    "description": "Exact measurements on the current version. Each query has a `kind`: bbox {part?}, volume {part?}, distance {a, b} where a and b are {part}, {part, face}, {part, edge} or {point: [x, y, z]}, or section {plane, offset, part?}. Section offsets are world Z for XY, Y for XZ, X for YZ. holes {part, start?} lists six round bores per page in one part alone, with center, axis, diameter, length and through clearance. Length can span wider cavities. Verify continuous support separately. Use next_start as start for more. Lengths are millimetres.",
+    "description": "Exact measurements on the current version. Each query has a `kind`: bbox {part?}, volume {part?}, distance {a, b} where a and b are {part}, {part, face}, {part, edge} or {point: [x, y, z]}, or section {plane, offset, part?}. Section offsets are world Z for XY, Y for XZ, X for YZ. holes {part, start?} lists six round bores per page in one part alone, with center, axis, diameter, length and through clearance. Length can span wider cavities. Verify continuous support separately. Use next_start as start for more. Use joint_profile {moving, fixed, axis} for wall gaps, engagement and stops on simple straight guides, sockets and coaxial stock. Give two part names and axis x, y or z. Negative gaps mean interference. segment {start, end, part?, expect?} traces a straight line between world XYZ points [x,y,z] through one part or the assembly. Returns ordered intervals from start with part names (empty for air). Optional expect: void or material across the whole segment. Keep endpoints off faces. Test neighbouring paths too: a line has no width. For a round shaft or tool use shaft_clearance {start, end, diameter_mm, radial_gap_mm?, part?}. Tests a flat-ended cylinder in the assembled pose. Blocked means material in the cylinder, tight means only in the added radial gap. Lengths are millimetres.",
     "input_schema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
@@ -204,7 +204,10 @@
                   "volume",
                   "distance",
                   "section",
-                  "holes"
+                  "holes",
+                  "joint_profile",
+                  "segment",
+                  "shaft_clearance"
                 ]
               }
             },
@@ -463,7 +466,7 @@
     "name": "compare_designs"
   },
   {
-    "description": "Read-only. Before complex builds use sizes_only=true, adjust=[] with PARAMS and CONTRACT to check fixed axis dimensions, positions and signed offsets together without CAD. Otherwise select bounded style sliders to solve PARAMS and LAWS. A full script checks actual solids and can retry a missed axis target twice. No version saved. Preserve targets, carry chosen settings into the final script and rebuild.",
+    "description": "Read-only. Before complex builds use sizes_only=true, adjust=[] with PARAMS and CONTRACT to check fixed axis dimensions, positions and signed offsets together without CAD. Otherwise select bounded style sliders to solve PARAMS and LAWS. With a full script, retry a missed axis or mechanical interface on actual solids up to twice. Link each interface to adjustable style params. No LAWS needed for interface checks. No version saved. Preserve targets, carry chosen settings into the final script and rebuild.",
     "input_schema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,

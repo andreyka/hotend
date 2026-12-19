@@ -20,6 +20,7 @@ import json
 import math
 import re
 import sys
+from itertools import pairwise
 from pathlib import Path
 
 import numpy as np
@@ -604,7 +605,7 @@ def test_shelves_and_suspended_ramps_cannot_borrow_the_bed():
     # A smooth, convex ramp in the X direction, extruded along Y.
     edges = [(0., 0.), (0.6, 0.06), (1., 0.25), (1.5, 0.65)]
     facets = []
-    for (x, z), (u, w) in zip(edges, edges[1:]):
+    for (x, z), (u, w) in pairwise(edges):
         facets.extend([[(x, 0., z), (x, 10., z), (u, 0., w)],
                        [(x, 10., z), (u, 10., w), (u, 0., w)]])
     ramp = np.array(facets)

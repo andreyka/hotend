@@ -88,10 +88,14 @@ async def review(llm: Any, **overrides: Any) -> tuple[dict[str, Any], Any]:
         return result, core
 
 
-def test_core_reviewer_prompt_fits_the_real_worker_and_reaches_the_provider():
-    """Use the shipping prompt, not the short stand-in used for transport tests."""
+@pytest.mark.parametrize("extended", [False, True])
+def test_core_reviewer_prompt_reaches_the_provider_intact(extended: bool):
+    """Exercise both the shipping prompt and a longer version through the real worker."""
     prompt = Path(__file__).resolve().parents[3] / "crates/hotend-core/src/review_prompt.txt"
     instructions = prompt.read_text(encoding="utf-8")
+    if extended:
+        instructions += "\n" + "Check the fit. " * 600 + "Check for 0.5 mm clearance."
+        assert len(instructions) > 8_000
     requests = []
 
     def respond(request: dict[str, Any]) -> LlmReply:
@@ -100,7 +104,9 @@ def test_core_reviewer_prompt_fits_the_real_worker_and_reaches_the_provider():
 
     result, _ = asyncio.run(review(respond, instructions=instructions))
     assert result["text"] == ANSWER and len(requests) == 1
-    system = json.loads(requests[0]["body"])["system"]
+    body = json.loads(requests[0]["body"])
+    assert body["max_tokens"] == 8000
+    system = body["system"]
     assert system in (instructions, [{"type": "text", "text": instructions}])
 
 
@@ -320,7 +326,10 @@ def test_cancel_ends_the_review():
 
 @pytest.mark.parametrize("change", [
     {"instructions": ""},
-    {"instructions": "x" * 8001},
+    {"instructions": "  "},
+    {"instructions": None},
+    {"instructions": 42},
+    {"instructions": ["a string in a list"]},
     {"text": None},
     {"text": "x" * (MAX_TEXT_CHARS + 1)},
     {"images": []},

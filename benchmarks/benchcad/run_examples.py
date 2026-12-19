@@ -88,8 +88,8 @@ def check(job, requests, dataset):
             raise ValueError(f"{case}: unexpected meter or token count")
         if (
             not meta["submitted"]
-            or meta["review_calls"] != 1
-            or meta["review_end"] != "nothing_more"
+            or meta["review_calls"] != 0
+            or meta["review_end"] is not None
             or meta["version"] != 1
             or row["tool_calls"] != meta["tool_calls"]
             or not 1 <= meta["attachments"] <= 4
@@ -106,7 +106,7 @@ def check(job, requests, dataset):
     counts = Counter(c["action"] for c in calls)
     if (
         len(calls) != totals["requests"]
-        or counts["review"] != 9
+        or counts["review"] != 0
         or counts["save"] != 9
         or sum(c["images"] for c in calls if c["action"] == "save")
         != totals["attachments"]

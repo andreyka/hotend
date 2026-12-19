@@ -380,11 +380,12 @@ const MAY_FIT: u8 = 2;
 
 /// The kinds of requirement a fit or a given size depends on (`dimension` may be a mounting
 /// pattern).
-const FIT_REQUIREMENTS: [&str; 13] = [
+const FIT_REQUIREMENTS: [&str; 14] = [
     "keepout_box",
     "through_bore",
     "d_shaft",
     "thread_pair",
+    "interface",
     "cylinder_min",
     "fit",
     "reference_fit",
@@ -567,6 +568,16 @@ pub fn build_report_with(
     proven: &BTreeSet<String>,
     dropped: &[String],
 ) -> String {
+    design_report(report, current_before, proven, dropped, None)
+}
+
+pub(super) fn design_report(
+    report: &BuildReport,
+    current_before: Option<u32>,
+    proven: &BTreeSet<String>,
+    dropped: &[String],
+    turn: Option<&crate::modeling::DesignTurn>,
+) -> String {
     let result = &report.result;
     let mut out = String::new();
     let _ = writeln!(out, "status: {}", result.status.as_str());
@@ -574,7 +585,27 @@ pub fn build_report_with(
         Some(version) => {
             let _ = writeln!(out, "version: {} created and now current", version.number);
             // The repair gate trusts only this exact prefix, before all model text.
-            if result.status == EngineStatus::CheckError && result.design_eligible() {
+            if let Some(row) = result.checks.iter().find(|c| {
+                (c.id == "contract"
+                    && c.data["met"] == false
+                    && matches!(
+                        c.data["requirement_kind"].as_str(),
+                        Some("d_shaft" | "thread_pair" | "interface")
+                    ))
+                    || (c.id == "fit_pairs"
+                        && c.data["kind"] == "functional_probe"
+                        && c.data["actionable"] == true)
+            }) {
+                if result.status == EngineStatus::CheckError && result.design_eligible() {
+                    out.push_str("failures: print_only\n");
+                }
+                out.push_str("repair: functional_interface\n");
+                let _ = writeln!(
+                    out,
+                    "Interface evidence: {}",
+                    crate::purpose::quoted_to(&row.message, 420)
+                );
+            } else if result.status == EngineStatus::CheckError && result.design_eligible() {
                 out.push_str("failures: print_only\n");
                 out.push_str("Keep the requested CAD dimensions. Printing is blocked. Address the printer separately without changing the master design.\n");
                 if result.is_split_candidate() {
@@ -648,6 +679,14 @@ pub fn build_report_with(
     // Keep the usual order when everything fits. On large builds, put the
     // failure-first table ahead of parameters and parts before cutting the body.
     let questions = questions(result, out.len() + checks.len(), proven);
+    // Optional guidance never displaces a check, question or the repair prefix.
+    if report.version.is_some()
+        && result.design_eligible()
+        && let Some(hint) = turn.and_then(|turn| turn.dimension_hint(result))
+        && out.len() + checks.len() + questions.len() + hint.len() <= MAX_RESULT_TEXT
+    {
+        checks.push_str(&hint);
+    }
     let total = out.len() + checks.len() + questions.len();
     if total > MAX_RESULT_TEXT {
         out.insert_str(before_params, &checks);
@@ -2191,6 +2230,42 @@ mod tests {
             "(+47) | measured (+1) | web (+1) | standard (+1) | calibrated (+1) | style (+1)\n"
         ));
         assert!(line.len() <= 560 && !line.contains("r123456"));
+    }
+
+    #[test]
+    fn maker_lengths_missing_from_the_script_survive_an_otherwise_passing_report() {
+        use crate::modeling::DesignTurn;
+        let draft = result(json!({"protocol":0,"op":"build","status":"ok","error":null,
+            "parts":[{"name":"leg","volume":120.0,"area":20.0,"mass_estimate_g":null,
+                "bbox":{"min":[0,0,0],"max":[10,6,2]},"solids":1,"faces":6,"is_valid":true,
+                "is_manifold":true,"color":"#ffffff"}],
+            "params":{"height":10.0,"angle":15.0},
+            "param_specs":{
+                "height":{"default":10.0,"label":"Length","unit":"mm","provenance":"measured"},
+                "angle":{"default":15.0,"label":"Angle","unit":"deg","provenance":"measured"}
+            },
+            "checks":[{"id":"contract","status":"pass","severity":"error","message":"ok",
+                       "data":{"kind":"requirement","met":true,"params":["height","angle"],
+                               "requirement_kind":"dimension","value_decimal":"6"}},
+                      {"id":"contract","status":"warn","severity":"error","message":"guess",
+                       "data":{"kind":"requirement","met":true,"requirement_kind":"dimension",
+                               "value_decimal":"2"}}]}));
+        let turn = DesignTurn::for_maker(
+            "A 10 x 6 x 2 mm leg. Clear a 15 mm stop.\n~~~\n80 mm\n~~~\n> 41 mm",
+        );
+        let note = turn.dimension_hint(&draft).unwrap();
+        assert!(note.contains("(mm): 2, 15."), "{note}");
+        for text in [
+            "Build a leg",
+            "10 x 6 mm",
+            "Cancel the 42 mm request.",
+            "`frame 71 mm`",
+        ] {
+            assert!(
+                DesignTurn::for_maker(text).dimension_hint(&draft).is_none(),
+                "{text}"
+            );
+        }
     }
 
     #[test]

@@ -1,4 +1,4 @@
-"""Package a single reviewed Hotend result for BenchCAD's answer.py contract.
+"""Package a single Hotend result for BenchCAD's answer.py contract.
 
 Only fixed Python source goes into the verifier. The model supplies data, never
 code. No case metadata, reference files, scoring, repair, or version selection.

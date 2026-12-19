@@ -217,7 +217,8 @@ OUTSIDE = {
                "fit_pairs"),
     "depth": ((4.0, 60.0), '"min": 30.0, "max": 80.0', '"min": 4.0, "max": 80.0',
               "build:CardError"),
-    "width": ((120.0, 256.0), '"min": 60.0, "max": 200.0', '"min": 60.0, "max": 256.0',
+    # 256 mm still fits diagonally. Exercise a width beyond the rotated envelope.
+    "width": ((120.0, 320.0), '"min": 60.0, "max": 200.0', '"min": 60.0, "max": 320.0',
               "fits_build_volume"),
 }
 
@@ -241,6 +242,8 @@ def test_outside_the_declared_ranges_the_sampler_finds_what_breaks(name, tmp_pat
     low, high = report["passed_ranges"][name]
     assert low <= specs[name]["default"] <= high and not low <= outside <= high
     assert list(report["passed_ranges"]) == [name] and report["clamped"] == [name]
+    if name == "width":
+        assert low <= 256 <= high
     for setting in report["failed_settings"]:
         assert not low <= setting["params"][name] <= high
 

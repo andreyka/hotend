@@ -58,6 +58,7 @@ from sys import float_info
 import numpy as np
 
 from .base import ERROR, FAIL, PASS, SKIPPED, WARN, CheckEnv, CheckResult, round_floats
+from .functional import interface
 from .intersect import boolean_solids as _pocket_solids
 from .mechanical_fit import d_shaft, thread_pair
 
@@ -1126,7 +1127,7 @@ def _no_measure(env: CheckEnv, requirement) -> tuple[bool | None, str, dict]:
 
 
 _MEASURES = {"keepout_box": _keepout_box, "cavity_min": _cavity_min, "cylinder_min": _cylinder_min,
-             "d_shaft": d_shaft, "thread_pair": thread_pair,
+             "d_shaft": d_shaft, "thread_pair": thread_pair, "interface": interface,
              "through_bore": _through_bore, "outer_max": _outer_max, "wall_min": _wall_min,
              "fit": _fit, "dimension": _dimension, "position": _position, "offset": _offset,
              "reference_fit": _reference_fit,
@@ -1234,6 +1235,17 @@ def _hold_row(label: str, met: bool | None, text: str, question: dict | None,
     return WARN, f"{label} is not decided: {text}{ending}{asked}"
 
 
+def target_sha256(requirement) -> str:
+    # Preserve the target separately from its measured outcome. Changing a limit or
+    # which reference it applies to must not silently pass a later correction.
+    target = requirement.model_dump(mode="json", exclude={"note", "provenance"})
+    if requirement.kind == "dimension" and requirement.axis is None:
+        target.pop("axis", None)  # preserve hashes from before axis measurements
+    target["params"] = sorted(target["params"])
+    canonical = json.dumps(target, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(canonical.encode()).hexdigest()
+
+
 def contract(env: CheckEnv) -> list[CheckResult]:
     if not env.options.contract and "contract" not in (env.options.only or ()):
         return []  # not asked for: no result at all, so older callers see no new line
@@ -1251,15 +1263,8 @@ def contract(env: CheckEnv) -> list[CheckResult]:
             crashed = exc
         question = questions.get(requirement.id)
         parts = requirement.parts_named()
-        # Preserve the target separately from its measured outcome. Changing a limit or
-        # which reference it applies to must not silently pass a later correction.
-        target = requirement.model_dump(mode="json", exclude={"note", "provenance"})
-        if requirement.kind == "dimension" and requirement.axis is None:
-            target.pop("axis", None)  # preserve hashes from before axis measurements
-        target["params"] = sorted(target["params"])
-        canonical = json.dumps(target, sort_keys=True, separators=(",", ":"))
         data = round_floats({
-            "target_sha256": hashlib.sha256(canonical.encode()).hexdigest(),
+            "target_sha256": target_sha256(requirement),
             "kind": "requirement", "requirement": requirement.id,
             "requirement_kind": requirement.kind, "provenance": requirement.provenance,
             "params": list(requirement.params), "parts": list(parts), "met": met,
@@ -1271,6 +1276,9 @@ def contract(env: CheckEnv) -> list[CheckResult]:
             **({"reference": requirement.reference}
                if requirement.kind in ("reference_fit", "stability") else {}),
         })
+        if requirement.kind == "interface":
+            # Retain exact targets for independent verification on a fresh STEP import.
+            data["interface_target"] = requirement.model_dump_json()
         label = f"Requirement '{requirement.id}' ({requirement.provenance})"
         hold = data.get("hold") if crashed is None else None
         if hold is not None:

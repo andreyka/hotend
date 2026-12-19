@@ -7,7 +7,8 @@ GUIDES = {
 Place one named solid per part. Cut locally. Give each mating Plane a seat
 origin, common +Z axis and perpendicular X mark. From a fixed face, sum
 signed lengths and gaps. Centre each span [a,b] at (a+b)/2 along its axis.
-Translate the target along its own Z for a standoff.
+Translate the target along its own Z for a standoff. If hotend_fit
+is available, see solve_frames for named chains and cycles.
 
     from build123d import Box, Cylinder, Plane, Pos
 
@@ -114,7 +115,10 @@ Use a positive radial gap and apply it to the flat as well. With shaft radius
 r, require 0 < flat < flat + gap < r to keep a drive shoulder. For a centered
 shaft, free rotation each way is acos(flat/r) - acos((flat+gap)/r) radians.
 Even small clearances can give large play on shallow flats. Measure the void
-with "d_shaft". Check pull-off and torque separately.""",
+with "d_shaft". For a round shaft or insertion tool test the whole finite
+span with measure kind shaft_clearance (world start, end, diameter_mm,
+optional radial_gap_mm). Include shoulders and nearby moving bodies in the
+layout. Check pull-off and torque separately.""",
     "thread": """Sweep one helical ridge from a closed axial section. The lead is
 the advance per turn. Use a positive integer number of starts. Rise and fall
 are axial flank runs on either side of the crest in increasing Z. Their sum

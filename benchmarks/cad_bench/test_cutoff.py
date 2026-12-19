@@ -39,7 +39,6 @@ class CutoffTests(unittest.TestCase):
             ADAPTER="Synthetic instructions",
             MODEL="test-model",
             REVISION="test-revision",
-            ROUNDS=3,
             digest=digest,
             sha=sha,
             evals=SimpleNamespace(
@@ -60,7 +59,7 @@ class CutoffTests(unittest.TestCase):
             "queue": sha(self.queue.read_bytes()),
             "revision": generator.REVISION,
             "model": generator.MODEL,
-            "rounds": generator.ROUNDS,
+            "rounds": 3,
             "adapter": sha(generator.ADAPTER.encode()),
         }
         (self.results / "manifest.json").write_text(json.dumps(manifest))
@@ -118,6 +117,30 @@ class CutoffTests(unittest.TestCase):
         self.assertEqual(scores["easy_score"], 0)
         self.assertAlmostEqual(scores["benchmark_score"], 0.9)
         self.reject(FileExistsError)
+
+    def test_review_off_requires_no_summary_and_preserves_zero_credit(self):
+        path = self.results / "manifest.json"
+        manifest = json.loads(path.read_text())
+        manifest["rounds"] = None
+        path.write_text(json.dumps(manifest))
+        self.stderr.write_text("HOTEND_ANSWER_CUT=1\nHOTEND_REVIEW_JSON={}\n")
+        self.reject()
+        self.stderr.write_text("HOTEND_ANSWER_CUT=1\n")
+        seal(self.queue, self.results, "cube")
+        self.review.assert_not_called()
+        self.assertEqual(self.final.read_bytes(), b"")
+        meta = json.loads(self.metrics.read_text())
+        self.assertEqual(meta["review"], {"end": "off", "rounds": None})
+        self.assertIsNone(meta["usage"]["estimated_usd"])
+
+    def test_cutoff_rejects_invalid_manifest_rounds(self):
+        path = self.results / "manifest.json"
+        manifest = json.loads(path.read_text())
+        for rounds in (-1, 6, True, "0"):
+            with self.subTest(rounds=rounds):
+                manifest["rounds"] = rounds
+                path.write_text(json.dumps(manifest))
+                self.reject()
 
     def test_timeout_preserves_the_active_build_with_partial_counts(self):
         self.sql("""

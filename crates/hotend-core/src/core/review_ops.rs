@@ -53,6 +53,25 @@ enum Waited {
     TimedOut,
 }
 
+impl Inner {
+    /// The CLI can request a review for just this invocation. Never write that
+    /// choice back, or override a saved or historical opt-out.
+    pub(super) fn review_settings(&self) -> Result<Settings, CoreError> {
+        let mut settings = self.modeler.settings()?;
+        if self.review_cycle
+            && self.review_fix_rounds.is_some()
+            && settings.review.automatic.is_none()
+            && !settings.review.withdrawn
+        {
+            settings.review.automatic = Some(true);
+        }
+        if let Some(selective) = self.review_selective {
+            settings.review.selective = selective;
+        }
+        Ok(settings)
+    }
+}
+
 impl Core {
     /// Local vision reviewers use the same keyless loopback route as local designers.
     pub(super) async fn review_key_ready(
@@ -119,7 +138,7 @@ impl Core {
             .ok()
             .flatten()?;
         let settings = self.inner.modeler.settings().ok()?;
-        let (text, refs, sections) = self.saved_review_input(
+        let (mut text, refs, sections) = self.saved_review_input(
             project_id,
             version,
             result,
@@ -127,6 +146,9 @@ impl Core {
             &settings,
             references::Budget::stored(&stored.views),
         )?;
+        if stored.usage["selective"] == true {
+            text = review::selective::input(result, text);
+        }
         review::shown(
             &stored,
             &refs.hash(review::input_hash_at(
@@ -145,7 +167,7 @@ impl Core {
         version: u32,
         previous: &'a [ReviewRecord],
     ) -> Option<&'a ReviewRecord> {
-        let settings = self.inner.modeler.settings().ok()?;
+        let settings = self.inner.review_settings().ok()?;
         let provider = review::reviewer(&settings).filter(|_| settings.review.on())?;
         let detail = self
             .inner
@@ -242,7 +264,7 @@ impl Core {
         run_id: &str,
     ) -> Result<DesignReview, CoreError> {
         let (record, brief) = self
-            .review_version(project_id, version, run_id, &[], None)
+            .review_version(project_id, version, run_id, &[], None, false)
             .await?;
         Ok(DesignReview::of(&record, brief.as_deref()))
     }
@@ -258,6 +280,7 @@ impl Core {
         run_id: &str,
         earlier: &[review::EarlierRound],
         cycle_budget: Option<std::sync::Arc<crate::egress::MessageBudget>>,
+        selective: bool,
     ) -> Result<(ReviewRecord, Option<Box<crate::engine::UseBrief>>), CoreError> {
         let inner = &self.inner;
         if !is_valid_id(run_id)
@@ -268,7 +291,7 @@ impl Core {
                 "a review needs a new run id (a UUID)".to_owned(),
             ));
         }
-        let settings = inner.modeler.settings()?;
+        let settings = inner.review_settings()?;
         let provider = match (review::reviewer(&settings), &settings.provider) {
             (Some(reviewer), _) => reviewer.clone(),
             (None, None) => {
@@ -373,8 +396,11 @@ impl Core {
 
         // Rendering and credential lookup can be slow. Recheck both the
         // destination and photo agreement after the last await before launch.
-        let current = inner.modeler.settings()?;
-        if !current.review.on() || review::reviewer(&current) != Some(&provider) {
+        let current = inner.review_settings()?;
+        if !current.review.on()
+            || review::reviewer(&current) != Some(&provider)
+            || (in_cycle && selective != current.review.selective)
+        {
             return Err(CoreError::InvalidInput(
                 "Review settings changed. Start the review again.".to_owned(),
             ));
@@ -396,6 +422,9 @@ impl Core {
             &samples,
             source.as_deref(),
         );
+        if selective {
+            text = review::selective::input(&result, text);
+        }
         // Earlier rounds belong to the cycle, not to the version's own input.
         let hash = refs.hash(review::input_hash_at(
             &project_id,
@@ -436,7 +465,11 @@ impl Core {
             max_output_tokens: max_tokens.min(grant.max_output_tokens),
             brief: None,
             review: Some(ReviewInput {
-                instructions: REVIEW_PROMPT.to_owned(),
+                instructions: if selective {
+                    review::selective::INSTRUCTIONS.to_owned()
+                } else {
+                    REVIEW_PROMPT.to_owned()
+                },
                 text,
                 images,
                 thinking_level,
@@ -489,12 +522,19 @@ impl Core {
             }
         };
         let brief = result.use_brief.as_deref();
+        let mut places = views.clone();
+        if selective {
+            places.extend(review::selective::labels(&result));
+        }
         let (outcome, read) =
-            review::outcome_of(&answer, brief, &views, review::earlier_count(earlier));
+            review::outcome_of(&answer, brief, &places, review::earlier_count(earlier));
         let mut usage = match &answer.usage {
             Value::Object(map) => Value::Object(map.clone()),
             _ => json!({}),
         };
+        if selective {
+            usage["selective"] = json!(true);
+        }
         usage["llm_requests"] = json!(totals.requests);
         usage["refused_requests"] = json!(totals.refused);
         budget.audit(&mut usage);

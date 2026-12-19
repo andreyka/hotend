@@ -6,6 +6,8 @@ export interface Reviewer {
   /** The reviewer's own provider and model; null follows a compatible designer. */
   provider: ProviderSettings | null;
   on: boolean;
+  /** Restrict review to flagged designs. This preference alone never enables review. */
+  selective: boolean;
   /** Off because the person turned design reviews off before this setting existed. */
   withdrawn: boolean;
   fixRounds: number;
@@ -27,7 +29,8 @@ export function reviewerOf(settings: Settings): Reviewer {
   const withdrawn = said === null && review.withdrawn === true;
   return {
     provider: (review.provider ?? null) as unknown as ProviderSettings | null,
-    on: said ?? !withdrawn,
+    on: said === true,
+    selective: review.selective === true,
     withdrawn,
     fixRounds: typeof review.fix_rounds === "number" ? review.fix_rounds : 3,
     about: Array.isArray(review.about) ? review.about.filter((line) => typeof line === "string") : [],
@@ -52,6 +55,11 @@ export function withReviewer(settings: Settings, provider: ProviderSettings | nu
 /** The stored reviewer settings with another number of rounds. */
 export function withRounds(settings: Settings, rounds: number): Value {
   return { ...fields(settings), fix_rounds: Math.min(MAX_ROUNDS, Math.max(0, Math.round(rounds))) };
+}
+
+/** Remember the scope without changing the maker's decision to opt in. */
+export function withReviewScope(settings: Settings, selective: boolean): Value {
+  return { ...fields(settings), selective };
 }
 
 /** The stored reviewer settings with reviews turned on or off. */

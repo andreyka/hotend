@@ -51,6 +51,7 @@ pub(super) struct ActiveCycle {
 
 /// A cycle that is listed and can start.
 pub(super) struct NewCycle {
+    selective: Option<&'static str>,
     scope: super::MessageScope,
     id: String,
     project_id: String,
@@ -179,13 +180,19 @@ impl Inner {
         if before.is_some_and(|before| version.number <= before) {
             return None;
         }
-        let settings = self.modeler.settings().ok()?;
+        let settings = self.review_settings().ok()?;
         let detail = self
             .modeler
             .version_detail(project_id, version.number)
             .ok()?;
+        let selective = settings.review.selective && settings.review.on();
+        let reason = selective
+            .then(|| review::selective::reason(&detail.result, scope.visual))
+            .flatten();
         let waits = if !settings.review.on() {
             Some(Waits::Off)
+        } else if selective && reason.is_none() && detail.result.design_eligible() {
+            Some(Waits::NotNeeded)
         } else if review::reviewer(&settings).is_none() {
             Some(Waits::NoReviewer)
         } else if !detail.result.design_eligible() {
@@ -211,6 +218,7 @@ impl Inner {
             },
         );
         Some(Ok(NewCycle {
+            selective: reason,
             scope,
             id,
             project_id: project_id.to_owned(),
@@ -359,7 +367,11 @@ impl Core {
             inner.cycle_step(&new.project_id, &new.chat_id, &new.id, step.clone());
             return step;
         }
-        self.cycle_audit(&new, "started", json!({"version": new.version}));
+        self.cycle_audit(
+            &new,
+            "started",
+            json!({"version": new.version, "selective_reason":new.selective}),
+        );
         self.announce(&new);
         let mut state = State {
             version: new.version,
@@ -401,6 +413,10 @@ impl Core {
         let evidence = if summary.to == state.reviewed {
             summary.open = lines;
             reviewed.as_ref().map(|detail| &detail.result)
+        } else if matches!(end, End::VerifiedCorrection) && summary.to == state.version {
+            // Only the selected discrepancy has been independently resolved.
+            summary.open = lines;
+            Some(&state.baseline)
         } else {
             summary.answered = lines;
             if matches!(end, End::Changed) || self.touched(&new) {
@@ -414,6 +430,9 @@ impl Core {
             }
         };
         if let Some(result) = evidence {
+            if new.selective.is_some() {
+                summary.open.extend(review::selective::unresolved(result));
+            }
             summary.open.extend(
                 review::evidence_limits(result)
                     .into_iter()
@@ -501,7 +520,11 @@ impl Core {
             Ok(settings) => inner
                 .review_fix_rounds
                 .unwrap_or(settings.review.fix_rounds)
-                .min(crate::settings::MAX_FIX_ROUNDS),
+                .min(if new.selective.is_some() {
+                    1
+                } else {
+                    crate::settings::MAX_FIX_ROUNDS
+                }),
             Err(_) => 0,
         };
         // Only successful reviews that triggered a correction, at most MAX_FIX_ROUNDS.
@@ -537,7 +560,7 @@ impl Core {
                 () = stopped(&mut new.stop) => return End::Stopped,
                 () = tokio::time::sleep_until(deadline) => return End::TimeLimit,
                 reviewed = self.review_version(
-                    &new.project_id, state.version, &run, &state.earlier, Some(new.scope.budget.clone()),
+                    &new.project_id, state.version, &run, &state.earlier, Some(new.scope.budget.clone()), new.selective.is_some(),
                 ) => reviewed,
             };
             let (record, brief) = match reviewed {
@@ -572,6 +595,20 @@ impl Core {
                 return End::RoundLimit(rounds);
             }
 
+            // A reviewer's prose cannot turn a guess into a defect. Allow only
+            // a local repair of a specific failed measurement on this version.
+            let selected = if new.selective.is_some() {
+                let Some((target, index)) =
+                    review::selective::select(state.version, &state.baseline, &fix)
+                else {
+                    return End::Advisory;
+                };
+                new.scope.target = Some(target);
+                Some(index)
+            } else {
+                None
+            };
+
             // ---- the designer answers -----------------------------------------------------
             if let Some(end) = self.changed(new, state) {
                 return end;
@@ -584,9 +621,29 @@ impl Core {
             if let Err(why) = cycle::fix_ceiling(&started, now) {
                 return End::DayLimit(why);
             }
-            let message = cycle::fix_message(state.version, &fix, brief.as_deref());
+            // The person may have turned reviews off or switched to a
+            // report-only workflow while the model was thinking.
+            if !inner.review_settings().is_ok_and(|s| {
+                s.review.on()
+                    && s.review.selective == new.selective.is_some()
+                    && inner.review_fix_rounds.unwrap_or(s.review.fix_rounds) >= round
+            }) {
+                return End::ReportOnly;
+            }
+            let allowed = selected.map_or(fix.as_slice(), |i| std::slice::from_ref(&fix[i]));
+            let mut message = cycle::fix_message(state.version, allowed, brief.as_deref());
+            if let Some(target) = new.scope.target {
+                message.push_str(&target.instruction(&state.baseline));
+            }
             let fixed = self
-                .fix(new, state, &message, (round, rounds), fix.len(), deadline)
+                .fix(
+                    new,
+                    state,
+                    &message,
+                    (round, rounds),
+                    allowed.len(),
+                    deadline,
+                )
                 .await;
             let current = match inner.modeler.current_version(&new.project_id, &new.chat_id) {
                 Ok(version) => version.number,
@@ -632,11 +689,23 @@ impl Core {
             };
             state.summary.fixes += 1;
             if current == state.version {
-                return End::Explained;
+                return if selected.is_some() {
+                    End::Unchanged
+                } else {
+                    End::Explained
+                };
             }
             let before = state.version;
             if let Some(end) = self.keep_or_drop(new, state, current, deadline).await {
                 return end;
+            }
+            if let Some(index) = selected {
+                let resolved = state.open.remove(index);
+                state
+                    .summary
+                    .answered
+                    .push(review::finding_line(&resolved, brief.as_deref()));
+                return End::VerifiedCorrection;
             }
             previous.push(record);
             if let Some(old) = self.repeated_review(&new.project_id, current, &previous) {
@@ -733,7 +802,20 @@ impl Core {
                 };
                 candidate.checks.extend(files);
             }
-            if let Some(problem) = cycle::regression(&state.baseline, &candidate) {
+            let problem = cycle::regression(&state.baseline, &candidate).or_else(|| {
+                new.scope
+                    .target
+                    .filter(|t| {
+                        t.version != state.version || !t.improved(&state.baseline, &candidate)
+                    })
+                    .map(|_| {
+                        (
+                            "review".into(),
+                            "The selected check did not improve.".into(),
+                        )
+                    })
+            });
+            if let Some(problem) = problem {
                 if number == current {
                     reason = problem;
                 }

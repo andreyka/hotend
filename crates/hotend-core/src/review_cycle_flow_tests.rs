@@ -28,6 +28,9 @@ use crate::testutil::sandboxed_python;
 #[path = "review_cycle_paid_tests.rs"]
 mod paid;
 
+#[path = "review_selective_flow_tests.rs"]
+mod selective;
+
 /// A plate of round numbers; `HEIGHT` is replaced.
 const PLATE: &str = r#"
 from build123d import *
@@ -139,6 +142,14 @@ struct Fixture {
 }
 
 async fn fixture(test: &str, change: impl FnOnce(&mut Settings)) -> Option<Fixture> {
+    fixture_with_review_limit(test, None, change).await
+}
+
+async fn fixture_with_review_limit(
+    test: &str,
+    review_fix_rounds: Option<u32>,
+    change: impl FnOnce(&mut Settings),
+) -> Option<Fixture> {
     let runtime = sandboxed_python(test).await?;
     let tmp = tempfile::tempdir().unwrap();
     let secrets = Arc::new(MemorySecretStore::default());
@@ -155,6 +166,7 @@ async fn fixture(test: &str, change: impl FnOnce(&mut Settings)) -> Option<Fixtu
         runtime: Some(runtime),
         agent_limits: AgentLimits::default(),
         review_cycle: true,
+        review_fix_rounds,
         ..CoreConfig::default()
     };
     let core = Core::open_with_upstream_for_tests(config, secrets, &upstream.origin)
@@ -167,6 +179,7 @@ async fn fixture(test: &str, change: impl FnOnce(&mut Settings)) -> Option<Fixtu
         }),
         ..Settings::default()
     };
+    settings.review.automatic = Some(true);
     change(&mut settings);
     core.settings_set(settings).await.unwrap();
     let project = core.project_create("plate").await.unwrap().id;
@@ -842,9 +855,40 @@ async fn a_turn_budget_is_not_an_explanation() {
 }
 
 #[tokio::test]
+async fn explicit_cli_review_is_scoped_and_respects_opt_out() {
+    let Some(mut fx) = fixture_with_review_limit("explicit_cli_review", Some(0), |settings| {
+        settings.review.automatic = None;
+    })
+    .await
+    else {
+        return;
+    };
+
+    designs(&fx.upstream, "toolu_1", &plate("4"), "A plate.");
+    reviews(&fx.upstream, &[]);
+    fx.maker_says("a plate").await;
+    assert_eq!(fx.end().await.reviews, 1);
+    let settings = fx.core.settings_get().await.unwrap();
+    assert_eq!(settings.review.automatic, None);
+    assert!(!settings.review.on());
+
+    fx.core.reviews_off().await.unwrap();
+    designs(&fx.upstream, "toolu_2", &plate("5"), "5 mm.");
+    let run = fx.maker_says("5 mm").await;
+    assert!(matches!(
+        run.review_result().await.unwrap(),
+        Some(Step::Waiting {
+            why: Waits::Off,
+            ..
+        })
+    ));
+    assert_eq!(fx.requests().len(), 5);
+}
+
+#[tokio::test]
 async fn no_cycle_starts_where_none_can_help() {
     let Some(mut fx) = fixture("no_cycle_starts_where_none_can_help", |settings| {
-        settings.review.automatic = Some(false);
+        settings.review.automatic = None;
     })
     .await
     else {
@@ -863,7 +907,7 @@ async fn no_cycle_starts_where_none_can_help() {
     assert_eq!(why(run.review_result().await.unwrap().unwrap()), Waits::Off);
     // A reviewer whose key is missing.
     let mut settings = fx.core.settings_get().await.unwrap();
-    settings.review.automatic = None;
+    settings.review.automatic = Some(true);
     settings.review.provider = Some(ProviderSettings {
         kind: ProviderKind::Openai,
         model: "gpt-x".to_owned(),
@@ -1440,6 +1484,62 @@ async fn a_doubt_answered_and_not_looked_at_again_is_told_apart() {
 /// Exercise the real agent process and the Rust gateway with prerecorded responses.
 /// A maker lock is checked before the first version, survives a new message, and
 /// accepts a specific correction. Neither a bad preview nor a failed edit is saved.
+#[tokio::test]
+async fn an_omitted_drive_check_gets_one_designer_repair_with_review_off() {
+    let Some(fx) = fixture("omitted_drive_check", |s| s.review.automatic = Some(false)).await
+    else {
+        return;
+    };
+    // No CONTRACT or motion declaration, and no dimensions from the maker.
+    // Only the assembled shapes can distinguish these two versions.
+    let loose = crate::purpose::with_test_use(
+        r#"
+from build123d import Box, Cylinder, Pos
+PARAMS = {}
+def build(p, ctx):
+    pin = Cylinder(4, 16) - Pos(9,0,0)*Box(12,24,26)
+    bore = Cylinder(4.1, 12)
+    return {"pin":pin, "knob":Cylinder(10, 8) - bore}
+"#,
+    );
+    let keyed = loose.replace(
+        "bore = Cylinder(4.1, 12)",
+        "bore = Cylinder(4.1, 12) - Pos(9.1,0,0)*Box(12,24,26)",
+    );
+    designs(
+        &fx.upstream,
+        "toolu_first",
+        &loose,
+        "The parts are aligned.",
+    );
+    designs(
+        &fx.upstream,
+        "toolu_second",
+        &keyed,
+        "I keyed the mating face.",
+    );
+    fx.maker_says("Make a knob that turns the shaft.").await;
+    assert_eq!(fx.current(), 2);
+    let requests = fx.requests();
+    assert_eq!(requests.len(), 4);
+    assert!(
+        requests[2]
+            .to_string()
+            .contains("repair only the mating feature")
+    );
+    for (n, met) in [(1, false), (2, true)] {
+        let v = fx.core.version_get(&fx.project, n).await.unwrap();
+        let probe = v
+            .result
+            .checks
+            .iter()
+            .find(|c| c.id == "fit_pairs" && c.data["kind"] == "functional_probe")
+            .unwrap();
+        assert_eq!(probe.data["met"], met);
+        assert_eq!(probe.data["actionable"], !met);
+    }
+}
+
 #[tokio::test]
 async fn maker_dimensions_survive_new_messages_and_failed_drafts() {
     let Some(fx) = fixture(

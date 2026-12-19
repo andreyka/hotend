@@ -43,7 +43,7 @@ review. Missing versions or STEP files yield `null`. Report regressions and gaps
 
 ### Optional reviewer
 
-Use `--review-rounds 3` for desktop defaults. The CLI evaluation defaults to off.
+Desktop and CLI evaluations default to review off. Pass `--review-rounds 3` to opt in.
 Use 0 for report only or 1 through 5 for bounded fixes. Review may send more project
 data and images to the provider, cost extra and add up to 45 minutes per message.
 

@@ -474,6 +474,172 @@ fn socket_evidence(measures: &mut Vec<String>, d: &Value, result: &EngineResult)
     }
 }
 
+fn pair(result: &EngineResult, parts: &Value) -> Option<String> {
+    let [a, b] = parts.as_array()?.as_slice() else {
+        return None;
+    };
+    let (a, b) = (a.as_str()?, b.as_str()?);
+    (a != b
+        && [a, b].iter().all(|name| {
+            crate::util::is_model_name(name) && result.parts.iter().any(|p| p.name == *name)
+        }))
+    .then(|| format!("{a} relative to {b}"))
+}
+
+/// A measured bound comes from a locked follower, independently of a
+/// successful synchronized path or consistent contact simulation.
+fn shaft_summary(data: &Value) -> Option<String> {
+    if data["method"] != "locked_shaft_v1" {
+        return None;
+    }
+    let limit = data["max_play_deg"]
+        .as_f64()
+        .filter(|x| *x > 0.0 && *x <= 180.0)?;
+    let limit_text = compact(limit);
+    Some(match data["status"].as_str()? {
+        "blocked" => {
+            let bounds = &data["play_upper_by_direction_deg"];
+            let angle = |side: &str| bounds[side].as_f64().filter(|x| *x > 0.0 && *x <= limit);
+            format!(
+                "locked-follower interference at -{} and +{} degrees bounds angular play",
+                compact(angle("negative")?),
+                compact(angle("positive")?)
+            )
+        }
+        "free_at_samples" => format!("no interference at samples through +/-{limit_text} degrees"),
+        "one_sided" => format!("only one side blocked at samples through +/-{limit_text} degrees"),
+        "separated" => "axially separated, check external coupling".into(),
+        "clash" => "initial overlap".into(),
+        "inconclusive" => "shaft engagement unresolved".into(),
+        _ => return None,
+    })
+}
+
+fn interface_line(result: &EngineResult, row: &CheckResult) -> Option<String> {
+    let data = &row.data;
+    let names = pair(result, &data["parts"])?;
+    let behavior = match data["behavior"].as_str()? {
+        name @ ("drive" | "free_rotation" | "slide" | "seat" | "retention") => name,
+        _ => return None,
+    };
+    let (source, d) = if row.id == "fit_pairs" {
+        ("advisory", &data["measurement"])
+    } else {
+        ("interface", data)
+    };
+    let outcome = match data["met"].as_bool() {
+        Some(true) => "met",
+        Some(false) => "unmet",
+        None => "unverified",
+    };
+    let mut line = format!("- {source} {behavior} ({outcome}), {names}");
+    if let Some(axis @ ("x" | "y" | "z")) = d["axis"].as_str() {
+        line.push_str(&format!(", axis={axis}"));
+    }
+    for key in [
+        "max_play_deg",
+        "min_engagement_mm",
+        "engagement_mm",
+        "first_contact_deg",
+        "swept_min_gap_mm",
+        "travel_mm",
+        "samples",
+        "smallest_gap_mm",
+        "largest_gap_mm",
+        "gap_mm",
+        "actual_gap_mm",
+        "tolerance_mm",
+        "overlap_mm3",
+        "min_gap_mm",
+        "max_gap_mm",
+    ] {
+        if (key == "tolerance_mm" && behavior != "seat")
+            || (matches!(key, "min_gap_mm" | "max_gap_mm")
+                && !matches!(behavior, "free_rotation" | "slide"))
+        {
+            continue;
+        }
+        if let Some(n) = d[key].as_f64() {
+            line.push_str(&format!(", {key}={}", compact(n)));
+        }
+    }
+    for name in [
+        "radial_gap",
+        "side_gap",
+        "engagement",
+        "axial_play",
+        "shoulder_overlap",
+        "floor",
+        "seat_depth",
+        "flush",
+    ] {
+        let interval = |v: &Value| {
+            let [min, max] = v.as_array()?.as_slice() else {
+                return None;
+            };
+            let (lo, hi) = (min.as_f64()?, max.as_f64()?);
+            (lo <= hi).then(|| format!("{} to {}", compact(lo), compact(hi)))
+        };
+        let target = interval(&d["profile_targets_mm"][name]);
+        if let Some(measured) = interval(&d["profile_mm"][name]) {
+            line.push_str(&format!(", {name} {measured} mm"));
+        } else if target.is_some() {
+            line.push_str(&format!(", {name} unknown"));
+        } else {
+            continue;
+        }
+        if let Some(bounds) = target {
+            line.push_str(&format!(" (target {bounds} mm)"));
+        }
+    }
+    if let Some(sweep @ ("clear" | "blocked" | "unresolved")) = d["sweep"].as_str() {
+        line.push_str(&format!(", linear sweep {sweep}"));
+    }
+    if let (Some(axis @ ("x" | "y" | "z")), Some(low), Some(high)) = (
+        d["side_axis"].as_str(),
+        d["min_side_play_mm"].as_f64(),
+        d["max_side_play_mm"].as_f64(),
+    ) {
+        line.push_str(&format!(
+            ", {axis} side play target {}–{} mm",
+            compact(low),
+            compact(high)
+        ));
+        if let Some(rows) = d["side_tests"].as_array() {
+            let stops = rows.iter().filter(|r| r["stop_witnessed"] == true).count();
+            line.push_str(&format!(", {stops}/{} stops witnessed", rows.len()));
+            if let Some(miss) = rows
+                .iter()
+                .find(|r| r["minimum_clear"] == false || r["stop_witnessed"] == false)
+                && let (Some(station), Some(sign)) =
+                    (miss["station_mm"].as_f64(), miss["sign"].as_i64())
+            {
+                let side = if sign < 0 { "-" } else { "+" };
+                let why = if miss["minimum_clear"] == false {
+                    "too tight"
+                } else {
+                    "too loose"
+                };
+                line.push_str(&format!(", {side}{axis} {why} at {} mm", compact(station)));
+            }
+        }
+    }
+    if let Some(n) = d["first_obstruction"].as_f64() {
+        let unit = if behavior == "free_rotation" {
+            "deg"
+        } else {
+            "mm"
+        };
+        line.push_str(&format!(", obstruction at {} {unit}", compact(n)));
+    }
+    if behavior == "drive"
+        && let Some(probe) = shaft_summary(&d["engagement"])
+    {
+        line.push_str(&format!(", {probe}"));
+    }
+    Some(line)
+}
+
 /// Successful checks normally collapse to a count. Keep the measured geometry
 /// for mating features, regardless of verdict, without quoting script messages.
 pub(super) fn mechanical_text(out: &mut String, result: &EngineResult) {
@@ -481,11 +647,34 @@ pub(super) fn mechanical_text(out: &mut String, result: &EngineResult) {
     let mut checks: Vec<_> = result
         .checks
         .iter()
-        .filter(|c| c.id == "contract")
+        .filter(|c| {
+            matches!(c.id.as_str(), "contract" | "motion")
+                || (c.id == "fit_pairs" && c.data["kind"] == "functional_probe")
+        })
         .collect();
     checks.sort_by_key(|row| priority(row.status));
     for row in checks {
         let d = &row.data;
+        if row.id == "motion" {
+            for link in d["links"].as_array().into_iter().flatten().take(7) {
+                if link["kind"] == "shaft"
+                    && let Some(names) = pair(result, &link["parts"])
+                    && let Some(probe) = shaft_summary(&link["engagement"])
+                {
+                    rows.push_str(&format!(
+                        "- Shaft {names}, {probe}. Rigid coupling assumed.\n"
+                    ));
+                }
+            }
+            continue;
+        }
+        if row.id == "fit_pairs" || d["requirement_kind"] == "interface" {
+            if let Some(line) = interface_line(result, row) {
+                rows.push_str(&line);
+                rows.push('\n');
+            }
+            continue;
+        }
         let Some(kind @ ("d_shaft" | "thread_pair")) = d["requirement_kind"].as_str() else {
             continue;
         };
@@ -553,4 +742,55 @@ pub(super) fn mechanical_text(out: &mut String, result: &EngineResult) {
         out.push_str("Sampled mechanical checks. Compare gaps, play, engagement and travel to the requested fit. Sampling cannot establish continuous motion, torque capacity or printed fit.\n");
         out.push_str(&bounded_lines(rows, 950));
     }
+}
+
+#[cfg(test)]
+#[test]
+fn reviewer_distinguishes_observed_shaft_limits_from_inferred_interface_checks()
+-> Result<(), serde_json::Error> {
+    let mut result: EngineResult = serde_json::from_str(include_str!(
+        "../../tests/fixtures/engine_result_example.json"
+    ))?;
+    result.parts[0].name = "pin".into();
+    let mut gear = result.parts[0].clone();
+    gear.name = "gear".into();
+    result.parts.push(gear);
+    let mut row = result.checks[0].clone();
+    row.message = "PRIVATE".into();
+    row.id = "motion".into();
+    let proof = json!({"method":"locked_shaft_v1","status":"blocked","reason":"PRIVATE",
+        "max_play_deg":5, "play_upper_by_direction_deg":{"negative":2,"positive":3}});
+    row.data = json!({"links":[{"kind":"shaft","parts":["pin","gear"],"engagement":proof}]});
+    result.checks = vec![row.clone()];
+    row.id = "contract".into();
+    row.data = json!({"kind":"requirement","requirement_kind":"interface","behavior":"slide",
+        "parts":["pin","gear"],"met":true,"travel_mm":8,"smallest_gap_mm":0.2,"note":"PRIVATE",
+        "profile_mm":{"side_gap":[0.18,0.25],"floor":[3,1],"PRIVATE":[1,2]},
+        "profile_targets_mm":{"side_gap":[0.15,0.3],"PRIVATE":[3,4]}});
+    result.checks.push(row.clone());
+    row.id = "fit_pairs".into();
+    row.data = json!({"kind":"functional_probe","behavior":"free_rotation","parts":["pin","gear"],
+        "met":false,"measurement":{"first_obstruction":22.5,"axis":"PRIVATE"}});
+    result.checks.push(row);
+    let mut out = String::new();
+    mechanical_text(&mut out, &result);
+    assert!(out.contains("pin relative to gear"));
+    assert!(out.contains("-2 and +3 degrees"));
+    assert!(out.contains("Rigid coupling assumed"));
+    assert!(
+        out.contains("side_gap 0.18 to 0.25 mm (target 0.15 to 0.3 mm)"),
+        "{out}"
+    );
+    assert!(!out.contains("floor 3"));
+    assert!(out.contains("interface slide (met)") && out.contains("smallest_gap_mm=0.2"));
+    assert!(out.contains("advisory free_rotation (unmet)") && out.contains("22.5 deg"));
+    assert!(!out.contains("PRIVATE"));
+    result.checks[0].data["links"][0]["engagement"]["play_upper_by_direction_deg"]["positive"] =
+        json!(6);
+    result.checks[1].data["parts"][0] = json!("unknown");
+    result.checks[2].data["behavior"] = json!("PRIVATE");
+    out.clear();
+    mechanical_text(&mut out, &result);
+    assert!(out.is_empty());
+    Ok(())
 }

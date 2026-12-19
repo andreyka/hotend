@@ -25,7 +25,7 @@ import {
   type SlicerInstallation,
 } from "@/lib/core";
 import { cn } from "@/lib/utils";
-import { MAX_ROUNDS, reviewerOf, reviewReceiver, withReviewer, withReviews, withRounds } from "@/host/reviewer";
+import { MAX_ROUNDS, reviewerOf, reviewReceiver, withReviewer, withReviews, withReviewScope, withRounds } from "@/host/reviewer";
 import { AmsList, LinkedAms } from "@/hotend/Ams";
 import { ApiErrorCard, ErrorCard, PathText, SimTag, StatusIcon } from "@/hotend/bits";
 import { useHotend } from "@/hotend/context";
@@ -220,7 +220,11 @@ export function DesignReviews() {
   const refresh = useHost((state) => state.refresh);
   if (settings === null) return null;
   const review = reviewerOf(settings);
-  const { on, withdrawn, provider, fixRounds, about } = review;
+  const { on, selective, withdrawn, provider, fixRounds, about } = review;
+  const enabledText = selective ? H.reviews.selectiveOn : H.reviews.on;
+  const roundsText = selective
+    ? fixRounds === 0 ? H.reviews.selectiveReport : H.reviews.selectiveRepair
+    : fixRounds === 0 ? H.reviews.roundsNone : H.reviews.roundsNote(fixRounds);
   const designer = settings.provider;
   const own = draft ?? provider;
   // Disclose the saved destination, even while a different model is being typed.
@@ -242,8 +246,42 @@ export function DesignReviews() {
     <div className={cn(CARD, "mt-6 space-y-3")} data-testid="design-reviews">
       <p className="t-ui-strong">{H.reviews.title}</p>
       <p className="t-ui max-w-[68ch] text-app-text-2" data-testid="design-reviews-state">
-        {on ? (receiver ? H.reviews.on : H.reviews.waiting) : withdrawn ? H.reviews.withdrawn : H.reviews.off}
+        {on ? (receiver ? enabledText : H.reviews.waiting) : withdrawn ? H.reviews.withdrawn : H.reviews.off}
       </p>
+      <Row label={H.reviews.scope}>
+        <Segmented<"every" | "selective">
+          label={H.reviews.scope}
+          value={selective ? "selective" : "every"}
+          onChange={(scope) => {
+            if (busy || (scope === "selective") === selective) return;
+            setBusy(true);
+            void change((stored) => ({ review: withReviewScope(stored, scope === "selective") })).finally(() => setBusy(false));
+          }}
+          segments={[
+            { value: "every", label: H.reviews.every },
+            { value: "selective", label: H.reviews.selective },
+          ]}
+        />
+      </Row>
+      {selective ? <p className="t-caption max-w-[68ch] text-app-text-2">{H.reviews.selectiveNote}</p> : null}
+      {selective ? (
+        <Row label={H.reviews.selectiveFixes}>
+          <Segmented<"report" | "repair">
+            label={H.reviews.selectiveFixes}
+            value={fixRounds === 0 ? "report" : "repair"}
+            onChange={(action) => {
+              if (busy || (action === "report") === (fixRounds === 0)) return;
+              setBusy(true);
+              void change((stored) => ({ review: withRounds(stored, action === "report" ? 0 : 1) })).finally(() => setBusy(false));
+            }}
+            segments={[
+              { value: "report", label: H.reviews.reportOnly },
+              { value: "repair", label: H.reviews.allowRepair },
+            ]}
+          />
+        </Row>
+      ) : null}
+      {!on ? <p className="t-caption max-w-[68ch] text-app-text-2">{H.reviews.beforeOptIn}</p> : null}
       <Button
         variant="outline"
         size="sm"
@@ -292,21 +330,23 @@ export function DesignReviews() {
               {receiver.kind === "ollama" ? H.reviews.localReceives : H.reviews.receives(H.providers[receiver.kind])}
             </p>
           ) : null}
-          <Row label={H.reviews.rounds}>
-            <NumberField
-              label={H.reviews.rounds}
-              stepper
-              min={0}
-              max={MAX_ROUNDS}
-              step={1}
-              value={fixRounds}
-              onValueCommitted={(rounds) => {
-                if (rounds !== null && rounds !== fixRounds) void change((stored) => ({ review: withRounds(stored, rounds) }));
-              }}
-            />
-          </Row>
+          {!selective ? (
+            <Row label={H.reviews.rounds}>
+              <NumberField
+                label={H.reviews.rounds}
+                stepper
+                min={0}
+                max={MAX_ROUNDS}
+                step={1}
+                value={fixRounds}
+                onValueCommitted={(rounds) => {
+                  if (rounds !== null && rounds !== fixRounds) void change((stored) => ({ review: withRounds(stored, rounds) }));
+                }}
+              />
+            </Row>
+          ) : null}
           <div className="t-caption max-w-[68ch] space-y-1 text-app-text-2" data-testid="reviewer-about">
-            <p>{fixRounds === 0 ? H.reviews.roundsNone : H.reviews.roundsNote(fixRounds)}</p>
+            <p>{roundsText}</p>
             {receiver && receiver.kind !== "ollama" ? <p>{H.reviews.spends}</p> : null}
             {receiver?.kind === "ollama" && designer && designer.kind !== "ollama" && fixRounds > 0 ? (
               <p>{H.reviews.designerCost(H.providers[designer.kind])}</p>

@@ -18,6 +18,20 @@ _SAVED_CHECK = re.compile(_SAVED_CHECK_HEADER + r"(?:\n|$)")
 _PRINT_ONLY = re.compile(_SAVED_CHECK_HEADER + r"\nfailures: print_only(?:\n|$)")
 
 
+_INTERFACE_HEADER = re.compile(
+    r"status: (?:ok|check_error)\nversion: [0-9]{1,10} created and now current\n"
+    r"(?:failures: print_only\n)?repair: functional_interface(?:\n|$)"
+)
+_INTERFACE = (
+    "The built interface missed a functional check. Read the interface evidence. "
+    "For an actual mismatch repair only the mating feature. Use plan_design on a linked "
+    "bounded style slider or compare_designs for two alternatives before replacing the "
+    "current design. Keep all working checks, inputs, roles, travel and tolerances. "
+    "An inferred fit is advisory. If external hardware or intended freedom explains it, "
+    "report that limit and make no change."
+)
+
+
 def print_blocked(text: str) -> bool:
     """A saved model with only printer failures can still be inspected."""
     return _PRINT_ONLY.match(text) is not None
@@ -267,8 +281,8 @@ class RepairGate:
         printer_only = ok and print_blocked(text)
         if self._built or (ok and _SAVED_CHECK.match(text)):
             self.print_blocked = printer_only
-        # Superseded by a newer write. Infrastructure and argument errors must not
-        # schedule a retry, and neither can warnings or an exploratory sweep.
+        # Infrastructure errors and ordinary warnings cannot schedule a retry.
+        # Only a trusted, leading interface marker can flag an advisory mismatch.
         if self._built:
             self.failure = None
             # Only the gateway's second line names the accepted version.
@@ -304,6 +318,9 @@ class RepairGate:
         # fingerprints across a changed base. A rejected edit saves nothing.
         if self._built or text.partition("\n")[2].startswith("version: "):
             self._failed.clear()
+        if ok and _INTERFACE_HEADER.match(text):
+            self.failure = _INTERFACE
+            self.checked_version = None
         diagnosis = None
         if self.failure:
             self._failed[_key(name, args)] = self.failure
@@ -352,4 +369,7 @@ class RepairGate:
         self._active = True
         sizes = ("Use labeled estimates for missing sizes." if self.allow_estimates
                  else "Do not estimate missing sizes. Respect any request to ask first.")
+        if self.failure == _INTERFACE:
+            return (_INTERFACE + " " + sizes + " Rebuild at most once. Do not start a print. "
+                    "Report any remaining uncertainty.")
         return self.failure + _FOLLOW_UP.format(sizes=sizes)

@@ -247,10 +247,21 @@ export const H = {
     stopListening: "Stop listening",
     stopNote: "Hotend listens again the next time the window opens, or when you press Follow the printer.",
   },
-  // The design reviewer (Settings, AI model): on until the person turns it off here.
+  // The design reviewer (Settings, AI model): off until explicitly enabled.
   reviews: {
     title: "Design reviewer",
     on: "On. The reviewer checks new designs. If you allow fixes, the designer can respond and revise the design.",
+    selectiveOn: "On. Hotend skips routine designs and requests one review when a design needs a closer look.",
+    beforeOptIn: "Turning on review lets the reviewer receive your messages, measurements and model images. Cloud reviews and repairs can use your API credit.",
+    scope: "When to review",
+    every: "Every eligible design",
+    selective: "Selective",
+    selectiveNote: "Use one independent review for unresolved functional checks, complex assemblies or visual requirements.",
+    selectiveFixes: "After review",
+    reportOnly: "Report only",
+    allowRepair: "Allow one repair",
+    selectiveReport: "The reviewer reports concerns and leaves the design unchanged.",
+    selectiveRepair: "The designer can try one correction. Hotend checks the geometry before keeping it. There is no second review.",
     waiting: "Automatic reviews are enabled. No reviews will run until you choose a compatible model.",
     off: "Off.",
     who: "Model",

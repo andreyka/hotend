@@ -255,10 +255,7 @@ export const commands = {
 	research_consent_ask: (source: SearchSource, options?: InvokeOptions) => __TAURI_INVOKE<ResearchConsentAnswer>("research_consent_ask", { source }, options),
 	/**  Withdraws the agreement to web research. */
 	research_consent_withdraw: (options?: InvokeOptions) => __TAURI_INVOKE<null>("research_consent_withdraw", undefined, options),
-	/**
-	 *  Shows Hotend's own dialog, outside the page, with what a design review of this version
-	 *  sends, to whom and at what cost; reviews are turned on only if the person agrees there.
-	 */
+	/**  Returns whether the person has enabled design reviews in Settings. */
 	review_consent_ask: (projectId: string, version: number, options?: InvokeOptions) => __TAURI_INVOKE<ReviewConsentAnswer>("review_consent_ask", { projectId, version }, options),
 	/**  Turns design reviews off. */
 	review_consent_withdraw: (options?: InvokeOptions) => __TAURI_INVOKE<null>("review_consent_withdraw", undefined, options),
@@ -673,7 +670,7 @@ export type CpuLeases = {
 /**  A step of the builder and reviewer cycle (`hotend_core::review_cycle::Step`). */
 export type CycleStep = 
 /**
- *  No cycle started: `failed_checks`, `off`, `no_reviewer` or `no_key`, and the line that
+ *  The review was skipped, for example `not_needed`, `failed_checks`, `off` or `no_key`, with a line that
  *  says so.
  */
 { step: "waiting"; why: string; line: string } | 
@@ -2119,8 +2116,8 @@ export type Settings = {
 	research?: Value,
 	/**
 	 *  The design reviewer (`hotend_core::settings::ReviewSettings`): `provider` (`null` for
-	 *  the designer's own model), `automatic` (`null` until the person says; on unless
-	 *  `withdrawn`) and `fix_rounds`, 0 to 5. `withdrawn` and `about` (sentences to show:
+	 *  the designer's own model), `automatic` (`null` until set, enabled only
+	 *  when `true`), `selective` (default false) and `fix_rounds`, 0 to 5. `withdrawn` and `about` (sentences to show:
 	 *  the cost of a review, the daily limits) are filled in by the core, and it keeps its own `acknowledged_` fields of earlier builds, whatever is sent here.
 	 */
 	review?: Value,

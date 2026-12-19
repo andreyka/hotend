@@ -286,6 +286,9 @@ pub struct CheckOptions {
     /// Report joints made without a feature card.
     #[serde(skip_serializing_if = "is_false")]
     pub undeclared_joints: bool,
+    /// Advisory screening only. Never send chat content to the worker.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub interface_intent: Option<String>,
     /// A write by the assistant: the script's `USE` must be the use contract with at least
     /// one characteristic and everything its kind's card requires.
     #[serde(skip_serializing_if = "is_false")]
@@ -306,6 +309,7 @@ impl Default for CheckOptions {
             orientation: None,
             contract: false,
             undeclared_joints: false,
+            interface_intent: None,
             require_use: false,
             inventory_bores: false,
         }
@@ -395,6 +399,9 @@ pub struct ExportRequest {
 /// Write the STEP and 3MF files of a finished build, read them back and compare them with it.
 #[derive(Debug, Clone, PartialEq, Serialize, Default)]
 pub struct ReadBackRequest {
+    /// Explicit interface declarations and build outcomes to replay on the loaded STEP.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub interfaces: Vec<Value>,
     pub limits: EngineLimits,
 }
 

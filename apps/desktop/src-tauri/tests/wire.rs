@@ -1171,6 +1171,7 @@ async fn review_commands(c: &Checker<'_>, id: &str) {
     // A provider that takes pictures; the settings as they were afterwards.
     let before = c_plain(c.shell, "settings_get", json!({})).await;
     let mut settings = before.clone();
+    settings["review"]["automatic"] = json!(true);
     settings["provider"] = json!({"kind": "anthropic", "model": "scripted"});
     c_plain(c.shell, "settings_set", json!({"settings": settings})).await;
     let at = json!({"projectId": id, "version": 1});

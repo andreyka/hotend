@@ -995,8 +995,7 @@ impl Shell {
 
     // ---- the design review ---------------------------------------------------------------
 
-    /// Whether design reviews are on. Nothing is asked: they are on until the person turns
-    /// them off, here or in the settings.
+    /// Returns whether the person has enabled design reviews in Settings.
     pub async fn review_consent_ask(
         &self,
         _project_id: String,

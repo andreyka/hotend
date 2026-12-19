@@ -47,9 +47,11 @@ pub struct ReviewSettings {
     /// The reviewer's own provider and model; `None` for the same model as the designer's
     /// ([`Settings::provider`]), in a conversation of its own.
     pub provider: Option<ProviderSettings>,
-    /// Whether reviews are on. `None` until the person says: on, unless they had turned design
-    /// reviews off before this setting existed ([`ReviewSettings::withdrawn`]).
+    /// Automatic reviews require an explicit opt-in. Missing and legacy unset choices are off.
     pub automatic: Option<bool>,
+    /// Limit automatic reviews to designs with a specific reason for an independent check.
+    /// Inactive unless automatic review is explicitly enabled. Older opt-ins keep full review.
+    pub selective: bool,
     /// The most rounds in which the designer answers the reviewer's doubts, 0 to
     /// [`MAX_FIX_ROUNDS`]; 0 reviews and reports only.
     pub fix_rounds: u32,
@@ -76,6 +78,7 @@ impl Default for ReviewSettings {
         Self {
             provider: None,
             automatic: None,
+            selective: false,
             fix_rounds: 3,
             withdrawn: false,
             about: Vec::new(),
@@ -89,7 +92,7 @@ impl Default for ReviewSettings {
 impl ReviewSettings {
     /// Whether reviews are on.
     pub fn on(&self) -> bool {
-        self.automatic.unwrap_or(!self.withdrawn)
+        self.automatic == Some(true)
     }
 
     fn validate(&self) -> Result<(), String> {
@@ -889,6 +892,26 @@ impl Settings {
 mod tests {
     #![allow(clippy::unwrap_used)]
     use super::*;
+
+    #[test]
+    fn selective_review_is_opt_in_and_independent_of_the_saved_round_limit() {
+        let parse =
+            |value: serde_json::Value| serde_json::from_value::<ReviewSettings>(value).unwrap();
+        let old = parse(serde_json::json!({"automatic":true}));
+        assert!(old.on() && !old.selective);
+        for value in [
+            serde_json::Value::Null,
+            serde_json::json!(false),
+            serde_json::json!(true),
+        ] {
+            let review =
+                parse(serde_json::json!({"automatic":value,"selective":true,"fix_rounds":0}));
+            assert_eq!(review.on(), value == true);
+            assert!(review.selective);
+            assert_eq!(review.fix_rounds, 0);
+            assert_eq!(review, parse(serde_json::to_value(&review).unwrap()));
+        }
+    }
 
     /// Picture agreements written by a later build, with keys this build does not know in
     /// `pictures` and in one agreement, are read with those keys left out.

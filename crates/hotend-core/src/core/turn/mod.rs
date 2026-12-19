@@ -58,8 +58,8 @@ impl Drop for RunAccess {
 impl Core {
     /// [`Core::message_send_with`] for a message of the maker, or of Hotend for the reviewer
     /// ([`Voice::Reviewer`], from the cycle in progress alone): such a run has no web research
-    /// and only [`crate::gateway::tools::FIX_TOOLS`], its message is the reviewer's line in the
-    /// transcript, it names no chat and starts no cycle.
+    /// and uses [`crate::gateway::tools::FIX_TOOLS`] plus read-only design studies for
+    /// a selected measurement. It names no chat and starts no cycle.
     pub(super) async fn send(
         &self,
         project_id: &str,
@@ -160,16 +160,20 @@ impl Core {
             search,
             text,
         )?;
-        let scope = cycle.unwrap_or_else(|| MessageScope {
+        let mut scope = cycle.unwrap_or_else(|| MessageScope {
             budget: crate::egress::MessageBudget::new(&settings),
             export_target: crate::modeling::DesignTurn::target(text),
+            visual: !attachments.is_empty() || crate::review::selective::visual_goal(text),
+            intent: None,
+            target: None,
         });
         let mut design = if voice == Voice::Maker {
             crate::modeling::DesignTurn::for_maker(text)
                 .with_pending(inner.store.pending_measurements(&project.id, &chat.id)?)
         } else {
-            Default::default()
+            crate::modeling::DesignTurn::for_correction(scope.intent, scope.target)
         };
+        scope.intent = design.interface_intent;
         let context = self.turn_context(&chat, provider.kind, history.is_empty(), text)?;
         let grant = inner
             .egress

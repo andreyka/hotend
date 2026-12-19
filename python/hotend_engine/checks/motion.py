@@ -8,9 +8,10 @@ wall, CPU and memory limits also apply to these OpenCascade operations.
 from __future__ import annotations
 
 import math
-from itertools import combinations
+from itertools import combinations, zip_longest
 
 from .base import ERROR, FAIL, PASS, WARN, WARNING, CheckEnv, CheckResult
+from .engagement import overlap_volume
 from .intersect import OVERLAP_TOLERANCE_MM3, _boxes_overlap, boolean_solids
 from .mechanism import check_links, findings, sample_gaps
 from .translation import coverage, outside_assembly
@@ -45,10 +46,7 @@ def _bounds(shape):
 
 
 def _overlap(a, b) -> float:
-    volumes = [float(s.volume) for s in boolean_solids(a, b, common=True)]
-    if any(not math.isfinite(v) or v <= 0 for v in volumes):
-        raise ValueError("invalid motion intersection volume")
-    return math.fsum(volumes)
+    return overlap_volume(boolean_solids(a, b, common=True))
 
 
 def _collision(data, a, b, fraction, volume, step=None):
@@ -68,53 +66,97 @@ def _collision(data, a, b, fraction, volume, step=None):
     )
 
 
+def _turn_candidates(path, poses, fixed):
+    """Alternate fixed obstacles with distinct moving peers on the simulated shafts."""
+    links = path.mechanism.links
+    shafts = {link.follower: link.driver for link in links if link.kind == "shaft"}
+    meshes = {frozenset((link.driver, link.follower)) for link in links if link.kind != "shaft"}
+    gears = set().union(*meshes)
+    # Rigid shaft chains have no relative motion. The declared mesh itself
+    # has its own contact probes. Give separate cranks and arms first use
+    # of the small replay budget, ahead of other gears.
+    declared = {m.part: m.rotate.degrees for m in path.moves if m.rotate}
+    roots = {}
+    for name in declared:
+        root = name
+        while root in shafts:
+            root = shafts[root]
+        roots[name] = root
+    names = sorted(roots, key=lambda name: name in gears)
+    peers = [(a, b) for a, b in combinations(names, 2)
+             if roots[a] != roots[b] and frozenset((a, b)) not in meshes]
+    peers.sort(key=lambda pair: sum(name in gears for name in pair))
+
+    def eligible(name, angles):
+        angle = angles.get(name)
+        limits = path.mechanism.joints[name].limits
+        return (angle is not None and angle * declared[name] > 0
+                and abs(declared[name]) < abs(angle)
+                and (not limits or limits[0] <= angle <= limits[1]))
+
+    # A fixed obstacle repeats after one revolution. Two shafts can have
+    # different speeds, so a second turn can produce a new relative pose.
+    stationary = ((i, a, b) for i, (_, angles) in enumerate(poses)
+                  for a in names if eligible(a, angles) and abs(angles[a]) < 360 - 1e-6
+                  for b in fixed)
+    moving = ((i, a, b) for i, (_, angles) in enumerate(poses)
+              for a, b in peers if eligible(a, angles) and eligible(b, angles))
+    for obstacle, pair in zip_longest(stationary, moving):
+        if obstacle:
+            yield obstacle
+        if pair:
+            yield pair
+
+
 def _turn_probe(path, shapes, boxes, poses, fixed, budget):
     """Look beyond short declared rotations, without changing path coverage."""
     from build123d import Axis
 
     result = {"method": "fixed_obstacle_v1", "status": "sampled",
-              "pairs_checked": 0, "solid_intersections": 0}
-    # Give separate cranks and arms priority over the gears themselves.
-    gears = {name for link in path.mechanism.links if link.kind != "shaft"
-             for name in (link.driver, link.follower)}
-    moves = sorted(path.moves, key=lambda move: move.part in gears)
+              "pairs_checked": 0, "moving_pairs_checked": 0, "solid_intersections": 0}
+    joints = path.mechanism.joints
+    cache = {}
+
+    def placed(i, name):
+        if name not in joints:
+            return shapes[name], boxes[name]
+        if (i, name) not in cache:
+            axis = Axis(joints[name].origin, joints[name].axis)
+            shape = shapes[name].rotate(axis, poses[i][1][name])
+            cache[i, name] = shape, _bounds(shape)
+        return cache[i, name]
+
     try:
-        for input_deg, angles in poses:
-            for move in moves:
-                a = move.part
-                if a not in angles:
-                    continue
-                angle = angles[a]
-                declared = move.rotate.degrees
-                limits = path.mechanism.joints[a].limits
-                if (angle * declared <= 0 or not abs(declared) < abs(angle) < 360 - 1e-6
-                        or (limits and not limits[0] <= angle <= limits[1])):
-                    continue
-                if not budget["pairs"] or not budget["solids"]:
-                    return result
-                axis = Axis(move.rotate.origin, move.rotate.axis)
-                placed = shapes[a].rotate(axis, angle)
-                bounds = _bounds(placed)
-                for b in fixed:
-                    if not budget["pairs"] or not budget["solids"]:
-                        return result
-                    budget["pairs"] -= 1
-                    result["pairs_checked"] += 1
-                    if not _boxes_overlap(bounds, boxes[b]):
-                        continue
-                    budget["solids"] -= 1
-                    result["solid_intersections"] += 1
-                    volume = _overlap(placed, shapes[b])
-                    if volume > OVERLAP_TOLERANCE_MM3:
-                        result.update(status="collision", parts=[a, b], input_deg=input_deg,
-                                      part_deg=angle, volume_mm3=volume)
-                        return result
+        for i, a, b in _turn_candidates(path, poses, fixed):
+            if not budget["pairs"] or not budget["solids"]:
+                break
+            budget["pairs"] -= 1
+            result["pairs_checked"] += 1
+            if b in joints:
+                result["moving_pairs_checked"] += 1
+                result["method"] = "moving_pair_v1"
+            first, bounds_a = placed(i, a)
+            second, bounds_b = placed(i, b)
+            if not _boxes_overlap(bounds_a, bounds_b):
+                continue
+            budget["solids"] -= 1
+            result["solid_intersections"] += 1
+            volume = _overlap(first, second)
+            if volume > OVERLAP_TOLERANCE_MM3:
+                input_deg, angles = poses[i]
+                result.update(status="collision", parts=[a, b], input_deg=input_deg,
+                              part_deg=angles[a], volume_mm3=volume)
+                if b in joints:
+                    result["peer_deg"] = angles[b]
+                else:
+                    result["method"] = "fixed_obstacle_v1"
+                return result
     except Exception:  # noqa: BLE001 - optional CAD replay cannot fail the declared travel
         result["status"] = "incomplete"
     return result
 
 
-def _path_result(path, shapes, boxes, pairs, *, probe_budget=True, turn_budget=None) -> CheckResult:
+def _path_result(path, shapes, boxes, pairs, *, probe_budget, extra_budget) -> CheckResult:
     proofs, witness = coverage(path, shapes, pairs, OVERLAP_TOLERANCE_MM3)
     data = {
         **proofs, "path": path.id,
@@ -163,11 +205,11 @@ def _path_result(path, shapes, boxes, pairs, *, probe_budget=True, turn_budget=N
         if replay == fraction:
             raise ValueError("box sweep and sampled solids disagree")
         if mechanism:
-            # First rule out actual collisions at rest. The two deliberately
-            # misphased probes below are not poses on the requested path.
+            # First rule out actual collisions at rest. Locked-follower
+            # probes do not represent poses on the requested path.
             problem = None
             if step == 0 and mechanism.links:
-                problem = check_links(mechanism, placed, data, _overlap)
+                problem = check_links(mechanism, placed, data, _overlap, extra_budget)
             problem = problem or sample_gaps(mechanism, placed, data, step)
             if problem:
                 return CheckResult("motion", FAIL, ERROR,
@@ -199,11 +241,13 @@ def _path_result(path, shapes, boxes, pairs, *, probe_budget=True, turn_budget=N
 
         if probe_budget:
             fixed = [name for name in shapes if name not in moves]
-            extra = fixed and turn_budget and all(turn_budget.values())
-            poses = [] if extra else None
+            turn_budget = extra_budget["turns"]
+            turn_budget["pairs"] = min(turn_budget["pairs"], extra_budget["pairs"])
+            poses = [] if all(turn_budget.values()) else None
             data["physics"] = simulate(mechanism, shapes, data, overlap=_overlap, turn_poses=poses)
             if poses:
                 probe = _turn_probe(path, shapes, boxes, poses, fixed, turn_budget)
+                extra_budget["pairs"] -= probe["pairs_checked"]
                 if probe["pairs_checked"] or probe["status"] == "incomplete":
                     data["physics"]["turn_probe"] = probe
         else:
@@ -213,13 +257,22 @@ def _path_result(path, shapes, boxes, pairs, *, probe_budget=True, turn_budget=N
         probe = data["physics"].get("turn_probe", {})
         if probe.get("status") == "collision":
             a, b = probe["parts"]
+            pair = f"'{a}' and fixed '{b}'"
+            if "peer_deg" in probe:
+                pair = (f"'{a}' at {probe['part_deg']:.5g}° and "
+                        f"'{b}' at {probe['peer_deg']:.5g}°")
             message = (f"Beyond declared travel on '{path.id}', continued rotation would overlap "
-                       f"'{a}' and fixed '{b}' by {probe['volume_mm3']:.5g} mm³ at "
+                       f"{pair} by {probe['volume_mm3']:.5g} mm³ at "
                        f"{probe['input_deg']:.5g}° input. Check room if continuous drive is needed. "
                        + message)
             return CheckResult("motion", WARN, WARNING, message, data=data)
         if data["physics"]["status"] != "consistent":
             return CheckResult("motion", WARN, WARNING, message, data=data)
+    # The declared kinematics may depend on an external shaft between
+    # separate wheels. Flag a free or unresolved direct interface instead.
+    if any(link["kind"] == "shaft" and link["engagement"]["status"] not in ("blocked", "separated")
+           for link in data.get("links", ())):
+        return CheckResult("motion", WARN, WARNING, message, data=data)
     return CheckResult("motion", PASS, ERROR, message, data=data)
 
 
@@ -272,8 +325,10 @@ def check_motion(env: CheckEnv) -> list[CheckResult]:
     boxes = {name: _bounds(shape) for name, shape in shapes.items()}
     rows = []
     remaining = shapes.copy()
-    turn_budget = {"pairs": min(_MAX_TURN_PAIRS, max(0, MAX_PAIR_TESTS - total - probes)),
-                   "solids": _MAX_TURN_INTERSECTIONS}
+    # Shaft probes and continued turns share only the remainder, after
+    # reserving all scheduled poses and both gear checks across every path.
+    extra_budget = {"pairs": max(0, MAX_PAIR_TESTS - total - probes),
+                    "turns": {"pairs": _MAX_TURN_PAIRS, "solids": _MAX_TURN_INTERSECTIONS}}
     for path in env.motion.paths:
         # Only earlier successful removals change the scene, and only for
         # later removals. Ordinary motion always tests the complete assembly.
@@ -282,7 +337,7 @@ def check_motion(env: CheckEnv) -> list[CheckResult]:
         moving = {move.part for move in path.moves}
         pairs = [(a, b) for a, b in combinations(scene, 2) if a in moving or b in moving]
         row = _path_result(path, scene, boxes, pairs, probe_budget=total + probes <= MAX_PAIR_TESTS,
-                           turn_budget=turn_budget)
+                           extra_budget=extra_budget)
         rows.append(row)
         if stage:
             if row.status != PASS:

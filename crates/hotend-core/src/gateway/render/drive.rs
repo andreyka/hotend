@@ -56,6 +56,7 @@ fn ripple(row: &Value) -> Option<String> {
 }
 
 pub(super) fn append(out: &mut String, data: &Value) {
+    crate::review::transmission::append(out, data, None);
     for row in data["links"]
         .as_array()
         .into_iter()
@@ -64,6 +65,11 @@ pub(super) fn append(out: &mut String, data: &Value) {
         .take(3)
     {
         let _ = writeln!(out, "{row}");
+    }
+    for link in data["links"].as_array().into_iter().flatten().take(7) {
+        if let Some((_, text)) = crate::review::shaft_occupant(link) {
+            let _ = writeln!(out, "  {text}");
+        }
     }
     let physics = &data["physics"];
     if let Some(hit) = crate::review::turn_collision(physics) {

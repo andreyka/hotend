@@ -51,6 +51,112 @@ minimum or a nonnegative maximum. Hotend allows 0.0000001 mm for numerical
 noise in this comparison. Even if `continuous` is true for the collision
 test, all gap measurements have scope `sampled_nearest_distance`.
 
+## Check both sides of a joint
+
+A slider can run freely yet move too far sideways. Suppose a guide should leave
+0.15 to 0.30 mm per side. If the nearest wall is 0.20 mm away and the opposite
+wall is 0.40 mm away, a nearest-distance check alone misses the loose fit.
+Hotend can measure each wall on straight, uniform stock. Describe the behavior
+you want. The designer can choose editable estimates for missing sizes.
+
+For a model script, an optional interval on the interface makes that choice
+testable. The example uses millimetres and a signed stroke along X.
+
+```python
+CONTRACT = {
+    "name": "Guided bar", "parts": ["bar", "housing"],
+    "requirements": [{
+        "id": "guide", "kind": "interface", "behavior": "slide",
+        "between": ["bar", "housing"], "axis": "x", "travel_mm": 6,
+        "profile_limits": {"side_gap": [0.15, 0.30]},
+        "provenance": "guessed"
+    }]
+}
+```
+
+The check uses the actual geometry and repeats the declared test on the
+exported STEP. A guessed target remains editable. If a rib or chamfer prevents
+Hotend from establishing a uniform section, the profile remains unverified.
+The independent travel check can still find a collision.
+
+| Property | What the interval bounds in the assembled pose |
+| --- | --- |
+| `side_gap` | Every opposed wall of a straight rectangular guide or socket. An open channel can rest on its floor. |
+| `radial_gap` | Per-side clearance in a supported concentric bore. |
+| `engagement` | Axial overlap of the supported sections at the starting position. |
+| `axial_play`, `shoulder_overlap` | Travel until the trailing shoulder contacts its collar, and how far the shoulder extends beyond the bore radius. Use `retention` with signed travel. |
+| `floor`, `seat_depth`, `flush` | Blind pocket floor, pocket depth and height of the insert relative to the rim. Positive flush offset means the insert stands proud. Use `seat`. |
+
+To inspect a saved pair without changing it, use a `measure` query.
+
+```json
+{"kind":"joint_profile","moving":"bar","fixed":"housing","axis":"x"}
+```
+
+For straight guides, put the bar first. The result includes individual wall gaps,
+axial engagement and the margin to each end. A negative margin indicates overhang.
+For turned stock it identifies the shaft and bore from the surfaces. Limits are
+optional and use the same units regardless of the selected printer.
+
+On aligned rectangular drives Hotend calculates the first corner contact in
+each direction. It checks the rotation axis and initial overlap so a sideways
+tilt or a pre-existing collision cannot count as drive engagement. These are
+geometric checks. Friction, strength, pull force and real printed fit still
+depend on materials and production tolerances.
+
+## Check for an omitted wall or blocked opening
+
+For a plate with its faces at Z = 0 and Z = 4 mm and a 6 mm diameter
+through hole centred on the origin, check both the intended hole and nearby
+material. These two queries go together in one `measure` call.
+
+```json
+{"queries":[
+  {"kind":"segment","start":[0,0,-1],"end":[0,0,5],"expect":"void"},
+  {"kind":"segment","start":[4,0,0.1],"end":[4,0,3.9],"expect":"material"}
+]}
+```
+
+An intact plate with the opening should return two matches. A shallow cut
+leaves material in the first path. An oversized hole can remove material
+from the second. Read the intervals for the names of any obstructing parts
+and distances from the start. Add `part` to isolate one body. Keep endpoints
+off surfaces. An inconclusive query warrants another line away from the
+boundary. A clear centreline alone cannot verify the diameter or a swept path.
+
+On a new build, Hotend can also flag explicit millimetre values whose numbers
+are absent from passing dimension, position and offset targets and linked mm
+parameters. It can call attention to nearby parallel shaft and bore surfaces
+without a joint-specific check. These are reminders for the designer. A
+derived value or an external bearing may explain either observation. Compare
+the measured geometry to the request before changing anything. These reminders
+do not authorize changes, change print eligibility or require maker input.
+
+## Leave room for a real shaft
+
+Hotend can estimate a shaft diameter and end positions from the layout and
+label the estimates. If you already know the stock size, it takes precedence.
+A line through a hole can miss a rib that blocks the rim of a shaft. For a
+round pin, cable run or insertion tool, test a full cylinder between two
+world points. For example, this `measure` query checks a 5 mm rod along Y and
+asks for another 0.2 mm of room on each side.
+
+```json
+{"kind":"shaft_clearance","start":[0,-8,0],"end":[0,14,0],"diameter_mm":5,"radial_gap_mm":0.2}
+```
+
+- **blocked** means material intrudes into the rod. Check the named part
+  and the first and last distances from the start. Material between those
+  distances can contain gaps.
+- **tight** means the rod fits geometrically but material intrudes into the allowance.
+- **clear** means there was no positive volume in common with the tested
+  cylinder, including its allowance. Tangency is possible. The flat ends
+  stop at the two points. Extend the span to test the insertion route.
+
+A modeled shaft will occupy its own space. Use `part` to check just a socket
+or a neighbouring wheel. The gauge checks an assembled pose. Turning a
+lever or sliding a latch can still move it into the shaft's path.
+
 ## Check a reduction
 
 Build [the complete spur pair](examples/spur_drive.py) with
@@ -140,21 +246,28 @@ uses one radial section per gear and projects bevel sections from the apex.
 It assumes a perfectly regulated motor and rigid shafts. Replay needs a
 completed simulation. If a joint limit precludes two full input turns, the
 declared path checks still run, but there is no replay beyond that path.
-A missing probe leaves any additional travel untested. When fixed parts
-are present and budget remains, `motion.data.physics.turn_probe` reports a
-separate spot check beyond the declared rotations. Hotend replays selected
-shaft angles reached in the simulation against stationary solids. It tries
-angles near quarter turns of the input first, then intermediate eighth turns.
-Each shaft is sampled only past its declared travel, within its limits and
-before it finishes its first turn. All paths together get at most 24 extra pair tests within the
-existing budget, including at most six solid intersections.
+A missing probe leaves any additional travel untested. With budget remaining,
+`motion.data.physics.turn_probe` reports a separate spot check beyond the
+declared rotations. The engine alternates fixed obstacles with moving pairs
+when both exist. It replays simultaneous shaft angles from the simulation,
+trying angles near quarter turns of the input first, then intermediate
+eighth turns. Against fixed obstacles it samples a shaft's first turn. Two
+moving parts can reach a different relative pose on the second input turn.
+Both must be beyond their declared travel and inside their joint limits.
+Rigidly connected parts and directly meshing pairs are excluded from this
+extra moving-pair check. The engine tests accessories such as cranks first.
+
+All paths together share at most 24 extra pair tests, including at most six
+solid intersections, within the existing budget. `moving_pairs_checked`
+counts the subset involving two moving bodies. For a moving-pair collision,
+`part_deg` and `peer_deg` are signed angles in the order of `parts`.
 
 A `collision` records both parts, signed input and moving-part angles in
 degrees, and overlap in mm³. It warns about continued rotation while
 preserving the original path result. Check for an intentional stop before
 changing the design. A `sampled` result covers only the tested pairs and
 poses. An `incomplete` result means replay could not finish. These probes
-do not check moving pairs, constrain the solver or establish a clear turn.
+do not constrain the solver or establish a clear turn.
 
 The contact model omits end effects,
 fastener slip, friction at tooth faces, deformation, manufacturing tolerances
@@ -217,6 +330,32 @@ axis in `data.transmissions` even if links were supplied out of order.
 It assumes rigid attachment to the shaft. A round bore alone provides no
 such attachment. These checks predict coordinated travel, while a real
 drive can still slip, bind or deform.
+
+### Build a drive with more than one stage
+
+Try `hotend build docs/examples/tilted_drive.py` to build the
+[diagonal shaft example](examples/tilted_drive.py). The gear helper
+`hotend_fit.gearing.bevel_train` uses the same literal `MOTION` path for every
+gear position and module. The worker independently checks the saved solids.
+Each wheel belongs to one bevel pair. A shaft link connects coaxial stages.
+Pass a common finished bore diameter or one per gear. Hardware and
+fastenings are separate. Hotend can also show the helper via `read_docs`
+with the phrase "bevel train".
+
+The two reductions in the example give 12/16 × 16/20 = 0.6. At 60 rpm input
+the nominal output is +36 rpm about the drum axis. To check direction, look
+from the positive end of the stated axis toward the gear. A positive rotation
+looks counterclockwise from that side. The terminal readout includes both
+directed axes. Compare nominal and simulated values separately.
+
+When two separated gears share a declared shaft and the worker measures
+centred round bores in both working sections, it can test the smaller
+diameter between those sections automatically. Look for
+`links[].shaft_space`. This bounded check uses available pair tests after
+reserving the motion probes. An occupied span may be a modeled shaft, an
+obstruction or a reason to use stepped stock. A missing or inconclusive
+result gives no evidence of fit. Check overhang, assembly access and
+running clearance separately with the actual shaft size.
 
 ## Verify the assembly sequence
 

@@ -148,6 +148,8 @@ class CheckOptions(_Strict):
     contract: bool = False
     # Look for faces of two parts that face each other closely outside any declared fit.
     undeclared_joints: bool = False
+    # A conservative, non-blocking hint from the maker's message. Never receive raw chat.
+    interface_intent: Literal["drive", "free_rotation"] | None = None
     # A write by the assistant: USE must be the use contract with at least one
     # characteristic, and everything the kind's card requires (`check_use_required`).
     require_use: bool = False
@@ -224,11 +226,23 @@ class ExportRequest(_Request):
     limits: Limits = Limits()
 
 
+class ReadBackInterface(_Strict):
+    """Identity and outcome of one explicit build requirement, with its unrounded target."""
+
+    requirement: ModelName
+    parts: tuple[ModelName, ModelName]
+    target_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+    interface_target: str = Field(min_length=1, max_length=8192)
+    met: bool | None = Field(strict=True)
+
+
 class ReadBackRequest(_Request):
     """Write the STEP and 3MF files of a finished build, read them back and compare them
     with it (`readback.py`)."""
 
     op: Literal["readback"]
+    interfaces: tuple[ReadBackInterface, ...] = Field(
+        default=(), max_length=6, exclude_if=lambda targets: not targets)
     limits: Limits = Limits()
 
 

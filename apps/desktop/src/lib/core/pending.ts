@@ -107,10 +107,7 @@ export interface PendingCommands {
   /** Withdraws any agreement. Takes nothing away that the person did not give. */
   research_consent_withdraw(): Promise<null>;
 
-  /**
-   * Shows the shell's own native dialog with what a design review of this version sends, to
-   * whom and at what cost; reviews are turned on only when the person agrees there.
-   */
+  /** Returns whether the person has enabled design reviews in Settings. */
   review_consent_ask(projectId: string, version: number): Promise<ReviewConsentAnswer>;
   /** Turns design reviews off. */
   review_consent_withdraw(): Promise<null>;

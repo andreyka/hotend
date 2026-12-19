@@ -33,6 +33,16 @@ def edited_version(record, native):
     return version
 
 
+def review_disabled(record):
+    """A saved stub design must reach the disabled state without a review."""
+    state = record.get("review") or {}
+    return (
+        state.get("step") == "waiting"
+        and state.get("why") == "off"
+        and not state.get("summary")
+    )
+
+
 def held_for_checks(record, native):
     """A saved native body can be valid CAD and still fail the printer checks."""
     state = record.get("review") or {}
@@ -123,19 +133,10 @@ def main():
         if meter_usage["usage_unread"] or not meter_usage["generation_requests"]:
             sys.exit("Missing usage evidence")
         if stub:
-            review = (record["review"] or {}).get("summary", {})
-            held = held_for_checks(record, request.get("source_step"))
             if (
-                (
-                    not held
-                    and (
-                        review.get("reviews") != 1
-                        or review.get("end") != "nothing_more"
-                    )
-                )
+                not review_disabled(record)
                 or record["attachments"] != len(request["images"])
-                or meter_usage["output_tokens"]
-                != record["usage"]["output_tokens"] + review.get("output_tokens", 0)
+                or meter_usage["output_tokens"] != record["usage"]["output_tokens"]
                 or not (out / "output.step").is_file()
             ):
                 sys.exit("Offline handoff failed")

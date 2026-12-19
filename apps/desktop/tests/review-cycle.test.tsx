@@ -283,6 +283,14 @@ describe("the reviewer's cycle in a conversation", () => {
     expect(sent.textContent).not.toContain(S.talk.you);
   });
 
+  it("explains a skipped selective review without entering the correction cycle", async () => {
+    const { tell } = await open();
+    const line = "Selective review found no reason to call a reviewer.";
+    await tell(said({ step: "waiting", why: "not_needed", line }));
+    expect(screen.getByTestId("no-review").textContent).toBe(line);
+    expect(screen.queryByTestId("review-cycle")).toBeNull();
+  });
+
   it("says in one line why no review started, until the next message; nothing when it is off", async () => {
     const { tell } = await open();
     const why = "No review: there is no key for the reviewer's AI provider. You can add it in Settings.";
@@ -328,8 +336,56 @@ describe("the reviewer in the settings", () => {
     return { settings_set, saved: () => settings.review as { [key: string]: Value } };
   }
 
+  it("starts off and only saves an explicit opt-in", async () => {
+    const { saved, settings_set } = await settingsWith(null);
+    expect(screen.getByTestId("design-reviews-state").textContent).toBe(H.reviews.off);
+    expect(screen.queryByTestId("reviewer-receives")).toBeNull();
+    expect(settings_set).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByText(H.reviews.turnOn));
+    await wait();
+    expect(saved()).toMatchObject({ automatic: true });
+    expect(screen.getByTestId("reviewer-receives").textContent).toBe(H.reviews.receives("Anthropic"));
+  });
+
+  it("lets the maker choose selective review before opting in and limit it to reporting", async () => {
+    const { saved } = await settingsWith({ automatic: false, fix_rounds: 3 });
+    fireEvent.click(screen.getByText(H.reviews.selective));
+    await wait();
+    expect(saved()).toMatchObject({ automatic: false, selective: true, fix_rounds: 3 });
+    expect(screen.queryByTestId("reviewer-receives")).toBeNull();
+    fireEvent.click(screen.getByText(H.reviews.turnOn));
+    await wait();
+    expect(saved()).toMatchObject({ automatic: true, selective: true, fix_rounds: 3 });
+    expect(screen.getByTestId("design-reviews-state").textContent).toBe(H.reviews.selectiveOn);
+    expect(screen.getByTestId("reviewer-about").textContent).toContain(H.reviews.selectiveRepair);
+    expect(screen.queryByText(H.reviews.roundsNote(3))).toBeNull();
+    fireEvent.click(screen.getByText(H.reviews.reportOnly));
+    await wait();
+    expect(saved()).toMatchObject({ automatic: true, selective: true, fix_rounds: 0 });
+    expect(screen.getByTestId("reviewer-about").textContent).toContain(H.reviews.selectiveReport);
+    fireEvent.click(screen.getByText(H.reviews.allowRepair));
+    await wait();
+    expect(saved().fix_rounds).toBe(1);
+    fireEvent.click(screen.getByText(H.reviews.every));
+    await wait();
+    expect(saved()).toMatchObject({ automatic: true, selective: false, fix_rounds: 1 });
+    expect(screen.getByTestId("reviewer-about").textContent).toContain(H.reviews.roundsNote(1));
+  });
+
+  it("allows report only to be set before the first selective review", async () => {
+    const { saved } = await settingsWith({ automatic: null, selective: true });
+    fireEvent.click(screen.getByText(H.reviews.reportOnly));
+    await wait();
+    expect(saved()).toMatchObject({ automatic: null, selective: true, fix_rounds: 0 });
+    expect(screen.getByText(H.reviews.beforeOptIn)).toBeTruthy();
+    fireEvent.click(screen.getByText(H.reviews.turnOn));
+    await wait();
+    expect(saved()).toMatchObject({ automatic: true, selective: true, fix_rounds: 0 });
+    expect(screen.getByTestId("reviewer-about").textContent).toContain(H.reviews.selectiveReport);
+  });
+
   it("shows who receives what, the rounds, and the core's sentences of cost and limits", async () => {
-    await settingsWith({ about: ["One review costs about 5 to 15 cents.", "In 24 hours at most 60 reviews."] });
+    await settingsWith({ automatic: true, about: ["One review costs about 5 to 15 cents.", "In 24 hours at most 60 reviews."] });
     expect(screen.getByTestId("reviewer-receives").textContent).toBe(H.reviews.receives("Anthropic"));
     const about = screen.getByTestId("reviewer-about").textContent;
     expect(about).toContain("One round is one review and one more answer of the designer, like a message of yours. A message of yours then takes at most 4 reviews.");
@@ -340,7 +396,7 @@ describe("the reviewer in the settings", () => {
   });
 
   it("takes another provider's model, names that provider and asks for its key", async () => {
-    const { saved } = await settingsWith({ fix_rounds: 2 });
+    const { saved } = await settingsWith({ automatic: true, fix_rounds: 2 });
     await act(async () => {
       fireEvent.click(screen.getByText(H.reviews.another));
       await settled();
@@ -367,7 +423,7 @@ describe("the reviewer in the settings", () => {
   });
 
   it("offers Gemini 4 Neon to the reviewer alone, with the day its name was read", async () => {
-    const { saved } = await settingsWith({ provider: { kind: "google", model: "gemini-2.5-pro" }, fix_rounds: 3, about: [] });
+    const { saved } = await settingsWith({ automatic: true, provider: { kind: "google", model: "gemini-2.5-pro" }, fix_rounds: 3, about: [] });
     await act(async () => {
       fireEvent.click(screen.getByRole("button", { name: H.ai.suggestions }));
       await settled();
@@ -400,7 +456,7 @@ describe("the reviewer in the settings", () => {
   });
 
   it("keeps an Ollama designer out of review until a vision model is explicitly saved", async () => {
-    const { saved, settings_set } = await settingsWith({ fix_rounds: 0 }, { kind: "ollama", model: "designer" });
+    const { saved, settings_set } = await settingsWith({ automatic: true, fix_rounds: 0 }, { kind: "ollama", model: "designer" });
     expect(screen.getByTestId("reviewer-local").textContent).toBe(H.reviews.localDesigner);
     expect(screen.getByTestId("design-reviews-state").textContent).toBe(H.reviews.waiting);
     expect(screen.queryByTestId("reviewer-receives")).toBeNull();
@@ -434,7 +490,7 @@ describe("the reviewer in the settings", () => {
 
   it("keeps a previous cloud recipient visible until the Ollama model is saved", async () => {
     const { saved, settings_set } = await settingsWith({
-      provider: { kind: "google", model: "cloud-reviewer" }, about: ["Previous provider price"], fix_rounds: 2,
+      automatic: true, provider: { kind: "google", model: "cloud-reviewer" }, about: ["Previous provider price"], fix_rounds: 2,
     });
     fireEvent.click(screen.getByText(H.providers.ollama));
     await wait();

@@ -6,6 +6,7 @@ import math
 
 from hotend_fit.mechanism import Bevel, Shaft, Spur, joint_gain
 
+from .engagement import shaft_engagement
 from .intersect import OVERLAP_TOLERANCE_MM3
 
 _SHAFT_EPS_MM = 1e-5  # Same geometric resolution as the declared shaft line.
@@ -26,15 +27,16 @@ def _face_alignment(a, b, driver_face, follower_face):
             "center_follower_shift_mm": ((low - start) + (high - end)) / 2}
 
 
-def check_links(mechanism, shapes, data, overlap):
+def check_links(mechanism, shapes, data, overlap, budget):
     """Check tooth patterns at the declared pitch sections, then probe for lost drive.
 
-    With the follower held still, try rotating the driver one third of a
-    tooth pitch either way. A positive volume at both probes is evidence
-    against free spin at the starting pose. It does not prove conjugacy.
+    With the follower held still, rotate the driver either way. For gears
+    try one third of a pitch. For shafts look for bounds on angular play.
+    Evidence against free spin does not establish rigid attachment.
     """
     from build123d import Axis
 
+    from ..shaft import shared_space
     from .gear_profile import bevel_taper, gear_profile, section_bore
 
     reports = data["links"] = []
@@ -46,7 +48,11 @@ def check_links(mechanism, shapes, data, overlap):
         reports.append(report)
         report["speed_ratio"] = joint_gain(link, a, b)
         if isinstance(link, Shaft):
-            # The joint declaration checks a common line. Attachment is assumed.
+            probe = report["engagement"] = shaft_engagement(
+                shapes[driver], shapes[follower], a.origin, a.axis, max_tests=budget["pairs"])
+            budget["pairs"] -= probe["pair_tests"]
+            if probe["status"] == "clash":
+                return f"'{driver}' and '{follower}' overlap at the initial shaft pose."
             continue
         if isinstance(link, Spur):
             report["center_mm"] = math.dist(a.origin, b.origin)
@@ -96,6 +102,7 @@ def check_links(mechanism, shapes, data, overlap):
             bore = section_bore(shapes[name], joint.origin, joint.axis, profiles[name]["pitch_radius_mm"])
             if bore is not None:
                 report.setdefault("section_bores", {})[name] = bore
+        shared_space(report, mechanism.joints, shapes, budget)
     # Links may arrive in any order. Report every terminal output in the
     # declared axis frames, including sign changes across shared shafts.
     incoming = {r["parts"][1]: r for r in reports}
@@ -142,6 +149,22 @@ def sample_gaps(mechanism, placed, data, step):
     return None
 
 
+def _shaft_note(a, b, probe):
+    if not probe:
+        return f"{a} and {b} share a declared axis. Coupling is assumed."
+    if probe["status"] == "separated":
+        return (f"{a} and {b} are {probe['axial_gap_mm']:.5g} mm apart axially. "
+                "Coupling is assumed. Check the external shaft or fasteners.")
+    if probe["status"] == "blocked":
+        play = probe["play_upper_by_direction_deg"]
+        return (f"With {b} fixed, {a} interfered at −{play['negative']:.5g}° "
+                f"and +{play['positive']:.5g}°. These bound angular play. "
+                "Rigid coupling is assumed.")
+    return (f"Coupling between {a} and {b} is unverified. {probe['reason']} "
+            "Check key or flat clearance and any external fastening. "
+            "The motion assumes rigid coupling.")
+
+
 def findings(data):
     fit_notes = []
     notes = []
@@ -167,7 +190,12 @@ def findings(data):
             notes.append(f"{a} to {b} nominal ratio {link['speed_ratio']:.5g}x on declared axes. "
                          "Pitch profiles and initial engagement probes passed.")
         else:
-            notes.append(f"{a} and {b} share a declared axis. Coupling is assumed.")
+            space = link.get("shaft_space", {})
+            if space.get("status") == "blocked":
+                name = space["hits"][0]["part"]
+                fit_notes.append(f"{name} occupies the {space['diameter_mm']:.5g} mm round shaft "
+                                 f"space between {a} and {b}. Check whether intentional.")
+            notes.append(_shaft_note(a, b, link.get("engagement")))
             bores = link.get("section_bores", {})
             for name, bore in bores.items():
                 if bore["offset_mm"] > _SHAFT_EPS_MM:

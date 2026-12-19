@@ -325,6 +325,17 @@ Rules the engine enforces:
   Part is named `part`. A value that holds no solid (a sketch, a face, an empty Part) is a
   `model_error` of type `NotASolid`. The engine flattens every part to its solids in world
   coordinates.
+- Inside `build`, [place rigid assemblies by named local frames](ASSEMBLY_FRAMES.md)
+  with `hotend_fit.frames.solve_frames(frames, mates, anchor="base")`. Each
+  `frames[part][feature]` has an `origin` in mm, a nonzero +Z `axis` and a perpendicular
+  +X `clock` direction. Each named mate gives `base` and `moving` as `part.feature`.
+  Optional `offset_mm` and `roll_deg` shift along and rotate about the base frame's
+  +Z. Both are signed and default to zero. Apply the returned build123d Locations
+  with `poses[name] * local_solid`. One anchor stays fixed. Every part must connect
+  to it. The helper checks closing mates in either direction and raises `ValueError`
+  for inconsistent loops. Limits are 64 parts, 64 frames per part and 128 mates.
+  These placements carry no proof of contact, fit or motion. Declare independent
+  targets on the resulting assembly.
 - Optional declarations, each a literal dict assigned once at the top level of the script. Like
   `PARAMS` they are read from the source with `ast.literal_eval` and validated in
   `hotend_fit.contract` or `hotend_fit.laws` with unknown keys rejected before any of the script runs. A declaration
@@ -568,6 +579,11 @@ These additional `checks` options preserve existing behavior when omitted.
   preparation keeps by default.
 - `contract`: measure the model's `CONTRACT` on the solids (check id `contract`, section 4.1)
   and add `questions` to the result. `checks.only` may name `contract` instead.
+- `interface_intent` optionally requests `drive` or `free_rotation` screening.
+  The core sends only this hint when the maker's wording clearly suggests a
+  particular behavior, for example “transmit torque” or “spin freely”. Ambiguous
+  wording or an explicit external fastening method can suppress the hint. The
+  engine receives no chat text. See `functional_probe` in section 4.4.
 - `undeclared_joints`: look for joints made without a feature card (`fit_pairs` results with
   `data.kind` = `undeclared`, section 4.4). In a multi-part build this also enables
   the optional result field `cylindrical_interfaces`. It lists up to 12 parallel,
@@ -604,12 +620,51 @@ Other ops, each on a fresh process that loads `model.brep` and `model.parts.json
 by a build with `outputs.brep`) from the job folder; the core copies the two files in:
 - `measure`: `{"op": "measure", "queries": [{"kind": "bbox", "part": "lid"}, {"kind": "distance",
   "a": {...}, "b": {...}}, {"kind": "volume"}, {"kind": "section", "plane": "XZ", "offset": 0}]}`.
-  Except for `holes`, omitting `part` selects the whole model. A distance selector is `{"part": name}`,
+  Except for `holes` and `joint_profile`, omitting `part` selects the whole model. A distance selector is `{"part": name}`,
   `{"part": name, "face": i}`, `{"part": name, "edge": i}` (indices as in mesh.json) or
   `{"point": [x, y, z]}`. Result: `results`, one object per query in order, each with `kind`,
   `ok` and either its values (`bbox`: `min`, `max`, `size`; `volume`: `volume`, `area`,
   `center_of_mass`; `distance`: `distance`, `point_a`, `point_b`; `section`: `area` and per part
   `area`, `regions`, `bbox`) or `error` when `ok` is false.
+  To inspect a line through the stored solids, use
+  `{"kind":"segment","start":[-2,0,3],"end":[22,0,3],"expect":"void"}`.
+  The optional `part` restricts the probe to one body. Coordinates are world XYZ in mm.
+  The result includes `length_mm`, `material_mm`, `void_mm` and ordered `intervals`
+  giving `start_mm` and `end_mm` from the start point and `parts` occupying that span.
+  An empty list means air. Optional `expect` checks for `void` or `material` over the
+  segment and returns `matches`. A successful measurement can contradict the expectation.
+  Keep endpoints off the boundary. If a query is inconclusive, offset the line
+  or place the endpoints beyond the faces. A clear line cannot establish tool
+  clearance across a whole opening. Probe adjacent paths or use a swept volume.
+  For a round shaft, tool or cable passage use a finite cylinder. For example
+  `{"kind":"shaft_clearance","start":[0,-8,0],"end":[0,14,0],"diameter_mm":5,"radial_gap_mm":0.2}`
+  tests a 5 mm diameter between two world points and a 0.2 mm radial allowance.
+  The ends are flat. The allowance never extends either end. Omit
+  `radial_gap_mm` for zero. Optional `part` restricts the test to a single named body.
+  A modeled pin is itself material, so select its mating part for a socket check.
+  Distinct endpoints and a positive diameter are required. Coordinates are
+  limited to ±100000 mm. Positive lengths must be at least 0.00001 mm.
+  The result has `scope: static_cylinder`, `checked_parts`, `length_mm`, both
+  requested dimensions, `status`, up to four `hits` and a count of `more_hits`.
+  A `blocked` hit intersects the actual cylinder. A `tight` hit occupies
+  only the added radial allowance. The overall status gives priority to blocked,
+  then tight. With no positive-volume intersections it is `clear`. Tangency
+  alone is permitted. Each hit lists the part, status, shared volume
+  (`overlap_mm3`) and the first and last axial extrema in mm from the start
+  (`first_mm`, `last_mm`). Separated obstructions may lie within those bounds.
+  Over 32 parts, more than 4096 candidate faces or an unresolved boolean
+  produce a query error. No clearance is established on error. The test does
+  not cover rotation, assembly order, elastic deformation or printer tolerances.
+
+  The query `{"kind":"joint_profile","moving":"bar","fixed":"rail","axis":"x"}`
+  inspects two distinct named solids. Use a lowercase cardinal axis. A
+  `prismatic` profile returns XYZ extents and centers for the bar, stock and
+  aperture, signed wall gaps in `gaps_mm` (null on an open side), axial
+  `margins_mm`, `engagement_mm` and optional centered square contact `play_deg`.
+  A `turned` profile reports pin and socket roles, diameters, axial spans,
+  radial gap and engagement. `heads` lists lower and upper shoulder properties.
+  Blind bores also report depth, floor, seat gap and signed flush offset.
+  Unsupported sections return `ok=false`. Measurements alone grant no approval.
   The section offset for both `measure` and `views` is a world coordinate in millimetres.
   XY uses Z, XZ uses Y, and YZ uses X.
   A `{"kind": "holes", "part": "lid", "start": 0}` query scans the stored solid of one part
@@ -664,6 +719,20 @@ by a build with `outputs.brep`) from the job folder; the core copies the two fil
     even when the volumes agree. The cuts share one non-destructive intersection.
     A pass requires two valid results with no solid remaining. An invalid remainder
     leaves the comparison unverified and blocks handoff.
+  - The optional `interfaces` array accepts up to six saved interface targets.
+    Explicit `interface` requirements (section 4.1) take priority. A conclusive
+    inferred probe (section 4.4) can also be replayed if room remains. Each entry contains
+    `requirement`, ordered `parts`, `target_sha256`, the exact `interface_target`
+    JSON string (up to 8192 characters), and the original `met` boolean or null.
+    The worker validates the target hash and identity, then repeats the test on
+    the reloaded STEP assembly in model coordinates. `data.step_interfaces` records
+    `build_met`, the remeasured `met`, `comparison`, the target identifiers, a
+    `declaration_sha256` over the exact string, a message and available measurements.
+    A `changed` verdict fails STEP. A missing conclusion, inconsistent identity or
+    failed measurement yields `unverified` and permits a retry unless a definite
+    mismatch already fails the file. A `same` verdict can preserve an unmet
+    requirement. File fidelity never upgrades a failed build check. A cached
+    positive STEP result must cover the same targets and outcomes.
   - The viewing 3MF must use millimetres and contain one uniquely named mesh per part.
     It checks the box and volume within meshing tolerances, rejects zero-area facets and
     checks that every edge occurs once in each direction. The indexed triangles and vertex
@@ -672,8 +741,8 @@ by a build with `outputs.brep`) from the job folder; the core copies the two fil
     section 3.3). `data.step` and `data.threemf` report the measurements by part.
     `data.differences` gives up to 16 findings and `data.more_differences` counts the rest.
     If a geometry operation cannot finish, the other file is still checked. The row fails
-    with `data.could_not_run` true and diagnostics in `data.exception`. Wall thickness, fits
-    and clashes remain separate build checks. No file leaves the job folder.
+    with `data.could_not_run` true and diagnostics in `data.exception`. Wall thickness,
+    feature card fits and general clash checks remain separate build checks. No file leaves the job folder.
 - `views`: `{"op": "views", "views": [...], "size": [768, 768]}`, optionally with
   `"section": {"plane": "XY"|"XZ"|"YZ", "offset": 0}` to cut the model open first. Result
   `artifacts.views` as for a build.
@@ -1287,6 +1356,7 @@ and `depth`, all in model coordinates in mm),
 `through_bore` (`part`, assembled midpoint `center` [x, y, z], `axis` x, y or z, default z,
 `diameter`, `length`, optional `tolerance` and `position_tolerance` each defaulting to
 0.01 mm, `min_wall` defaulting to 0.1 mm),
+`interface` (ordered `between` pair, `behavior` and its targets as described below),
 `keepout_box` (`part`, assembled `center` [x, y, z], positive `size` [x, y, z]),
 `wall_min` (`part`, `value`), `dimension` (`part`,
 `name`, `value`, `tolerance` default 0.1, optional `axis` of `x`, `y` or `z`), `fit` (`card`, `between` two different parts,
@@ -1361,6 +1431,71 @@ The engine reads `CONTRACT` from the script and validates it before the script r
   0.01 mm below the stated floor. A diameter or depth of 0.01 mm or less cannot be
   checked. Results report the requested `data.diameter`, `data.depth`, `data.center`
   and fixed `data.axis` (`+z`). The checker never moves the centre or swaps axes.
+- `interface` exercises two different, named single solids in assembly coordinates.
+  Optional [profile limits](JOINTS.md#check-both-sides-of-a-joint) use
+  `profile_limits`, an object of inclusive [minimum, maximum] intervals in mm.
+  Each interval applies to its whole measured range. `profile_mm` holds actual
+  ranges and `profile_targets_mm` the requested values. Missing evidence is
+  inconclusive unless another test demonstrates a violation. The unrounded
+  declaration participates in revision checks and STEP replay. Omitting
+  `profile_limits` preserves earlier target digests.
+  Up to six such requirements are allowed per contract. The first part in
+  `between` moves relative to the second. For example, a keyed shaft may need
+  `{"id":"coupling","kind":"interface","between":["shaft","knob"],"behavior":"drive","axis":"z","max_play_deg":5,"provenance":"guessed"}`.
+  Set `axis` to `x`, `y` or `z` (default `z`). Rotating tests accept a point
+  `origin` on that line. Without it the worker needs a unique matching pair of
+  cylindrical walls. Optional `min_engagement_mm` on a drive or free rotation
+  requires at least that much axial overlap on a single matching pin and bore
+  in the assembled pose. It must be positive. `engagement_mm` reports a span
+  only for two continuous cylindrical wall patches, each wider than half a turn.
+  Cross holes, ambiguous spans and split faces can leave this unverified.
+  Overlap alone establishes neither contact nor radial clearance. Omit the
+  field to preserve the target hash of a previously saved declaration.
+  The `behavior` selects the remaining fields.
+  - `drive` tests for interference blocking relative rotation in both directions
+    within a positive `max_play_deg` of at most 90° per direction. The check
+    also tests a recognized drive profile. Conflicting profile and whole-body
+    evidence can leave the result unresolved. This tests geometric coupling
+    without predicting torque, friction, adhesive or fastener strength.
+  - `free_rotation` samples a full turn. `slide` samples a signed, nonzero
+    `travel_mm` along the axis. Each uses 16 equal intervals including both
+    endpoints, checking for interference and optional limits `min_gap_mm` and
+    `max_gap_mm` on the nearest distance between the two parts at each sample.
+    Use a separate requirement for travel in the other direction.
+    A slide may also set a perpendicular `side_axis` and positive
+    `max_side_play_mm`, with optional `min_side_play_mm` (default 0). Both
+    sides must stop within the limit at start, middle and end of the stroke.
+    The probe allows 0.001 mm beyond the limit to witness contact. Clear
+    swept bounding boxes establish a minimum free stroke. A bounding box
+    intersection alone cannot establish interference or a stop.
+  - `retention` needs a clear starting pose and a witnessed rigid stop during
+    the signed, nonzero `travel_mm`. A proven clear stroke fails that retention
+    requirement. An inconclusive sweep leaves it unverified. This test gives no
+    release force. Pair it with a shorter `slide` to check for a premature jam.
+  - `seat` requires `seat_at` inside a flat face on the second part and
+    `gap_mm` (zero for contact). The fixed face normal determines the direction.
+    `tolerance_mm` defaults to 0.01 mm and must be positive and at most 1 mm.
+    The two parts must also be free of initial interference.
+
+  For a slide or retention test, `sweep` describes interference along the
+  whole stroke. A prismatic runner can supply its exact swept envelope. The
+  worker rebuilds it from a cap, checks both solid differences against the
+  original stock and extends the extrusion through the requested distance.
+  Other shapes can use a conservative swept bounding box. An empty envelope
+  intersection establishes `clear` within the volume tolerance. When material
+  intersects the envelope, the worker tries up to four extra positions.
+  Only an intersection of the actual posed parts establishes `blocked`.
+  `first_obstruction` is the signed distance of a witnessed collision, which
+  can occur after first contact. If neither conclusion is available, the row
+  reports `unresolved`. When requested, `swept_min_gap_mm` reports the minimum
+  distance for a clear prismatic sweep. Maximum gap, rotation and the slide's
+  lateral restraints remain sampled and can miss changes between stations.
+
+  Motion samples can miss narrow obstructions. The overlap threshold is
+  0.001 mm³. These tests cover rigid geometry only. The build row preserves
+  the exact declaration as a JSON string in `data.interface_target`, the
+  canonical target hash and the outcome in `data.met` (null if inconclusive).
+  Section 3.2 describes independent replay on STEP.
 - `through_bore` checks one straight round hole in the exact solid. For example,
   `{"id":"bolt","kind":"through_bore","part":"plate","center":[8,0,0],"diameter":4.5,"length":6,"provenance":"measured"}`
   requires a 4.5 mm bore along Z, with a straight wall from Z = -3 to Z = 3. The engine
@@ -2045,6 +2180,18 @@ All results have the id `fit_pairs`, `part` null, and are told apart by `data.ki
   misaligned interface fails that target. The result identifies both parts, a target hash,
   the measured gap or pin engagement and radial clearance where available. An explicit
   measurement does not establish a calibrated fit. A label alone produces no measurement.
+- `functional_probe`, an advisory `warn` with severity `warning` when
+  `checks.interface_intent` asks for screening. For two to four parts, the
+  worker looks for one unambiguous coaxial pair and suppresses a duplicate
+  test already declared for that pair, axis and behavior. An inferred drive
+  uses an assumed 10° limit per direction. The row records `scope: "inferred"`,
+  `behavior`, `met`, `actionable`, and when available the ordered `parts` and
+  `measurement`. A missing or ambiguous pair leaves `met` null. When `met` is
+  boolean, `data.replay` can supply a guessed declaration for STEP comparison
+  with `requirement` set to `inferred`, its `target_sha256` and the exact
+  `interface_target`. The worker omits this object if the ID is already taken
+  or six explicit interface targets use the full replay capacity. The inferred
+  check remains advisory and never blocks a build or changes a contract.
 - `pair`, one per mating pair. The faces are looked up on the finished parts and the pair is
   measured with the kernel's exact distance between the two faces; the measured clearance is the
   component of the vector between their closest points along the printed face's outward normal
@@ -3160,9 +3307,10 @@ answered to each of its calls is recorded in
 The same process serves one `review.run` instead of an `agent.run`
 (`hotend_agent/review.py`): one streamed model request through the egress, with no tools, no
 tool choice, no output format and no history. Params: `run_id`, `provider {kind, model,
-base_url}`, `egress_token`, `max_output_tokens`, `instructions` (the system prompt, at most
-8 000 characters), `text` (at most 25 000), `images` (at most 8 pictures of at most 2 MiB
-each, with names of up to 24 letters and spaces), and optionally
+base_url}`, `egress_token`, `max_output_tokens`, `instructions` (the core's nonempty system
+prompt, subject to the overall message and request size limits), `text` (at most 25 000
+characters), `images` (at most 8 pictures of at most 2 MiB each, with names of up to
+24 letters and spaces), and optionally
 `thinking_level` (`low`, `medium` or `high`, for a Google model only; it is sent as
 `thinkingConfig` with the level and nothing else). Each rendered picture has fields
 `{name, png_b64}`. At most two normal JPEGs with fields `{name, jpeg_b64}` may follow,
@@ -3175,8 +3323,11 @@ answer that Google blocks has the finish reason `content_filter`. `agent.cancel`
 process judges nothing of the answer and logs none of the instructions, text, pictures or
 answer; a `tool.call` during a review is refused by the core.
 
-The core sends (`review::input_text`, `review::views_for`): the fixed, pinned instructions
-(`crates/hotend-core/src/review_prompt.txt`, whose SHA-256 a test pins), effort `medium`,
+The core sends its own instructions, using `crates/hotend-core/src/review_prompt.txt`
+for full review or `review/selective_prompt.txt` for selective review. The version
+input digest binds the selective prompt digest and the exact measurement labels.
+The worker forwards complete instructions within the request byte budget.
+The request uses effort `medium`,
 at most 8 000 output tokens (`review::limits_of`: for Google's `gemini-4-neon` 16 000, thinking
 included, with the thinking level `medium`), and a description of the version and the maker's request.
 
@@ -4599,7 +4750,9 @@ that. It never delays a version, makes no model request and uses no network. The
 a completed check in `readback-v2.json` whether it passes or fails. `version_get` returns
 that row last in `checks` and the window shows it in Proof.
 An upgrade leaves an older `readback.json` in place and ignores it. The next requested
-check of that version uses the new comparisons. A completed v2 row is reused. A worker
+check of that version uses the new comparisons. Reuse of a completed v2 row that
+verifies STEP requires matching explicit interface evidence when the build has
+those targets (section 3.2). A worker
 failure produces no row, and an incomplete check (`data.could_not_run`) returns a failure
 and atomically updates `readback-v2-incomplete.json`. A completed comparison always
 takes precedence. Display and review can reuse a verified STEP from an incomplete
@@ -5199,8 +5352,9 @@ below, and on the person's click in the Print review
 Its doubts are another model's words: they mark nothing as checked, change no row, check or
 gate, and stop no print.
 
-- Reviews are on until turned off in Settings (`settings.review.automatic`). Hotend preserves an
-  earlier opt-out. The reviewer follows the cloud designer by default. First use explains
+- Reviews are off unless explicitly enabled in Settings (`settings.review.automatic` is
+  `true`). Missing or null preferences and old acknowledgments do not enable reviews.
+  Hotend preserves earlier opt-outs. The reviewer follows the cloud designer by default. First use explains
   which data the selected reviewer receives and that cloud calls can incur charges.
 - A local designer alone never enables image review. Choose an installed Ollama model that
   accepts images explicitly in Settings or run
@@ -5255,12 +5409,34 @@ reviewer look at it, gives its doubts to the designer, and lets it look again at
 designer made (`crates/hotend-core/src/review_cycle.rs`, `core/cycle_ops.rs`). The window's core
 does this (`CoreConfig::review_cycle`). The CLI opts in with `chat --review-rounds N`,
 where 0 means report only and 1–5 permit that many corrections. This invocation leaves the
-saved review limit unchanged and honours a disabled reviewer. The CLI waits for its own
+saved settings unchanged and honours an explicit or historical opt-out. The CLI waits for its own
 message’s review to finish and emits `HOTEND_REVIEW_JSON=` followed by a single JSON object
 on stderr. It reports the end, versions, counts, tokens and known cost in cents, with
 `open` and `questions` as counts. An ineligible cycle returns `waiting` with `why`.
 A message without a cycle returns `not_started`. Scripted chat cannot enable review.
 
+- **Selective review.** `settings.review.selective` defaults to false. It only
+  chooses the scope of enabled reviews. `hotend settings set --reviews selective`
+  enables it. `--reviews on` restores full review and `--reviews off` disables both.
+  For a single CLI chat, pair `--review-selective` with `--review-rounds 0`
+  for advice or `--review-rounds 1` to allow a repair. Higher settings still
+  permit just one selective correction. Stored preferences remain unchanged.
+  A checked routine part returns `waiting` with `why=not_needed` before contacting
+  the reviewer. Other triggers include visual requests, unresolved use or
+  interface results, complex assemblies and motion. Printer holds alone are
+  insufficient. The audit stores the reason for a selective cycle.
+- **Evidence for a correction.** The core assigns labels such as `test:1` to
+  witnessed, reproducible misses on the reviewed revision. Only a contradiction
+  tied to an offered label can start a correction. Other concerns stay in the
+  summary (`advisory`). The correction can use read-only `plan_design` and
+  `compare_designs` in addition to the usual correction tools. A failed trial
+  can guide the next probe, but cannot qualify as a solution. A correction
+  must resolve the selected measurement and keep the previous targets, parts,
+  protected values and successful checks. A corrected inferred joint must
+  demonstrate the same behavior on the same joint and support STEP replay.
+  `unchanged` means no correction was saved. After a successful recheck the
+  summary says `verified_correction` and identifies remaining concerns without
+  calling the reviewer again. Inferred targets stay editable by the maker.
 - **Start.** Never after a slider, an edit, a revert or the cycle's own messages. It needs the
   reviewer on, a model that can review, any required key, no blocking design failure and a passing
   comparison of the exported files. Missing or incomplete comparisons block automatic
@@ -5275,8 +5451,8 @@ A message without a cycle returns `not_started`. Scripted chat cannot enable rev
 - **A round.** The reviewer's doubts go to the designer as a message written by Hotend
   (`fix_message`), each one a numbered, quoted line at its full length, with the words that
   they are another model's and not the maker's wishes. It is kept under the transcript role `reviewer`, never as
-  the maker's own words. That run has no web research and only the tools of
-  `gateway::tools::FIX_TOOLS`. When partial edits are available, a correction
+  the maker's own words. That run has no web research and uses
+  `gateway::tools::FIX_TOOLS` plus the two read-only tools for a selected measurement. When partial edits are available, a correction
   can inspect the feature graph and replace existing functions. The correction
   path for `edit_features` refuses parameter edits, requirement edits and restores.
   Version matching, optional solid preservation and cycle rollback still apply.

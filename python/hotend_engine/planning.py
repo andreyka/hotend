@@ -36,6 +36,14 @@ def solve_dimensions(model, request):
             raise ValueError("Fixed inputs failed independent numeric replay.")
         return start, [plan_layout(model.contract), *fixed]
     if model.laws is None:
+        # Numerical laws are optional for geometry-only feedback. A direct
+        # CAD probe may vary only bounded style inputs named by an actual
+        # mechanical requirement, with no claim about analytic feasibility.
+        if model.contract is not None and not request.sizes_only and request.goal == "nearest":
+            linked = {name for r in model.contract.requirements
+                      if r.kind in ("interface", "thread_pair", "d_shaft") for name in r.params}
+            if adjust <= linked:
+                return start, []
         raise ValueError("Declare LAWS with the limits that must hold before planning.")
     # Unselected inputs and a CAD feedback probe are fixed only for this query.
     # Preserve their real type, provenance and full range in the final report.

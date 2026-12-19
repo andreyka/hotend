@@ -90,9 +90,11 @@ export function Setup() {
           <AiSection value={chosen} onChange={setProvider} onStored={setStored} onKeySaved={keySaved} scripted={client.transport === "bridge"} />
           {receiver ? (
             <p className="t-caption max-w-[68ch] text-app-text-2" data-testid="setup-reviewer">
+              {review?.selective ? `${H.reviews.selectiveOn} ` : null}
               {receiver.kind === "ollama"
                 ? H.reviews.localReceives
-                : review?.provider ? H.reviews.receives(H.providers[receiver.kind]) : H.reviews.firstStart}
+                : review?.provider || review?.selective ? H.reviews.receives(H.providers[receiver.kind]) : H.reviews.firstStart}
+              {review?.selective && receiver.kind !== "ollama" ? ` ${H.reviews.spends}` : null}
             </p>
           ) : null}
         </Card>

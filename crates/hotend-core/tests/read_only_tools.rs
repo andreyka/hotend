@@ -714,3 +714,138 @@ def build(p, ctx):
     );
     assert_eq!(before, state(core, t.tmp.path(), &p.id).await);
 }
+
+#[tokio::test]
+async fn interface_repair_rebuilds_actual_bodies_and_keeps_the_original_goal() {
+    let Some(t) = common::open_core(
+        "interface_repair_rebuilds_actual_bodies",
+        CoreConfig::default(),
+    )
+    .await
+    else {
+        return;
+    };
+    let core = &t.core;
+    let p = core.project_create("Adjust fit").await.unwrap();
+    let session = RunSession::new("fit-plan", &p.id, &p.id);
+    let before = state(core, t.tmp.path(), &p.id).await;
+    let code = r#"from build123d import Box,Pos,Cylinder
+PARAMS={"gap":{"default":0.45,"min":0.10,"max":0.90,"provenance":"style"}}
+CONTRACT={"name":"Coupling","parts":["pin","knob"],"requirements":[
+ {"id":"drive","kind":"interface","between":["pin","knob"],"behavior":"drive",
+  "max_play_deg":5,"provenance":"measured","params":["gap"]}]}
+USE={"kind":"other","purpose":"Turn the pin","characteristics":[
+ {"id":"rotation","feature":"drive face","part":"knob","what":"Transfer rotation",
+  "proof":{"requirement":"drive"}}]}
+def profile(r,d,h):
+    return Cylinder(r,h).cut(Pos(d+6,0,0)*Box(12,24,26))
+def build(p,ctx):
+    return {"pin":profile(4,3,16),"knob":Cylinder(10,8).cut(profile(4.1,3+p.gap,12))}
+"#;
+    let plan = core
+        .gateway()
+        .call(
+            &session,
+            "plan_design",
+            json!({"code":code,"adjust":["gap"]}),
+        )
+        .await;
+    let text = plan.text_content();
+    assert!(plan.ok, "{:?}", plan.error);
+    for piece in [
+        "Trial 1 (CAD) check_error",
+        "Trial 2 (CAD) ok",
+        "gap=0.1 mm",
+        "Interface check",
+        "CAD checks completed",
+    ] {
+        assert!(text.contains(piece), "{piece} missing in {text}");
+    }
+    assert_eq!(state(core, t.tmp.path(), &p.id).await, before);
+
+    // An actual first write can be a check_error with no passing ancestor.
+    // A retry must still meet the original play limit.
+    let session = &session;
+    let write = |src: String| async move {
+        core.gateway()
+            .call(session, "write_model_code", json!({"code":src}))
+            .await
+    };
+    let miss = write(code.to_owned()).await;
+    assert!(miss.ok, "{:?}", miss.error);
+    assert!(
+        miss.text_content().contains("repair: functional_interface"),
+        "{}",
+        miss.text_content()
+    );
+    let weaker = write(code.replace("\"max_play_deg\":5", "\"max_play_deg\":20")).await;
+    assert!(!weaker.ok, "{}", weaker.text_content());
+    assert_eq!(weaker.error.unwrap().code, "design_conflict");
+    let fixed = write(code.replace("0.45", "0.10")).await;
+    assert!(fixed.ok, "{:?}", fixed.error);
+    assert!(
+        fixed.text_content().starts_with("status: ok"),
+        "{}",
+        fixed.text_content()
+    );
+}
+
+#[tokio::test]
+async fn joint_profile_measures_the_saved_pair_without_changing_the_design() {
+    let Some(t) = common::open_core("joint_profile", CoreConfig::default()).await else {
+        return;
+    };
+    let core = &t.core;
+    let project = core.project_create("Inspect the guide").await.unwrap();
+    let id = &project.id;
+    let session = RunSession::new("measure-profile", id, id);
+    let code = r#"from build123d import Box, Pos
+PARAMS={}
+CONTRACT={"name":"Guide","parts":["bar","rail"],"requirements":[
+    {"id":"slide","kind":"interface","between":["bar","rail"],"behavior":"slide",
+     "axis":"x","travel_mm":-3,"profile_limits":{"side_gap":[0.1,0.35]},"provenance":"guessed"}]}
+USE={"kind":"other","purpose":"Guide a moving bar","characteristics":[
+    {"id":"guided","feature":"slot","part":"rail","what":"Travel freely","proof":{"requirement":"slide"}}]}
+def build(p,ctx):
+    return {"bar":Pos(0,0.08,0)*Box(12,4,5), "rail":Box(28,12,12)-Box(32,4.5,5.5)}
+"#;
+    let build = core
+        .gateway()
+        .call(&session, "write_model_code", json!({"code":code}))
+        .await;
+    assert!(build.ok, "{:?}", build.error);
+    let before = state(core, t.tmp.path(), id).await;
+    let out = core
+        .gateway()
+        .call(
+            &session,
+            "measure",
+            json!({"queries":[
+        {"kind":"joint_profile","moving":"bar","fixed":"rail","axis":"x"},
+        {"kind":"segment","start":[0,-7,0],"end":[0,7,0]},
+        {"kind":"segment","start":[0,-2.2,0],"end":[0,-2,0],"expect":"void"},
+        {"kind":"segment","start":[0,2,0],"end":[0,2.2,0],"expect":"void"}]}),
+        )
+        .await;
+    let text = out.text_content();
+    assert!(
+        out.ok && text.contains("prismatic") && text.contains("gaps_mm"),
+        "{text}"
+    );
+    let line = text.lines().next().unwrap().strip_prefix("1. ").unwrap();
+    let row: Value = serde_json::from_str(line).unwrap();
+    let path = |n: usize| -> Value {
+        let line = text.lines().nth(n).unwrap().split_once(". ").unwrap().1;
+        serde_json::from_str(line).unwrap()
+    };
+    let stack = path(1);
+    assert_eq!(stack["material_mm"], 11.5, "{text}");
+    assert_eq!(stack["intervals"][1]["parts"], json!(["rail"]));
+    assert_eq!(stack["intervals"][3]["parts"], json!(["bar"]));
+    assert_eq!(path(2)["matches"], true);
+    assert_eq!(path(3)["matches"], false);
+    for (side, expected) in [("-y", 0.33), ("+y", 0.17)] {
+        assert!((row["gaps_mm"][side].as_f64().unwrap() - expected).abs() < 1e-6);
+    }
+    assert_eq!(before, state(core, t.tmp.path(), id).await);
+}

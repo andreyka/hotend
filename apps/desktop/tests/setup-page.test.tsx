@@ -133,6 +133,7 @@ describe("Set up Hotend", () => {
     const { client, calls } = await firstStart();
     await open(client);
     const page = screen.getByTestId("setup");
+    expect(screen.queryByTestId("setup-reviewer")).toBeNull();
     expect(page.textContent).toContain("Web research (optional)");
     expect(page.textContent).toContain(H.setup.researchLater);
     expect(screen.getByTestId("research-source-built_in").textContent).toContain("Save your AI key above first.");
@@ -141,6 +142,21 @@ describe("Set up Hotend", () => {
     expect(calls.settings_set).not.toHaveBeenCalled();
     expect(calls.research_source_set).not.toHaveBeenCalled();
     expect(calls.research_consent_ask).not.toHaveBeenCalled();
+  });
+
+  it("describes selective review on setup when a cloud designer will also review", async () => {
+    const base = await cableBoxClient({}).settings_get();
+    const review = { automatic: true, selective: true };
+    const { client, calls } = await firstStart({
+      settings_get: vi.fn(() => Promise.resolve({ ...base, provider: null, review })),
+    });
+    await open(client);
+    const text = screen.getByTestId("setup-reviewer").textContent;
+    expect(text).toContain(H.reviews.selectiveOn);
+    expect(text).toContain(H.reviews.receives("Anthropic"));
+    expect(text).toContain(H.reviews.spends);
+    expect(text).not.toContain("checks each new design");
+    expect(calls.settings_set).not.toHaveBeenCalled();
   });
 
   it.each([true, false])("shows a saved local reviewer on setup only when enabled (%s)", async (automatic) => {

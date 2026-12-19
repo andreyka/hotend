@@ -7,6 +7,7 @@ Backlash is the total tangential gap at the outer pitch circle in mm. This
 approximate, faceted involute is for a prototype. Check the bore fit, print a
 test pair and check free rotation under load. Round seats need a separate way
 to lock the gears. No fit card verifies the tooth contact or torque.
+For several stages in Hotend, read_docs "bevel train".
 Tags: bevel gears, right angle, gearbox, pitch cone, shaft, transmission
 """
 
@@ -34,8 +35,8 @@ MOTION = {"paths": [{"id": "mesh", "steps": 4, "mechanism": {
 
 
 def bevel_pair(apex, driver_axis, driven_axis, teeth, module, bore, *,
-               face_fraction=0.28, backlash=0.1):
-    """Return the two gears, with matching cone distances and separate round bores."""
+               face_fraction=0.28, backlash=0.1, driven_bore=None):
+    """Return two gears. The driven bore defaults to the driver bore, both diameters in mm."""
     axes = {"+x": (1, 0, 0), "-x": (-1, 0, 0), "+y": (0, 1, 0),
             "-y": (0, -1, 0), "+z": (0, 0, 1), "-z": (0, 0, -1)}
     if driver_axis not in axes or driven_axis not in axes or driver_axis[1] == driven_axis[1]:
@@ -44,10 +45,13 @@ def bevel_pair(apex, driver_axis, driven_axis, teeth, module, bore, *,
     if not (12 <= min(a, b) <= max(a, b) <= min(120, 2 * min(a, b)) and
             a == int(a) and b == int(b)):
         raise ValueError("Use integer tooth counts from 12 to 120 and ratios up to 2:1")
-    if not (0 < bore and 0 < module and 0 < backlash < 0.4 * module and 0 < face_fraction <= 1 / 3):
+    if driven_bore is None:
+        driven_bore = bore
+    if not (0 < bore and 0 < driven_bore and 0 < module and 0 < backlash < 0.4 * module
+            and 0 < face_fraction <= 1 / 3):
         raise ValueError("Check bore, module, backlash and face fraction")
 
-    def gear(n, other, axis, toward, phase):
+    def gear(n, other, axis, toward, phase, diameter):
         # Equivalent spur gear on the back cone, projected onto a plane normal to the shaft.
         radius, reach = module * n / 2, module * other / 2
         cosine = math.cos(math.atan(n / other))
@@ -62,7 +66,7 @@ def bevel_pair(apex, driver_axis, driven_axis, teeth, module, bore, *,
             half = pitch_half + (math.tan(alpha) - alpha - math.tan(t) + t) / cosine
             flank.append((radius + h / cosine, half))
         # At the toe even the chords between adjacent root points must clear the bore.
-        if (1 - face_fraction) * flank[0][0] * math.cos(math.pi / n) <= bore / 2:
+        if (1 - face_fraction) * flank[0][0] * math.cos(math.pi / n) <= diameter / 2:
             raise ValueError("Bore reaches the root of the small end")
         points = []
         for i in range(int(n)):
@@ -74,10 +78,11 @@ def bevel_pair(apex, driver_axis, driven_axis, teeth, module, bore, *,
         sections = [Wire.make_polygon([(x * k, y * k, reach * k) for x, y in points], close=True)
                     for k in (1 - face_fraction, 1)]
         blank = Solid.make_loft(sections, ruled=True)
-        part = blank - Cylinder(bore / 2, 3 * reach)
+        part = blank - Cylinder(diameter / 2, 3 * reach)
         return Plane(origin=apex, x_dir=axes[toward], z_dir=axes[axis]).location * part
 
-    return gear(a, b, driver_axis, driven_axis, 0), gear(b, a, driven_axis, driver_axis, 1)
+    return (gear(a, b, driver_axis, driven_axis, 0, bore),
+            gear(b, a, driven_axis, driver_axis, 1, driven_bore))
 
 
 def build(p, ctx):

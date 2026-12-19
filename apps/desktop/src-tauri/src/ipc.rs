@@ -345,8 +345,7 @@ shell_commands! {
     fn research_consent_withdraw() -> ();
 
     // ---- the design review ----
-    /// Shows Hotend's own dialog, outside the page, with what a design review of this version
-    /// sends, to whom and at what cost; reviews are turned on only if the person agrees there.
+    /// Returns whether the person has enabled design reviews in Settings.
     fn review_consent_ask(project_id: String, version: u32) -> Wire<ReviewConsentAnswer, w::ReviewConsentAnswer>;
     /// Turns design reviews off.
     fn review_consent_withdraw() -> ();

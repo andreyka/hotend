@@ -1,8 +1,8 @@
 # Hotend on CADGenBench
 
-[CADGenBench](https://huggingface.co/datasets/HuggingAI4Engineering/cadgenbench-data) provides 49 drawing-to-solid requests and 32 changes to existing STEP models. Each case gets one fresh Hotend project. We keep the active STEP after automatic review. Missing and invalid outputs count toward the 81 cases.
+[CADGenBench](https://huggingface.co/datasets/HuggingAI4Engineering/cadgenbench-data) provides 49 drawing-to-solid requests and 32 changes to existing STEP models. Each case gets one fresh Hotend project. We keep the final active STEP. Missing and invalid outputs count toward the 81 cases.
 
-A scripted check tests transport, review, export and the upstream STEP validity gate. The fixture translates an imported STEP by 1 mm along X and uses a calibration block for inputs without a native solid. This exercises editing and says nothing about task accuracy. **Only the [CADGenBench Space](https://huggingface.co/spaces/HuggingAI4Engineering/CADGenBench) has the private references needed to grade shape, interfaces and topology.** None of these commands upload an answer or a score.
+Fresh benchmark projects use the default of automatic review off. A scripted check tests transport, zero reviewer calls, export and the upstream STEP validity gate. The fixture translates an imported STEP by 1 mm along X and uses a calibration block for inputs without a native solid. This exercises editing and says nothing about task accuracy. **Only the [CADGenBench Space](https://huggingface.co/spaces/HuggingAI4Engineering/CADGenBench) has the private references needed to grade shape, interfaces and topology.** None of these commands upload an answer or a score.
 
 ## Prepare the inputs and validator
 

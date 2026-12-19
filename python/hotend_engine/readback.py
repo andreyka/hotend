@@ -8,12 +8,13 @@ STEP reader), measures what they hold and compares that with the built solids.
 What is compared, per part:
 - STEP: its name, solid count, box, volume, round holes, B-rep validity, closed edges and
   independent tessellation, then whether either body has material outside the other.
-  A through bore must clear its diameter across the part.
+  A through bore must clear its diameter across the part. Interactive readback also
+  replays explicit functional interface requirements on the imported assembly.
 - 3MF: its name, the box and volume within the mesh tolerance, a closed, consistently oriented
   surface, and the vertices and facets of the design's print mesh. The unit must be mm.
 
 Guarantees: `differences` is empty only when every one of these agrees and nothing is left
-over in either file; each difference is one plain sentence. Wall thickness, fits and clashes
+over in either file; each difference is one plain sentence. Wall thickness, other fits and clashes
 are not measured again here: the checks of the build measure them on the same solids.
 """
 
@@ -22,6 +23,7 @@ from __future__ import annotations
 import hashlib
 import math
 from collections.abc import Callable
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -39,6 +41,7 @@ from .export import (
 from .parts import NamedPart, bbox_json, edge_defects
 from .plate3mf import closed_and_oriented
 from .reference_io import MeshPart, ReferenceFileError, read_reference_file
+from .request import ReadBackInterface
 
 FOLDER = "readback"
 #: The id of the one row this op reports.
@@ -300,13 +303,15 @@ def _has_extra_material(body: Any, other: Any) -> bool:
     return False
 
 
-def check_step(parts: list[NamedPart], path: Path) -> dict:
+def check_step(parts: list[NamedPart], path: Path, *,
+               interfaces: tuple[ReadBackInterface, ...] = ()) -> dict:
     """The STEP file against the design: what it holds and how it differs."""
     try:
         read = read_step(path)
     except ReferenceFileError as exc:
         return {"parts": [], "differences": [f"STEP: {exc}"]}
     said = _names([part.name for part in parts], list(read), "STEP")
+    names_match = not said
     incomplete = []
     rows = []
     for part in parts:
@@ -346,10 +351,23 @@ def check_step(parts: list[NamedPart], path: Path) -> dict:
         rows[-1]["closed"] = True
         if _has_extra_material(part.shape, shape):
             said.append(f"{what} has material in different places than the design")
+    report = {"parts": rows}
+    if interfaces and names_match:
+        from .step_interfaces import compare_interfaces
+
+        imported = [NamedPart(p.name, read[p.name], p.color) for p in parts]
+        report["interfaces"] = compare_interfaces(imported, interfaces)
+        for item in report["interfaces"]:
+            label = f"STEP: interface '{item['requirement']}'"
+            if item["comparison"] == "changed":
+                said.append(f"{label} changed from the build. {item['message']}")
+            elif item["comparison"] == "unverified":
+                incomplete.append(f"{label} could not be verified. {item['message']}")
     # A definite mismatch in another part still fails the file.
     if incomplete and not said:
-        return {"parts": rows, "differences": incomplete, "exception": incomplete[0]}
-    return {"parts": rows, "differences": said + incomplete}
+        report["exception"] = incomplete[0]
+    report["differences"] = said + incomplete
+    return report
 
 
 def _same_mesh(shape: Any, mesh: MeshPart) -> bool:
@@ -434,16 +452,24 @@ def _sentence(parts: list[NamedPart], said: list[str], incomplete: bool) -> str:
     return f"The exported files do not match the design. {said[0]}{more}."
 
 
-def read_back(parts: list[NamedPart], job_dir: Path) -> CheckResult:
+def read_back(parts: list[NamedPart], job_dir: Path,
+              interfaces: tuple[ReadBackInterface, ...] = ()) -> CheckResult:
     """For a split copy check the actual staged STEP. Always check the fresh 3MF."""
     folder = job_dir / FOLDER
     folder.mkdir(exist_ok=True)
     staged = job_dir / "staged.step"
     saved = staged.is_file()
     step = staged if saved else folder / "model.step"
-    files = {"step": _checked_file(check_step, "STEP", parts, step, None if saved else write_step),
+    check = partial(check_step, interfaces=interfaces) if interfaces else check_step
+    files = {"step": _checked_file(check, "STEP", parts, step, None if saved else write_step),
              "threemf": _checked_file(check_3mf, "3MF", parts, folder / "model.3mf", write_3mf)}
     row = _summary(parts, files)
+    if reports := files["step"].get("interfaces"):
+        row.data["step_interfaces"] = reports
+        if row.data["formats"]["step"] == PASS:
+            row.message += f" STEP interface results matched the build ({len(reports)} checked)."
+            if unmet := sum(r["met"] is False for r in reports):
+                row.message += f" The build and STEP both missed {unmet} of those targets."
     if saved and row.status == PASS:
         with step.open("rb") as stream:
             row.data["staged_step_sha256"] = hashlib.file_digest(stream, "sha256").hexdigest()

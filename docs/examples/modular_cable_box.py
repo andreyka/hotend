@@ -7,8 +7,8 @@ from build123d import *
 from hotend_fit import cards
 
 PARAMS = {
-    # Inside sizes. From about 253 mm the box no longer fits the X2D's main nozzle; 200 mm
-    # also keeps it inside the auxiliary nozzle's reach.
+    # Inside sizes. At default depth and wall, 256 mm fits diagonally on the X2D.
+    # Keep room for larger depths and auxiliary nozzle use.
     "width": {"default": 120.0, "min": 60.0, "max": 200.0, "unit": "mm",
               "label": "Inside width", "provenance": "guessed"},
     # Under about 7.5 mm the lid's rails no longer fit the opening. The screw boss stands in

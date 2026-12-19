@@ -150,9 +150,9 @@ class PublicRunTests(unittest.TestCase):
             trial / "agent/accounting.json",
             {
                 "submitted": True,
-                "review_calls": 1,
-                "review_end": "nothing_more",
-                "output_tokens": 4000,
+                "review_calls": 0,
+                "review_end": None,
+                "output_tokens": 3000,
             },
         )
         public.write_json(
@@ -166,8 +166,8 @@ class PublicRunTests(unittest.TestCase):
             "case": "t1-case001",
             "model": args.model,
             "effort": args.effort,
-            "model_requests": 4,
-            "output_tokens": 4000,
+            "model_requests": 3,
+            "output_tokens": 3000,
             "budget": 500000,
             "pins": {"data_commit": public.PUBLIC_COMMIT},
             "usage_unread": 0,
@@ -183,6 +183,7 @@ class PublicRunTests(unittest.TestCase):
         (job / "results.jsonl").write_text(json.dumps(row))
         result = runner.check(args, job)
         self.assertFalse(result["reportable"])
+        self.assertEqual(result["reviews"], 0)
         self.assertEqual(result["cases"], 1)
         self.assertNotIn("mean", result)
         self.assertNotIn("case001", json.dumps(result))

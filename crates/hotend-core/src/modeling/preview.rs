@@ -55,6 +55,7 @@ impl Modeler {
             checks: CheckOptions {
                 require_use: true,
                 min_wall: crate::profiles::wall_limit(&self.settings()?),
+                interface_intent: design.interface_intent.map(str::to_owned),
                 ..CheckOptions::product()
             },
             ..BuildRequest::default()

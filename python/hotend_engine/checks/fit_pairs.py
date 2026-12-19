@@ -244,6 +244,10 @@ def fit_pairs(env: CheckEnv) -> list[CheckResult]:
     extra = _not_rebuilt(env) + _taken_without_a_card(env, declared) + _undeclared(env)
     if env.assembly is not None:
         extra.extend(check_mates(env))
+    if env.options.interface_intent:
+        from .functional import screen_intent
+
+        extra.extend(screen_intent(env))
     if not declared:
         return extra or [
             CheckResult("fit_pairs", SKIPPED, ERROR, "Skipped: no declared fits.")

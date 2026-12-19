@@ -26,9 +26,13 @@ async fn repair_restores_the_last_verified_ancestor_and_respects_a_new_head() {
         chat_id: id.clone(),
         version: 1,
         id: new_id(),
+        selective: None,
         scope: MessageScope {
             budget: crate::egress::MessageBudget::new(&core.settings_get().await.unwrap()),
             export_target: None,
+            visual: false,
+            intent: None,
+            target: None,
         },
         stop,
     };

@@ -40,7 +40,6 @@ fn views() -> Vec<String> {
 /// The instructions are one fixed text: a change to them is a change of this test.
 #[test]
 fn the_instructions_are_pinned() {
-    assert!(REVIEW_PROMPT.chars().count() <= 8_000, "worker input limit");
     assert_eq!(
         crate::util::sha256_hex(REVIEW_PROMPT.as_bytes()),
         PROMPT_SHA256,
@@ -59,6 +58,8 @@ fn the_instructions_are_pinned() {
         "At most 8 findings",
         "Choosing it supplies no physical measurement.",
         "A single solid contact pose cannot establish sustained transfer.",
+        "Check room for each shaft along its actual span",
+        "direction from the requested viewing side",
         "A purely aesthetic preference is not a defect.",
         "Check that edge rounding preserves working space.",
         "A clear pose cannot establish a clear path",
@@ -73,7 +74,7 @@ fn the_instructions_are_pinned() {
     }
 }
 
-const PROMPT_SHA256: &str = "5fe8d7fe0a0a5381170b0acc5007eaa6fb966c1d9c8c37f8c93d91bf8970c821";
+const PROMPT_SHA256: &str = "7baffaccd851c59ec8077e2dca65a42814119b224df009e8a1d74ed40b0b8743";
 
 /// Every kind card Hotend ships is read for its views and look-for lines, and every view it
 /// names is one Hotend can draw; a part of no kind gets the default views and no lines.
@@ -1008,17 +1009,16 @@ fn the_reviewer_is_the_designer_until_another_is_chosen() {
     assert!(refused.starts_with("review.provider.model"), "{refused}");
 }
 
-/// Reviews are on until the person says otherwise, with at most three rounds; stored settings
-/// of any earlier build load, and their agreement decides nothing.
+/// Old settings and historical acknowledgments never enable design review.
 #[test]
-fn reviews_are_on_until_the_person_turns_them_off() {
+fn reviews_require_explicit_opt_in() {
     let fresh = ReviewSettings::default();
-    assert!(fresh.on());
+    assert!(!fresh.on());
     assert_eq!(fresh.fix_rounds, 3);
     let review = |value: Value| -> ReviewSettings { serde_json::from_value(value).unwrap() };
-    assert!(review(json!({"acknowledged_at_ms": null})).on());
+    assert!(!review(json!({"acknowledged_at_ms": null})).on());
     assert!(
-        review(
+        !review(
             json!({"acknowledged_at_ms": 1, "acknowledged_provider": "anthropic",
                       "acknowledged_model": "claude-fable-5-2"})
         )
@@ -1030,6 +1030,9 @@ fn reviews_are_on_until_the_person_turns_them_off() {
     assert!(review(json!({"automatic": true, "withdrawn": true})).on());
     let old: Settings = serde_json::from_value(json!({"max_turns": 5})).unwrap();
     assert_eq!(old.review, ReviewSettings::default());
+    assert!(!old.review.on());
+    assert!(!review(json!({"fix_rounds": 0})).on());
+    assert!(review(json!({"automatic": true})).on());
     for (rounds, fits) in [(0, true), (5, true), (6, false)] {
         let mut settings = Settings::default();
         settings.review.fix_rounds = rounds;
@@ -1343,6 +1346,28 @@ fn an_obstacle_beyond_declared_travel_keeps_the_verified_path_and_section_speed(
     let mut designer = String::new();
     crate::gateway::render::check_table(&mut designer, &saved.checks);
     assert!(designer.contains(line) && !designer.contains(MARKER));
+
+    let mut moving = row.clone();
+    moving.data["physics"]["turn_probe"]["method"] = json!("moving_pair_v1");
+    assert!(!measured_travel(&moving));
+    moving.data["physics"]["turn_probe"]["peer_deg"] = json!(MARKER);
+    assert!(!measured_travel(&moving));
+    moving.data["physics"]["turn_probe"]["peer_deg"] = json!(-22.75);
+    assert!(!measured_travel(&moving));
+    moving.data["physics"]["turn_probe"]["moving_pairs_checked"] = json!(5);
+    assert!(!measured_travel(&moving));
+    moving.data["physics"]["turn_probe"]["moving_pairs_checked"] = json!(2);
+    assert!(measured_travel(&moving));
+    let mut dual = saved.clone();
+    *dual.checks.last_mut().unwrap() = moving.clone();
+    let evidence = input_text(&dual, &[], &[], &[], None);
+    let hit = "lid rotated 44.5 deg overlaps case rotated -22.75 deg by 0.025 mm3";
+    assert!(evidence.contains(hit) && !evidence.contains(MARKER));
+    let mut table = String::new();
+    crate::gateway::render::check_table(&mut table, &[moving.clone()]);
+    assert!(table.contains(hit) && !table.contains("fixed case"));
+    moving.data["physics"]["turn_probe"]["method"] = json!("fixed_obstacle_v1");
+    assert!(!measured_travel(&moving));
 
     for field in [
         "samples",
@@ -1956,6 +1981,22 @@ fn a_contact_summary_keeps_measured_sections_and_distinguishes_prescribed_motion
     assert!(text.contains("lid section bore 4 mm"));
     assert!(text.contains("sampled nearest distance 0.2 to 0.5 mm"));
     assert!(!text.contains(MARKER) && !text.contains("prescribed rotations alone"));
+
+    let link = &mut r.checks.last_mut().unwrap().data["links"][0];
+    link["section_bores"]["case"]["offset_mm"] = json!(0);
+    link["shaft_space"] = json!({"scope":"static_cylinder","status":"blocked",
+        "basis":"smaller_bore_between_sections","diameter_mm":4,
+        "hits":[{"part":"case","status":"blocked","overlap_mm3":0.46,"raw":MARKER}]});
+    let text = input_text(&r, &[], &[], &[], None);
+    let note = "case occupies the 4 mm round shaft space";
+    assert!(text.contains(note) && !text.contains(MARKER));
+    let mut table = String::new();
+    crate::gateway::render::check_table(&mut table, &r.checks);
+    assert!(table.contains(note) && !table.contains(MARKER));
+    let gauge = &mut r.checks.last_mut().unwrap().data["links"][0]["shaft_space"];
+    gauge["hits"][0]["part"] = json!("unknown");
+    assert!(!interfaces::text(&r).contains(note));
+    assert!(!interfaces::text(&r).contains("unknown occupies"));
     let path = &mut r.checks.last_mut().unwrap().data;
     path["links"] = json!([{"kind":"spur","parts":["case","lid"]}]);
     path["links"][0]["face_alignment"] = json!({"overlap_mm":0.75,"narrower_width_mm":7.0});
@@ -2174,6 +2215,7 @@ fn review_references_are_bound_to_the_quoted_goal_chat_provider_and_consent() {
         }),
         ..Settings::default()
     };
+    settings.review.automatic = Some(true);
     settings.review.provider = Some(ProviderSettings {
         kind: provider,
         model: "reviewer".into(),

@@ -568,9 +568,140 @@ class ThreadPair(_RadialFit):
         return f"the screw travel and clearance between '{self.between[0]}' and '{self.between[1]}'"
 
 
+# Closed inclusive intervals, in millimetres. Bound the whole measured range,
+# not the nearest gap alone. Negative recess (flush offset) is meaningful.
+_ProfileBound = Annotated[StrictFloat, Field(ge=-100_000, le=100_000)]
+_ProfileRange = tuple[_ProfileBound, _ProfileBound]
+
+
+class ProfileLimits(_Strict):
+    """Optional assembled measurements. Each interval is [minimum, maximum] in mm."""
+
+    radial_gap: _ProfileRange | None = None
+    side_gap: _ProfileRange | None = None
+    engagement: _ProfileRange | None = None
+    axial_play: _ProfileRange | None = None
+    shoulder_overlap: _ProfileRange | None = None
+    floor: _ProfileRange | None = None
+    seat_depth: _ProfileRange | None = None
+    flush: _ProfileRange | None = None
+
+    def intervals(self):
+        return {k: bounds for k, bounds in self if bounds is not None}
+
+    @model_validator(mode="after")
+    def _limits(self) -> ProfileLimits:
+        if not self.intervals():
+            raise ValueError("specify at least one profile interval")
+        for name, (low, high) in self.intervals().items():
+            if low > high or (name != "flush" and low < 0):
+                raise ValueError(f"invalid {name} interval")
+        return self
+
+
+class FunctionalInterface(_Requirement):
+    """Exercise two actual solids, first moving relative to second. Choose drive
+    for shape-based coupling (not glue or external hardware), free_rotation for
+    a journal, slide for signed translation, retention for a rigid stop on that
+    translation, or seat for a specific planar gap. No load or flex prediction.
+
+        {"id":"drive","kind":"interface","between":["shaft","knob"],
+         "behavior":"drive","axis":"z","max_play_deg":5,"provenance":"guessed"}
+
+    The rotation center is inferred from two matching cylindrical surfaces
+    unless origin is supplied. Set min_engagement_mm for minimum axial overlap
+    of a drive or free-rotation journal. This requires one unambiguous span
+    of continuous cylindrical walls. Use travel_mm for signed slide or retention,
+    seat_at on the fixed face and gap_mm for seat. Use one slide per direction.
+    Use min_gap_mm and max_gap_mm for optional bounds on the nearest clearance
+    during slide and free_rotation. On a slide add a perpendicular side_axis
+    and max_side_play_mm to test lateral restraint in both directions. Optionally
+    set min_side_play_mm. Retention tests an obstruction in the
+    indicated direction only. Use params to identify bounded style inputs.
+    For simple stock add profile_limits with inclusive [min, max] mm intervals.
+    Use radial_gap on coaxial journals or pockets, side_gap on each opposed
+    pair of straight guide or socket walls, engagement for assembled overlap,
+    axial_play and shoulder_overlap for a retaining shoulder in the travel
+    direction, floor, seat_depth and flush (positive proud) for blind seats.
+    Example: "profile_limits":{"side_gap":[0.15,0.3],"engagement":[8,15]}.
+    Inspect with measure kind joint_profile on moving, fixed and axis. Omit
+    unavailable targets. Keep estimates guessed. Unsupported profiles remain
+    unverified. No pressure, deformation, friction or torque is predicted.
+
+    Probe a linked style slider with plan_design, sizes_only=false and goal
+    nearest before a local repair. Keep the original requirement and recheck.
+    Use solve_frames for placement in a Hotend model. For a restricted export
+    see portable assembly. Distinguish friction and external hardware from
+    geometric drive. State all assumptions.
+    """
+
+    kind: Literal["interface"]
+    between: tuple[Name, Name]
+    behavior: Literal["drive", "free_rotation", "slide", "retention", "seat"]
+    axis: Literal["x", "y", "z"] = "z"
+    origin: _MotionVector | None = None
+    max_play_deg: StrictFloat | None = Field(default=None, gt=0, le=90)
+    # Preserve the exact declaration and digest of earlier interface targets.
+    profile_limits: ProfileLimits | None = Field(default=None, exclude_if=lambda v: v is None)
+    min_engagement_mm: StrictFloat | None = Field(
+        default=None, gt=0, le=100_000, exclude_if=lambda v: v is None,
+    )
+    travel_mm: StrictFloat | None = Field(default=None, ge=-100_000, le=100_000)
+    min_gap_mm: StrictFloat = Field(default=0, ge=0, le=100_000)
+    max_gap_mm: StrictFloat | None = Field(default=None, ge=0, le=100_000)
+    side_axis: Literal["x", "y", "z"] | None = None
+    min_side_play_mm: StrictFloat = Field(default=0, ge=0, le=100_000)
+    max_side_play_mm: StrictFloat | None = Field(default=None, gt=0, le=100_000)
+    seat_at: _MotionVector | None = None
+    gap_mm: StrictFloat | None = Field(default=None, ge=0, le=100_000)
+    tolerance_mm: StrictFloat = Field(default=0.01, gt=0, le=1)
+
+    @model_validator(mode="after")
+    def _scope(self) -> FunctionalInterface:
+        if self.profile_limits is not None:
+            given = self.profile_limits.intervals().keys()
+            if {"radial_gap", "side_gap"} <= given:
+                raise ValueError("choose radial or side gap for one profile")
+            if given & {"axial_play", "shoulder_overlap"} and self.behavior != "retention":
+                raise ValueError("axial play and shoulder overlap require retention")
+            if given & {"floor", "seat_depth", "flush"} and self.behavior != "seat":
+                raise ValueError("floor, seat depth and flush require a seat")
+        if self.between[0] == self.between[1]:
+            raise ValueError("an interface needs two distinct parts")
+        for key, kinds in (("max_play_deg", ("drive",)), ("travel_mm", ("slide", "retention")),
+                           ("seat_at", ("seat",)), ("gap_mm", ("seat",))):
+            if (getattr(self, key) is not None) != (self.behavior in kinds):
+                raise ValueError(f"use {key} only and always with {' or '.join(kinds)}")
+        if self.max_gap_mm is not None and self.min_gap_mm > self.max_gap_mm:
+            raise ValueError("minimum clearance exceeds maximum")
+        if self.behavior not in ("slide", "free_rotation") and (
+                self.min_gap_mm or self.max_gap_mm is not None):
+            raise ValueError("clearance bounds need slide or free_rotation")
+        if self.side_axis is not None or self.min_side_play_mm or self.max_side_play_mm is not None:
+            if self.behavior != "slide" or self.side_axis is None or self.side_axis == self.axis:
+                raise ValueError("side play needs a slide and a perpendicular side_axis")
+            if self.max_side_play_mm is None or self.max_side_play_mm < self.min_side_play_mm:
+                raise ValueError("set max_side_play_mm at or above the minimum")
+        if self.travel_mm == 0:
+            raise ValueError("travel_mm cannot be zero")
+        if self.min_engagement_mm is not None and self.behavior not in ("drive", "free_rotation"):
+            raise ValueError("min_engagement_mm requires a rotating journal")
+        if self.origin is not None and self.behavior not in ("drive", "free_rotation"):
+            raise ValueError("only a rotating pair uses origin")
+        if self.behavior != "seat" and self.tolerance_mm != 0.01:
+            raise ValueError("only a seat uses tolerance_mm")
+        return self
+
+    def parts_named(self) -> tuple[str, ...]:
+        return self.between
+
+    def subject(self) -> str:
+        return f"{self.behavior} between '{self.between[0]}' and '{self.between[1]}'"
+
+
 Requirement = Annotated[
     CavityMin | CylinderMin | ThroughBore | KeepoutBox | OuterMax | WallMin | Dimension | Position | Offset
-    | Fit | ReferenceFit | Standoff | HeatLimit | Stability | DShaft | ThreadPair,
+    | Fit | ReferenceFit | Standoff | HeatLimit | Stability | DShaft | ThreadPair | FunctionalInterface,
     Field(discriminator="kind")
 ]
 
@@ -585,6 +716,8 @@ class Contract(_Strict):
     def _consistent(self) -> Contract:
         if len(set(self.parts)) != len(self.parts):
             raise ValueError("a part is listed twice")
+        if sum(r.kind == "interface" for r in self.requirements) > 6:
+            raise ValueError("use at most six functional interfaces per model")
         seen: set[str] = set()
         for requirement in self.requirements:
             if requirement.id in seen:

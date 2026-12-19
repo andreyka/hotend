@@ -195,8 +195,13 @@ fn reviewer_line(settings: &hotend_core::Settings) -> String {
             "off (`hotend settings set --reviews on`)".to_owned()
         };
     }
+    let (mode, rounds) = if settings.review.selective {
+        ("selective", settings.review.fix_rounds.min(1))
+    } else {
+        ("on", settings.review.fix_rounds)
+    };
     format!(
-        "on, {} / {}{}; at most {} rounds of answers. {}",
+        "{mode}, {} / {}{}. Correction limit {rounds}. {}",
         provider.kind.as_str(),
         render::clean(&provider.model),
         if settings.review.provider.is_none() {
@@ -204,7 +209,6 @@ fn reviewer_line(settings: &hotend_core::Settings) -> String {
         } else {
             ""
         },
-        settings.review.fix_rounds,
         review::cost_sentence(provider.kind, &provider.model)
     )
 }
@@ -457,7 +461,7 @@ pub async fn settings(command: SettingsCommand, data_dir: Option<PathBuf>) -> Re
                 settings.review.provider = None;
             }
             if let Some(reviews) = reviews {
-                settings.review.automatic = Some(reviews == crate::OnOff::On);
+                reviews.apply(&mut settings);
             }
             if let Some(rounds) = review_rounds {
                 settings.review.fix_rounds = rounds;

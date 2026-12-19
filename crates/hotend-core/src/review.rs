@@ -1,6 +1,6 @@
 //! The independent design review: a second look at one version by the reviewer's model (the
 //! designer's own, or another the person chose: [`reviewer`]), in a new request that sees only
-//! what the version is. Reviews are on until the person turns them off
+//! what the version is. Reviews require an explicit opt-in
 //! ([`crate::settings::ReviewSettings::on`]).
 //!
 //! Guarantees:
@@ -13,7 +13,7 @@
 //!   measurements still open to the maker. No
 //!   other chat text, note, source, path, project name or print history is in it. A later round
 //!   of the same cycle adds the earlier doubts and the designer's answers ([`earlier_text`]).
-//! - The reviewer's instructions are one fixed text ([`REVIEW_PROMPT`]); every text of the
+//! - Hotend supplies fixed instructions for full or selective review. Every text of the
 //!   model in the input is quoted data, and the instructions say so.
 //! - The answer is held to [`parse_answer`]: one JSON object, no unknown field, at most
 //!   [`MAX_FINDINGS`] findings kept, each doubt one plain line of at most [`DOUBT_CHARS`]
@@ -32,9 +32,11 @@ mod interfaces;
 mod probes;
 pub(crate) mod references;
 mod sections;
+pub(crate) mod selective;
 mod targets;
+pub(crate) mod transmission;
 pub(crate) use evidence::{record_sweep, sampled_settings};
-pub(crate) use interfaces::{cylinder_text, turn_collision};
+pub(crate) use interfaces::{cylinder_text, shaft_occupant, turn_collision};
 pub(crate) use sections::Sections;
 
 use serde::{Deserialize, Serialize};
@@ -466,13 +468,29 @@ pub(crate) fn measured_travel(row: &CheckResult) -> bool {
         return false;
     };
     let pairs = path["pairs_per_pose"].as_u64().unwrap_or(0);
+    let shaft_warning = path["links"].as_array().is_some_and(|links| {
+        links.iter().any(|link| {
+            link["kind"] == "shaft"
+                && link["engagement"]["method"] == "locked_shaft_v1"
+                && matches!(
+                    link["engagement"]["status"].as_str(),
+                    Some("free_at_samples" | "one_sided" | "inconclusive")
+                )
+        })
+    });
+    let advisory = if physics.is_null() {
+        shaft_warning
+    } else {
+        physics["method"] == "section_contact_v1"
+            && (matches!(
+                physics["status"].as_str(),
+                Some("mismatch" | "inconclusive")
+            ) || (physics["status"] == "consistent"
+                && (shaft_warning || turn_collision(physics).is_some())))
+    };
     row.status == CheckStatus::Warn
         && row.severity == CheckSeverity::Warning
-        && physics["method"] == "section_contact_v1"
-        && (matches!(
-            physics["status"].as_str(),
-            Some("mismatch" | "inconclusive")
-        ) || (physics["status"] == "consistent" && turn_collision(physics).is_some()))
+        && advisory
         && samples > 1
         && path["samples"] == samples
         && path["poses_checked"] == samples
@@ -522,6 +540,7 @@ fn independent_evidence(out: &mut String, result: &EngineResult) {
         if paths.len() > 1 && (path["mechanism"].is_object() || path["moves"].is_array()) {
             details.push_str(&format!("Declared motion {id}:\n"));
         }
+        transmission::append(out, path, Some(result));
         if let Some(physics) = path.get("physics") {
             if let Some(hit) = turn_collision(physics).filter(|h| h.known(result)) {
                 out.push_str(&format!("Solid probe {id}. {}\n", hit.line()));
@@ -725,13 +744,16 @@ pub(crate) fn input_for_project(
         .filter(|check| !check.is_print_check() && check.id != crate::modeling::readback::CHECK_ID)
         .cloned()
         .collect();
-    // The reviewer gets the probe alongside its path above, only for saved
-    // parts. Avoid replaying the designer's copy in the generic check table.
+    // The reviewer gets the probe and ratios alongside their path above, only
+    // for saved parts. Avoid replaying the designer's copy in the check table.
     for row in &mut checks {
         if row.id == "motion"
-            && let Some(physics) = row.data.get_mut("physics").and_then(Value::as_object_mut)
+            && let Some(data) = row.data.as_object_mut()
         {
-            physics.remove("turn_probe");
+            data.remove("transmissions");
+            if let Some(physics) = data.get_mut("physics").and_then(Value::as_object_mut) {
+                physics.remove("turn_probe");
+            }
         }
     }
     let mut verdicts = String::new();

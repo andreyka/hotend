@@ -932,6 +932,9 @@ impl Modeler {
             checks: CheckOptions {
                 require_use,
                 min_wall: crate::profiles::wall_limit(&settings),
+                interface_intent: edit
+                    .and_then(|e| e.design.interface_intent)
+                    .map(str::to_owned),
                 ..CheckOptions::product()
             },
             orient: Some(BuildOrient {
@@ -959,6 +962,19 @@ impl Modeler {
         let corrections = edit
             .map(|edit| self.protect_design(project_id, parent, &job.result, edit))
             .transpose()?;
+        // An inferred fit remains advisory on ordinary builds. Only a selected
+        // repair that relies on this probe must reproduce it on the STEP.
+        if let Some(target) = edit.and_then(|e| e.design.review_target)
+            && target.inferred
+            && !target.bind_replay(
+                &self.version_detail(project_id, target.version)?.result,
+                &mut job.result,
+            )
+        {
+            return Err(ModelingError::DesignConflict(
+                "The corrected interface cannot be rechecked on the export. No edit saved.".into(),
+            ));
+        }
         // The orient stage's fields feed the verdict and are not stored with the version:
         // its result is what it was before the print verdict.
         let orientations = std::mem::take(&mut job.result.orientations);

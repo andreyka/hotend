@@ -1,0 +1,2 @@
+*.py text eol=lf
+freeze.json text eol=lf

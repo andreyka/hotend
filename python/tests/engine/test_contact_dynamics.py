@@ -226,6 +226,7 @@ def test_short_drive_can_clear_while_continued_rotation_hits_a_fixed_stop(exampl
     assert d["pairs_checked"] == d["samples"] * d["pairs_per_pose"]
     assert d["physics"]["status"] == "consistent"
     probe = d["physics"]["turn_probe"]
+    assert probe["method"] == "fixed_obstacle_v1" and "peer_deg" not in probe
     assert probe["status"] == "collision" and probe["parts"] == ["crank", "stop"]
     assert probe["input_deg"] == pytest.approx(90)
     assert probe["part_deg"] == pytest.approx(-90)  # opposite local shaft axis
@@ -276,3 +277,109 @@ def test_optional_turn_replay_respects_limits_and_redacts_errors(example, monkey
     assert budget == {"pairs": 3, "solids": 0}
     second = motion._turn_probe(path.paths[0], scene, boxes, poses, ["stop"], budget)
     assert second["pairs_checked"] == 0
+
+
+@pytest.fixture(scope="module")
+def crossed_cranks():
+    from build123d import Box, Rot
+
+    from hotend_fit.recipes.bevel_pair import MOTION as BEVEL_MOTION
+    from hotend_fit.recipes.bevel_pair import bevel_pair
+
+    pinion, wheel = bevel_pair((0, 0, 0), "+z", "+x", (12, 16), 2, 6, backlash=0.28)
+    scene = {
+        "pinion": pinion, "wheel": wheel,
+        "lever": Pos(0, -10, 20) * Box(2, 22, 2),
+        "arm": Pos(20, 0, 0) * Rot(X=67.5) * Pos(0, 0, 10) * Box(2, 2, 22),
+    }
+    spec = deepcopy(BEVEL_MOTION)
+    mechanism = spec["paths"][0]["mechanism"]
+    mechanism["joints"].update({
+        "lever": {"kind": "revolute", "origin": [0, 0, 20], "axis": [0, 0, -1]},
+        "arm": {"kind": "revolute", "origin": [20, 0, 0], "axis": [1, 0, 0]},
+    })
+    mechanism["links"].extend([
+        {"kind": "shaft", "driver": "pinion", "follower": "lever"},
+        {"kind": "shaft", "driver": "wheel", "follower": "arm"},
+    ])
+    return scene, parse_motion(spec)
+
+
+def test_continued_turn_hits_only_with_both_perpendicular_cranks_in_motion(crossed_cranks):
+    from build123d import Axis
+
+    from hotend_engine.checks import motion
+
+    scene, path = crossed_cranks
+    row = run(scene, path)
+    assert row.status == "warn" and row.severity == "warning", row.message
+    assert "Beyond declared travel" in row.message and "fixed" not in row.message
+    data = row.to_json()["data"]
+    assert "collision" not in data and data["poses_checked"] == data["samples"] == 5
+    assert data["pairs_checked"] == 5 * 6 and data["physics"]["status"] == "consistent"
+    probe = data["physics"]["turn_probe"]
+    assert probe["method"] == "moving_pair_v1" and probe["status"] == "collision"
+    assert probe["parts"] == ["lever", "arm"]
+    assert probe["input_deg"] == pytest.approx(90)
+    assert probe["part_deg"] == pytest.approx(-90)
+    assert probe["peer_deg"] == pytest.approx(-67.5, abs=2)
+    assert probe["volume_mm3"] > 0.001
+    # Each part clears the other's original pose. Only their simultaneous replay hits.
+    a, b = scene["lever"], scene["arm"]
+    moved_a = a.rotate(Axis((0, 0, 20), (0, 0, -1)), probe["part_deg"])
+    moved_b = b.rotate(Axis((20, 0, 0), (1, 0, 0)), probe["peer_deg"])
+    assert motion._overlap(a, moved_b) == motion._overlap(moved_a, b) == 0
+    assert motion._overlap(moved_a, moved_b) == pytest.approx(probe["volume_mm3"], abs=1e-3)
+
+
+def test_cross_shaft_candidates_require_simulated_motion_and_skip_mesh_and_couplings():
+    from hotend_engine.checks.motion import _turn_candidates
+
+    spec = deepcopy(MOTION)
+    mechanism = spec["paths"][0]["mechanism"]
+    for name, parent in (("crank", "driver"), ("grip", "crank"), ("lever", "driven")):
+        mechanism["joints"][name] = {**mechanism["joints"][parent], "travel": None}
+        mechanism["links"].append({"kind": "shaft", "driver": parent, "follower": name})
+    mechanism["joints"]["lever"]["limits"] = [-300, 0]
+    mechanism["joints"]["separate"] = dict(mechanism["joints"]["driver"])
+    path, = parse_motion(spec).paths
+    angles = {"driver": 450, "crank": 450, "grip": 450, "driven": -285, "lever": -285}
+    # A second turn of the faster shaft can still present a new relative pose.
+    pairs = list(_turn_candidates(path, [(450, angles)], []))
+    assert pairs == [(0, "crank", "lever"), (0, "grip", "lever"),
+                     (0, "crank", "driven"), (0, "grip", "driven"), (0, "lever", "driver")]
+    for angle in (-301, -5, 50):
+        rejected = {"crank": 450, "lever": angle}
+        assert not list(_turn_candidates(path, [(450, rejected)], []))
+
+
+def test_fixed_obstacles_and_moving_peers_share_the_same_replay_budget(crossed_cranks):
+    from build123d import Box
+
+    from hotend_engine.checks.motion import _turn_probe
+
+    scene, path = crossed_cranks
+    fixed = {f"stop_{i}": Pos(i * 5, 40, 20) * Box(1, 1, 1) for i in range(12)}
+    boxes = {name: shape.bounding_box() for name, shape in fixed.items()}
+    poses = [(90, {"lever": -90, "arm": -67.5})]
+    budget = {"pairs": 2, "solids": 1}
+    result = _turn_probe(path.paths[0], {**scene, **fixed}, boxes, poses, list(fixed), budget)
+    assert result["status"] == "collision" and result["parts"] == ["lever", "arm"]
+    assert result["pairs_checked"] == 2 and result["moving_pairs_checked"] == 1
+    assert result["solid_intersections"] == 1 and budget == {"pairs": 0, "solids": 0}
+
+
+def test_fixed_collision_after_moving_comparison_keeps_fixed_evidence(crossed_cranks):
+    from build123d import Box
+
+    from hotend_engine.checks.motion import _turn_probe
+
+    scene, path = crossed_cranks
+    fixed = {"far": Pos(0, 40, 20) * Box(1, 1, 1), "stop": Pos(10, 0, 20) * Box(1, 1, 1)}
+    boxes = {name: shape.bounding_box() for name, shape in fixed.items()}
+    poses = [(90, {"lever": -90, "arm": -40})]
+    budget = {"pairs": 3, "solids": 2}
+    result = _turn_probe(path.paths[0], {**scene, **fixed}, boxes, poses, list(fixed), budget)
+    assert result["status"] == "collision" and result["parts"] == ["lever", "stop"]
+    assert result["pairs_checked"] == 3 and result["moving_pairs_checked"] == 1
+    assert result["method"] == "fixed_obstacle_v1" and "peer_deg" not in result

@@ -12,6 +12,11 @@ def inward_cylinder(face):
     return _cylindrical_face(face, inward=True)
 
 
+def outer_cylinder(face):
+    """A convex cylindrical surface, possibly trimmed by a flat or keyway."""
+    return _cylindrical_face(face, inward=False)
+
+
 def _cylindrical_face(face, *, inward):
     from OCP.BRepAdaptor import BRepAdaptor_Surface
     from OCP.GeomAbs import GeomAbs_Cylinder

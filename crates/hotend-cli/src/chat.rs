@@ -31,6 +31,7 @@ pub async fn run(args: ChatArgs, data_dir: Option<PathBuf>) -> Result<(), CliErr
         jobs: hotend_core::JobConfig::long_lived(),
         review_cycle: args.review_rounds.is_some(),
         review_fix_rounds: args.review_rounds,
+        review_selective: args.review_selective.then_some(true),
         ..CoreConfig::default()
     };
     if let Some(script) = &args.script {
@@ -117,8 +118,13 @@ pub async fn run(args: ChatArgs, data_dir: Option<PathBuf>) -> Result<(), CliErr
         .as_ref()
         .map_or(project.current_version, |chat| chat.current_version);
     if let Some(rounds) = args.review_rounds {
+        let (mode, rounds) = if args.review_selective || saved.review.selective {
+            ("Selective", rounds.min(1))
+        } else {
+            ("Desktop", rounds)
+        };
         eprintln!(
-            "Desktop review requested, up to {rounds} corrections. Your configured reviewer may receive design context and charge for requests."
+            "{mode} review requested. Correction limit {rounds}. Your configured reviewer may receive design context and charge for requests."
         );
     }
     if let Some(replay) = replay_settings {

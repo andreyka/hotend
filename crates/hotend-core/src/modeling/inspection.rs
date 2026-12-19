@@ -31,6 +31,17 @@ impl Modeler {
         sample_ranges: bool,
     ) -> Result<EngineResult, ModelingError> {
         let code = self.read_code(&current)?;
+        // Reproduce any automatic advisory on this revision without retaining
+        // or reclassifying the maker's prose.
+        let interface_intent = self
+            .version_detail(&current.project_id, current.number)?
+            .result
+            .checks
+            .iter()
+            .find(|c| c.id == "fit_pairs" && c.data["kind"] == "functional_probe")
+            .and_then(|c| c.data["behavior"].as_str())
+            .filter(|s| matches!(*s, "drive" | "free_rotation"))
+            .map(str::to_owned);
         let min_wall = crate::profiles::wall_limit(&self.settings()?);
         let (context, mut files) = self.script_context(&current.project_id).await?;
         files.push(("model.py", JobFile::Bytes(code.into_bytes())));
@@ -44,6 +55,7 @@ impl Modeler {
             checks: CheckOptions {
                 only,
                 sample_ranges,
+                interface_intent,
                 min_wall,
                 ..CheckOptions::product()
             },

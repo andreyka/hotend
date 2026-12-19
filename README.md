@@ -50,6 +50,13 @@ bed contact and overhangs. A requested wall thickness remains a design requireme
 A model that exceeds the bed size can still be reviewed at its original scale.
 A failed printer limit still blocks slicing and print proposals.
 
+For a moving assembly, describe what should move and what should stay put.
+For example, “The knob must turn the shaft, and the shaft should spin freely
+in the sleeve.” Hotend can probe the actual parts for slip, binding, play,
+seating and rigid stops. It reports estimates and unresolved checks. These
+geometric tests cannot tell you how much force a printed joint will hold.
+See [assembly placement and interface checks](docs/ASSEMBLY_FRAMES.md).
+
 When size is the only failed check on a single solid, choose **Create split copy**
 in Design or Prepare. The command line equivalent is
 `hotend project split-for-print PROJECT --version 1`. Hotend checks a fresh STEP
@@ -99,6 +106,9 @@ Inspection never authorizes printing. See the [offline evaluation](benchmarks/ma
   unintended overlap in the modelled position. Declare [motion paths](docs/MOTION.md)
   to check slides and hinges. [Joint checks](docs/JOINTS.md) also measure running
   gaps, derive gear motion, probe engagement and test assembly order.
+  [Inspect a joint profile](docs/JOINTS.md#check-both-sides-of-a-joint) to
+  distinguish one tight wall from a loose opposite wall, check a retaining
+  shoulder or measure how far an insert stands above its rim.
   Hotend reports when the check covers the whole
   translation and when it covers sampled poses. Deformation and performance under
   load still need verification. Hotend samples wall thickness and reports warnings
@@ -117,7 +127,14 @@ Inspection never authorizes printing. See the [offline evaluation](benchmarks/ma
 
 ## Benchmarks
 
-The [December 17 comparison](https://hotend.dev/benchmarks/#results) tested two
+On December 18 a development build scored **0.7156** across 17 public CAD-bench
+tasks with automatic review off. All 17 exported valid STEP files. Nine earned
+full credit and two triggered minimum-wall warnings. The paired control scored
+**0.7129**. One run per build cannot establish a reliable improvement.
+[See the results and testing conditions](https://hotend.dev/benchmarks/).
+The v0.1.5 installer includes later changes and has no separate score.
+
+The [December 17 comparison](https://hotend.dev/benchmarks/) tested two
 development builds on the same 17 public CAD-bench tasks, twice per build.
 The candidate ([2057bc6](https://github.com/andreyka/hotend/commit/2057bc6beddae4641f67288b532b1c7beca887a7))
 averaged **0.7296** and the control
@@ -285,20 +302,30 @@ run on one PC so far. Updating to a later release and uninstalling have not been
   solid print, including a light tap on the thing's face. Every threshold is a guess with its reason and is said as one. These are
   shape and statics checks only: grip force, strength, friction, a soft material bending,
   wear and fusing are not computed, and no message promises that a part holds.
-- A reviewer (a second AI that looks at each new design): after a message of yours that made a
-  new version, the reviewer gets pictures and two sections of it, your own messages, the use
-  contract's rows and the sizes Hotend measured in the exported files, and returns doubts. The
-  designer answers them, by a correction or by a reason, and the reviewer looks again, for at
-  most 3 rounds (0 to 5 in Settings). What is still in doubt, and what only you can decide, is
-  told to you in the chat. With picture permission, a reviewer using the same provider
-  can see up to two reference images already sent in that chat. Older permissions cover
-  chat only. Automatic review requires successful file comparison and no blocking design
-  errors. Hotend restores the earlier version if a correction fails a new design check,
-  drops a declared requirement or changes protected dimensions. Both versions stay in
-  history. Reviewer comments never establish a verified fit or approve a print. The reviewer is on until you turn it off in
-  Settings, where you can also choose another model for it; a local model (Ollama) cannot
-  review. It spends on your key: at most 60 reviews and 45 answers start in 24 hours on one
-  computer. Stop ends it at any time.
+- **Design review is off by default.** In Settings → AI model → Design reviewer,
+  choose **Selective** under **When to review** to skip routine, measured parts.
+  Hotend asks for one independent review when an assembly, motion, visual request
+  or unresolved property needs a closer look. Choose **Report only** for advice.
+  **Allow one repair** lets the designer address one measured mismatch. For
+  example, if a sliding shoe has excessive lateral play, Hotend can check a
+  narrower guide while preserving the shoe's specified width. The original
+  measurement must pass and the exported STEP must check out. A suggestion
+  about appearance stays in the chat. You can still edit estimates yourself.
+  Use `hotend settings set --reviews selective` to choose this mode from the CLI.
+- **Every eligible design** asks for review after each successful new draft.
+  The designer can respond and the reviewer can look again. The default is up
+  to three corrections, adjustable from zero to five. Both modes require a
+  successful file comparison and no blocking design errors. If a saved repair
+  loses a protected result, Hotend returns to the previous version and keeps
+  both in history. Reviewer comments cannot verify fit or approve a print.
+- The reviewer receives views, sections, your messages and measured results.
+  With separate permission, a reviewer using the same provider may see up to two
+  reference images already sent in that chat. Choose the designer's cloud model
+  or a separate reviewer. Local review requires an explicitly selected Ollama
+  vision model. A cloud reviewer uses your key. Up to 60 reviews and 45 answers
+  can start in 24 hours on one computer. You can stop at any time.
+  The [offline policy pilot](benchmarks/review_pilot/README.md) compares all
+  three settings using the same drafts and scripted responses.
 - The printer's camera (Bambu Lab, over your own network; off until you switch it on in
   Settings, Printer). During a print that Hotend follows, it takes a still after the first layer,
   now and then while it prints, at the last layer and at the end, decodes it in the sandbox
@@ -413,6 +440,7 @@ downgrades and uninstall still need testing on Windows.
 | v0.1.2 pre-release | Existing version history remains readable. New builds record protected measurements in `design.json`. Back up before updating. Older engines cannot build scripts using `through_bore`. |
 | v0.1.3 pre-release | Back up before updating. Earlier builds may not recognize new feature edits, gear recipes or motion checks. Keep the newer version for projects that use them. |
 | v0.1.4 pre-release | Back up before updating. Use this version or newer for imported STEP projects, split copies and assembly checks with radial clearance targets. |
+| v0.1.5 pre-release | Back up before updating. Keep this version or newer for projects using the new assembly frames and interface checks. Check your automatic review preference after updating. |
 | Earlier projects | Saved scripts and reports remain in history. Older fit records with a different identity hash may reopen a question. Verify the fit again before relying on it. |
 
 ## Install on Windows
@@ -427,12 +455,12 @@ You need:
   `wsl --install --no-distribution` installs it and `wsl --update` updates it;
 - about 8 GB free on the drive of your user folder, and an internet connection.
 
-Download the [v0.1.4 Windows pre-release](https://github.com/andreyka/hotend/releases/tag/v0.1.4).
+Download the [v0.1.5 Windows pre-release](https://github.com/andreyka/hotend/releases/tag/v0.1.5).
 The installer is unsigned. Before
 running it, compare the following result with the SHA-256 shown on the release page.
 
 ```powershell
-Get-FileHash .\Hotend-Setup-0.1.4.exe -Algorithm SHA256
+Get-FileHash .\Hotend-Setup-0.1.5.exe -Algorithm SHA256
 ```
 
 What Setup does step by step, how to update and uninstall, where your key is kept, what to do

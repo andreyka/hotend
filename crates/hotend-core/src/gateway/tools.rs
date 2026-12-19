@@ -340,14 +340,24 @@ pub fn tool_specs() -> Vec<ToolSpec> {
                 holes {part, start?} lists six round bores per page in one part alone, with \
                 center, axis, diameter, length and through clearance. Length can span wider \
                 cavities. Verify continuous support separately. Use next_start as start \
-                for more. Lengths are millimetres.",
+                for more. Use joint_profile {moving, fixed, axis} for wall gaps, engagement and stops \
+                on simple straight guides, sockets and coaxial stock. Give two part names \
+                and axis x, y or z. Negative gaps mean interference. \
+                segment {start, end, part?, expect?} traces a straight line between world XYZ \
+                points [x,y,z] through one part or the assembly. Returns ordered intervals \
+                from start with part names (empty for air). Optional expect: void or material \
+                across the whole segment. Keep endpoints off faces. Test neighbouring paths \
+                too: a line has no width. For a round shaft or tool use shaft_clearance \
+                {start, end, diameter_mm, radial_gap_mm?, part?}. Tests a \
+                flat-ended cylinder in the assembled pose. Blocked means material in the cylinder, \
+                tight means only in the added radial gap. Lengths are millimetres.",
             input_schema: object(
                 json!({
                     "queries": {
                         "type": "array", "minItems": 1, "maxItems": 32,
                         "items": {
                             "type": "object",
-                            "properties": {"kind": {"enum": ["bbox", "volume", "distance", "section", "holes"]}},
+                            "properties": {"kind": {"enum": ["bbox", "volume", "distance", "section", "holes", "joint_profile", "segment", "shaft_clearance"]}},
                             "required": ["kind"],
                             "maxProperties": 8
                         }
@@ -516,7 +526,7 @@ pub fn tool_specs() -> Vec<ToolSpec> {
         },
         ToolSpec {
             name: PLAN_DESIGN,
-            description: "Read-only. Before complex builds use sizes_only=true, adjust=[] with PARAMS and CONTRACT to check fixed axis dimensions, positions and signed offsets together without CAD. Otherwise select bounded style sliders to solve PARAMS and LAWS. A full script checks actual solids and can retry a missed axis target twice. No version saved. Preserve targets, carry chosen settings into the final script and rebuild.",
+            description: "Read-only. Before complex builds use sizes_only=true, adjust=[] with PARAMS and CONTRACT to check fixed axis dimensions, positions and signed offsets together without CAD. Otherwise select bounded style sliders to solve PARAMS and LAWS. With a full script, retry a missed axis or mechanical interface on actual solids up to twice. Link each interface to adjustable style params. No LAWS needed for interface checks. No version saved. Preserve targets, carry chosen settings into the final script and rebuild.",
             input_schema: object(
                 json!({
                     "code":{"type":"string","minLength":1,"maxLength":100_000},

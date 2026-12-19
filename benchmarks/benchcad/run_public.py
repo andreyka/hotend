@@ -201,8 +201,8 @@ def check(args, job):
         if args.simulate and (
             row["status"] != "scored"
             or not meta["submitted"]
-            or meta["review_calls"] != 1
-            or meta["review_end"] != "nothing_more"
+            or meta["review_calls"] != 0
+            or meta["review_end"] is not None
             or row["output_tokens"] != meta["output_tokens"]
             or row["output_tokens"] != 1000 * row["model_requests"]
         ):

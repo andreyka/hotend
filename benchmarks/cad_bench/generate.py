@@ -18,7 +18,6 @@ from portable import render
 from prepare import REVISION, digest
 
 MODEL = "claude-fable-5-2"
-ROUNDS = 3
 ADAPTER = """
 Submission interface for this task
 Use Hotend's normal tools to complete and verify the design now in this one conversation.
@@ -60,12 +59,12 @@ def active_model(folder):
     return version, status, source.read_text(), json.loads(values)
 
 
-def meter(folder, stderr):
-    from meter import read_db, value
+def meter(folder, stderr, rounds):
+    from meter import read_db, review_metadata, value
 
-    d, v, _, requests = read_db(folder / "hotend.db")
+    d, v, _, requests = read_db(folder / "hotend.db", review_enabled=rounds is not None)
     combined = value(d + v)
-    review = evals._review_metadata(stderr, ROUNDS)
+    review = review_metadata(evals, stderr, rounds)
     line = evals.USAGE_LINE.search(stderr)
     if not line or review["end"] == "invalid_summary":
         raise RuntimeError("Missing usage metadata, check before continuing")
@@ -94,6 +93,8 @@ def run(task, args):
     print("START", name, flush=True)
     agent = evals.Hotend(args.binary, folder)
     text = task["prompt"].rstrip() + "\n\n" + ADAPTER
+    rounds = args.review_rounds
+    review_args = [] if rounds is None else ["--review-rounds", str(rounds)]
     start = time.monotonic()
     result = agent.run(
         "chat",
@@ -107,9 +108,8 @@ def run(task, args):
         args.secrets,
         "--max-turns",
         "24",
-        "--review-rounds",
-        str(ROUNDS),
-        timeout=evals.CHAT_TIMEOUT + evals.REVIEW_TIMEOUT,
+        *review_args,
+        timeout=evals.CHAT_TIMEOUT + (evals.REVIEW_TIMEOUT if review_args else 0),
     )
     (folder / "private.stderr").write_text(result.stderr)
     row = dict(
@@ -119,7 +119,7 @@ def run(task, args):
         prompt_sha256=sha(text.encode()),
         seconds=round(time.monotonic() - start, 3),
         exit_code=result.returncode,
-        **meter(folder, result.stderr),
+        **meter(folder, result.stderr, rounds),
     )
     active = active_model(folder)
     candidate = ""
@@ -167,26 +167,40 @@ def schedule(args):
     ):
         raise ValueError("Invalid queue")
     if not args.paid:
-        print("Dry run", len(tasks), "prompts. No provider requests.")
+        mode = (
+            "off"
+            if args.review_rounds is None
+            else f"on, up to {args.review_rounds} fixes"
+        )
+        print(f"Dry run, {len(tasks)} prompts. Review {mode}. No provider requests.")
         return
     if not (0 < args.reserve <= args.ceiling and math.isfinite(args.ceiling)):
         raise ValueError("Set an estimated ceiling and a positive per-task reserve")
     args.out.mkdir(mode=0o700, parents=True, exist_ok=True)
-    lock = (args.out / "run.lock").open("a")
-    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    with (args.out / "run.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        _schedule_locked(args, tasks)
+
+
+def _schedule_locked(args, tasks):
     settings = {
         "revision": REVISION,
         "model": MODEL,
-        "rounds": ROUNDS,
+        "rounds": args.review_rounds,
         "adapter": sha(ADAPTER.encode()),
         "queue": sha(args.queue.read_bytes()),
         "binary": sha(args.binary.read_bytes()),
         "exporter": sha(Path(__file__).with_name("portable.py").read_bytes()),
     }
     manifest = args.out / "manifest.json"
-    if manifest.exists() and json.loads(manifest.read_text()) != settings:
-        raise ValueError("Protocol changed during run")
-    manifest.write_text(json.dumps(settings, indent=2))
+    if manifest.exists():
+        previous = json.loads(manifest.read_text())
+        if previous != settings or type(previous["rounds"]) is not type(
+            args.review_rounds
+        ):
+            raise ValueError("Protocol changed during run")
+    else:
+        manifest.write_text(json.dumps(settings, indent=2))
     remaining = []
     for task in tasks:
         folder = args.out / task["id"]
@@ -235,6 +249,12 @@ if __name__ == "__main__":
     parser.add_argument("--secrets", choices=["env", "file", "keyring"], default="env")
     parser.add_argument("--workers", type=int, choices=range(1, 6), default=1)
     parser.add_argument("--limit", type=int, choices=range(1, 18), default=17)
+    parser.add_argument(
+        "--review-rounds",
+        type=int,
+        choices=range(6),
+        help="Enable review (default off). 0 reports only, 1-5 allow corrections.",
+    )
     parser.add_argument("--paid", action="store_true")
     parser.add_argument("--ceiling", type=float, default=0)
     parser.add_argument("--reserve", type=float, default=10)

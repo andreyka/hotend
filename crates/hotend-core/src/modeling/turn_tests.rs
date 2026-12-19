@@ -62,6 +62,7 @@ fn a_new_brief_can_use_estimates_without_overwriting_a_working_path_with_a_known
         "through_bore",
         "position",
         "d_shaft",
+        "interface",
         "thread_pair",
         "cavity_min",
         "cylinder_min",
@@ -631,6 +632,11 @@ fn mechanical_fit_keeps_the_complete_target_and_stores_motion_limits() {
             "play <= 10 deg",
         ),
         (
+            "interface",
+            json!({"behavior":"drive","axis":"y","origin":[1,2,3],"max_play_deg":4}),
+            "max_play_deg=4",
+        ),
+        (
             "thread_pair",
             json!({ "centers":[[0,0,4],[0,0,8]],"pitch":1.35,"starts":2,"hand":"right","phase_deg":30}),
             "pitch 1.35",
@@ -665,6 +671,73 @@ fn mechanical_fit_keeps_the_complete_target_and_stores_motion_limits() {
             }
         }
     }
+}
+
+#[test]
+fn automatic_edits_keep_interface_targets_even_if_the_original_was_an_estimate() {
+    let mut old = tray("interface", "guessed");
+    old.checks[0].status = CheckStatus::Warn;
+    old.checks[0].data["behavior"] = json!("slide");
+    old.checks[0].data["travel_mm"] = json!(14);
+    old.checks[0].data["parts"] = json!(["tray", "rail"]);
+    for met in [json!(false), Value::Null] {
+        let mut weaker = old.clone();
+        weaker.checks[0].data["met"] = met;
+        rejects(&old, &weaker);
+        assert!(crate::review_cycle::regression(&old, &weaker).is_some());
+    }
+    let shorter = change(&old, json!({"travel_mm":2}));
+    rejects(&old, &shorter);
+    assert!(crate::review_cycle::regression(&old, &shorter).is_some());
+    let mut missing = old.clone();
+    missing.checks.clear();
+    rejects(&old, &missing);
+    // A guessed goal can be revised by the maker. A positive inferred
+    // observation alone never locks the design to a particular construction.
+    check(4, &old, &shorter, None, Some(&DesignTurn::default())).unwrap();
+    old.checks[0].id = "fit_pairs".into();
+    old.checks[0].data = json!({"kind":"functional_probe", "behavior":"drive",
+        "parts":["tray","rail"], "met":true});
+    validate(4, &old, &missing, None).unwrap();
+    assert!(crate::review_cycle::regression(&old, &missing).is_none());
+}
+
+#[test]
+fn clear_motion_keeps_its_geometric_shaft_evidence_across_automatic_rewrites() {
+    let mut old = tray("interface", "measured");
+    let row = &mut old.checks[0];
+    row.id = "motion".into();
+    row.part = None;
+    row.data = json!({"scope":"sampled_rigid_motion", "path":"rotate",
+        "steps":2, "samples":3, "poses_checked":3, "pairs_per_pose":1, "pairs_checked":3,
+        "links":[{"kind":"shaft","parts":["pin","gear"],"engagement":{
+            "method":"locked_shaft_v1","status":"blocked","max_play_deg":10,
+            "play_upper_deg":2}}]});
+    let mut revised = old.clone();
+    revised.checks[0].data["links"][0]["engagement"]["play_upper_deg"] = json!(3);
+    validate(4, &old, &revised, None).unwrap();
+    for status in ["free_at_samples", "one_sided", "inconclusive", "separated"] {
+        let mut weaker = old.clone();
+        let row = &mut weaker.checks[0];
+        row.data["links"][0]["engagement"]["status"] = json!(status);
+        if status != "separated" {
+            row.status = CheckStatus::Warn;
+            row.severity = crate::engine::CheckSeverity::Warning;
+        }
+        assert!(crate::review::measured_travel(row));
+        rejects(&old, &weaker);
+        assert!(crate::review_cycle::regression(&old, &weaker).is_some());
+        validate(4, &weaker, &old, None).unwrap();
+        weaker.checks[0].data["poses_checked"] = json!(2);
+        if status != "separated" {
+            assert!(!crate::review::measured_travel(&weaker.checks[0]));
+        }
+    }
+    let mut missing = old.clone();
+    missing.checks[0].data["links"] = Value::Null;
+    rejects(&old, &missing);
+    revised.checks[0].data["links"][0]["parts"] = json!(["pin", "spare"]);
+    rejects(&old, &revised);
 }
 
 #[path = "turn/correction_tests.rs"]
@@ -707,4 +780,34 @@ fn a_maker_can_widen_a_verified_opening_without_weakening_its_position_or_depth(
     let mut skipped = wider;
     skipped.checks[0].status = CheckStatus::Skipped;
     assert!(!accepts(&skipped));
+}
+
+#[test]
+fn a_first_failed_interface_retains_the_goals_and_the_passes_within_the_repair_turn() {
+    let mut miss = tray("interface", "measured");
+    miss.status = crate::engine::EngineStatus::CheckError;
+    miss.checks[0].status = CheckStatus::Fail;
+    miss.checks[0].data["met"] = json!(false);
+    let mut other = tray("dimension", "guessed").checks.remove(0);
+    other.data["requirement"] = json!("keep");
+    miss.checks.push(other);
+    let turn = DesignTurn::default();
+    turn.remember(4, &miss);
+    assert_eq!(turn.baseline(), Some(4));
+    assert!(DesignTurn::default().baseline().is_none());
+    let mut fixed = miss.clone();
+    fixed.status = crate::engine::EngineStatus::Ok;
+    fixed.checks[0].status = CheckStatus::Pass;
+    fixed.checks[0].data["met"] = json!(true);
+    validate(4, &miss, &fixed, None).unwrap();
+    for field in ["target_sha256", "provenance", "met"] {
+        let mut replacement = fixed.clone();
+        replacement.checks[0].data[field] = Value::Null;
+        rejects(&miss, &replacement);
+    }
+    for index in [0, 1] {
+        let mut missing = fixed.clone();
+        missing.checks.remove(index);
+        rejects(&miss, &missing);
+    }
 }

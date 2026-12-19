@@ -23,7 +23,8 @@ fn parts<'a>(result: &EngineResult, row: &'a Value) -> Option<(&'a str, &'a str)
 /// rigid-path counts and the section simulation's speed estimate.
 pub(crate) struct TurnCollision<'a> {
     moving: &'a str,
-    fixed: &'a str,
+    other: &'a str,
+    peer_angle: Option<f64>,
     input: f64,
     angle: f64,
     volume: f64,
@@ -31,24 +32,33 @@ pub(crate) struct TurnCollision<'a> {
 
 pub(crate) fn turn_collision(physics: &Value) -> Option<TurnCollision<'_>> {
     let probe = &physics["turn_probe"];
-    if physics["method"] != "section_contact_v1"
-        || probe["method"] != "fixed_obstacle_v1"
-        || probe["status"] != "collision"
-    {
+    if physics["method"] != "section_contact_v1" || probe["status"] != "collision" {
         return None;
     }
     let [a, b] = probe["parts"].as_array()?.as_slice() else {
         return None;
     };
-    let (moving, fixed) = (a.as_str()?, b.as_str()?);
+    let (moving, other) = (a.as_str()?, b.as_str()?);
+    let peer_angle = match probe["method"].as_str()? {
+        "fixed_obstacle_v1" if probe.get("peer_deg").is_none() => None,
+        "moving_pair_v1" => Some(probe["peer_deg"].as_f64()?),
+        _ => return None,
+    };
     let pairs = probe["pairs_checked"].as_u64()?;
+    let peers = match probe.get("moving_pairs_checked") {
+        None => 0, // Older fixed-only probes had no peer count.
+        Some(value) => value.as_u64()?,
+    };
     let solids = probe["solid_intersections"].as_u64()?;
     let volume = probe["volume_mm3"].as_f64()?;
     // Match the independent replay limits in checks/motion.py.
-    if moving == fixed
+    if moving == other
         || !crate::util::is_model_name(moving)
-        || !crate::util::is_model_name(fixed)
+        || !crate::util::is_model_name(other)
         || !(1..=24).contains(&pairs)
+        || peers > pairs
+        || (peer_angle.is_some() && peers == 0)
+        || (peer_angle.is_none() && peers == pairs)
         || !(1..=6).contains(&solids)
         || solids > pairs
         || volume <= 0.001
@@ -57,7 +67,8 @@ pub(crate) fn turn_collision(physics: &Value) -> Option<TurnCollision<'_>> {
     }
     Some(TurnCollision {
         moving,
-        fixed,
+        other,
+        peer_angle,
         input: probe["input_deg"].as_f64()?,
         angle: probe["part_deg"].as_f64()?,
         volume,
@@ -66,16 +77,19 @@ pub(crate) fn turn_collision(physics: &Value) -> Option<TurnCollision<'_>> {
 
 impl TurnCollision<'_> {
     pub(super) fn known(&self, result: &EngineResult) -> bool {
-        pair(result, self.moving, self.fixed).is_some()
+        pair(result, self.moving, self.other).is_some()
     }
 
     pub(crate) fn line(&self) -> String {
+        let obstacle = match self.peer_angle {
+            Some(angle) => format!("{} rotated {} deg", self.other, compact(angle)),
+            None => format!("fixed {}", self.other),
+        };
         format!(
-            "Beyond declared travel at {} deg input, {} rotated {} deg overlaps fixed {} by {} mm3.",
+            "Beyond declared travel at {} deg input, {} rotated {} deg overlaps {obstacle} by {} mm3.",
             compact(self.input),
             self.moving,
             compact(self.angle),
-            self.fixed,
             compact(self.volume),
         )
     }
@@ -145,6 +159,44 @@ fn separation(result: &EngineResult) -> Option<String> {
         }
     }
     evidence
+}
+
+pub(crate) fn shaft_occupant(link: &Value) -> Option<(&str, String)> {
+    let space = &link["shaft_space"];
+    let hit = &space["hits"][0];
+    if link["kind"] != "shaft"
+        || space["scope"] != "static_cylinder"
+        || space["basis"] != "smaller_bore_between_sections"
+        || space["status"] != "blocked"
+        || hit["status"] != "blocked"
+        || hit["overlap_mm3"].as_f64()? <= 0.0
+    {
+        return None;
+    }
+    let a = link["parts"][0].as_str()?;
+    let b = link["parts"][1].as_str()?;
+    let name = hit["part"].as_str()?;
+    let d = space["diameter_mm"].as_f64()?;
+    let bores = &link["section_bores"];
+    let expected = bores[a]["diameter_mm"]
+        .as_f64()?
+        .min(bores[b]["diameter_mm"].as_f64()?);
+    if a == b
+        || ![name, a, b].into_iter().all(crate::util::is_model_name)
+        || d <= 0.0
+        || (d - expected).abs() > 1e-6
+        || !(0.0..=1e-5).contains(&bores[a]["offset_mm"].as_f64()?)
+        || !(0.0..=1e-5).contains(&bores[b]["offset_mm"].as_f64()?)
+    {
+        return None;
+    }
+    Some((
+        name,
+        format!(
+            "{name} occupies the {} mm round shaft space between the {a} and {b} gear sections. Check if this is the intended shaft or an obstruction.",
+            compact(d)
+        ),
+    ))
 }
 
 fn shaft(link: &Value, a: &str, b: &str) -> String {
@@ -221,7 +273,14 @@ fn motion(result: &EngineResult, path: &Value, important: &mut String, more: &mu
             continue;
         };
         match link["kind"].as_str() {
-            Some("shaft") => important.push_str(&format!("- {id} {}\n", shaft(link, a, b))),
+            Some("shaft") => {
+                important.push_str(&format!("- {id} {}\n", shaft(link, a, b)));
+                if let Some((part, text)) = shaft_occupant(link)
+                    && result.parts.iter().any(|p| p.name == part)
+                {
+                    important.push_str(&format!("- {id} {text}\n"));
+                }
+            }
             Some(kind @ ("spur" | "bevel")) => {
                 let face = &link["face_alignment"];
                 if kind == "spur"
@@ -273,9 +332,66 @@ fn coordinates(value: &Value) -> Option<[f64; 3]> {
     Some([x.as_f64()?, y.as_f64()?, z.as_f64()?])
 }
 
+/// A pair may share several pins. Match the station in the observed span.
+struct Span<'a> {
+    pin: &'a str,
+    host: &'a str,
+    centre: [f64; 3],
+    axis: [f64; 3],
+    overlap: f64,
+    outer: f64,
+}
+
+impl Span<'_> {
+    fn contains(&self, point: &Value, radius: f64) -> bool {
+        let Some(p) = coordinates(point) else {
+            return false;
+        };
+        let delta: [f64; 3] = std::array::from_fn(|i| p[i] - self.centre[i]);
+        let along = (0..3).map(|i| delta[i] * self.axis[i]).sum::<f64>();
+        let radial = (0..3)
+            .map(|i| (delta[i] - along * self.axis[i]).powi(2))
+            .sum::<f64>()
+            .sqrt();
+        along.abs() <= self.overlap / 2. + 1e-5 && (radial - radius).abs() <= 0.01
+    }
+
+    // Local tests have their own verdict, including failures. A generic
+    // clearance or a seat on the same pair says nothing about this span.
+    fn addressed(&self, c: &CheckResult) -> bool {
+        let d = &c.data;
+        let Some([a, b]) = d["parts"].as_array().map(Vec::as_slice) else {
+            return false;
+        };
+        if !((a == self.pin && b == self.host) || (b == self.pin && a == self.host))
+            || c.status == CheckStatus::Skipped
+            || d["could_not_run"] == true
+        {
+            return false;
+        }
+        match (c.id.as_str(), d["kind"].as_str()) {
+            ("fit_pairs", Some("assembly")) => self.contains(&d["pin_at"], 0.),
+            ("fit_pairs", Some("pair")) if d["pair"] == "radial" => {
+                self.contains(&d["points"][0], self.outer / 2.)
+            }
+            ("contract", Some("requirement")) if d["requirement_kind"] == "interface" => {
+                self.contains(&d["journal"]["center"], 0.)
+            }
+            ("fit_pairs", Some("functional_probe")) => {
+                self.contains(&d["measurement"]["journal"]["center"], 0.)
+            }
+            _ => false,
+        }
+    }
+}
+
 /// Surface geometry read directly from the worker's solids. Never use these
 /// observations as a proof of fit, part identity or an insertion path.
-fn cylinder_line(result: &EngineResult, row: &Value) -> Option<String> {
+fn cylinder_line<'a>(
+    result: &EngineResult,
+    row: &'a Value,
+    sites: &mut Vec<Span<'a>>,
+) -> Option<String> {
     let (name, host) = parts(result, row)?;
     let axis = coordinates(&row["axis"])?;
     let centre = coordinates(&row["center"])?;
@@ -293,6 +409,17 @@ fn cylinder_line(result: &EngineResult, row: &Value) -> Option<String> {
     {
         return None;
     }
+    // Screening thresholds in mm, never fit limits. Keep all measurements.
+    if offset <= 0.01 && gap <= 1. && overlap >= 1. {
+        sites.push(Span {
+            pin: name,
+            host,
+            centre,
+            axis,
+            overlap,
+            outer,
+        });
+    }
     let xyz = |v: [f64; 3]| v.map(compact).join(", ");
     Some(format!(
         "- {name} OD {} in {host} bore {}, axis offset {}, minimum radial gap {}, axial overlap {}, bore midpoint of overlap ({}), axis ({}).\n",
@@ -307,18 +434,41 @@ fn cylinder_line(result: &EngineResult, row: &Value) -> Option<String> {
 }
 
 pub(crate) fn cylinder_text(result: &EngineResult) -> String {
+    let mut sites = Vec::new();
     let rows: String = result
         .cylindrical_interfaces
         .iter()
         .take(12)
-        .filter_map(|row| cylinder_line(result, row))
+        .filter_map(|row| cylinder_line(result, row, &mut sites))
         .collect();
     if rows.is_empty() {
         return rows;
     }
+    let mut missing = Vec::new();
+    for site in sites {
+        if result.checks.iter().any(|c| site.addressed(c)) {
+            continue;
+        }
+        let point = site.centre.map(compact).join(", ");
+        let label = format!("{} in {} ({point})", site.pin, site.host);
+        if !missing.contains(&label) {
+            missing.push(label);
+        }
+        if missing.len() == 3 {
+            break;
+        }
+    }
+    let hint = if missing.is_empty() {
+        String::new()
+    } else {
+        format!(
+            "VERIFY JOINTS if intended at {}. Check ASSEMBLY pin_at or CONTRACT interface against the request. Allow for external hardware.\n",
+            missing.join(", ")
+        )
+    };
     format!(
-        "Measured parallel cylinders (XYZ mm). Compare diameters, offsets and overlap with the request. Local walls alone cannot establish a clear path, calibrated fit or intervening hardware.\n{}",
-        bounded_lines(rows, 950)
+        "Measured parallel cylinders (XYZ mm). Compare diameters, offsets and overlap with the request. Local walls alone cannot establish a clear path, calibrated fit or intervening hardware.\n{hint}{}",
+        bounded_lines(rows, 950usize.saturating_sub(hint.len()))
     )
 }
 
@@ -453,4 +603,85 @@ pub(super) fn text(result: &EngineResult) -> String {
         "Assembly geometry. Contact, support and torque transfer require separate evidence.\n{}",
         bounded_lines(rows, 1050)
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn build() -> EngineResult {
+        let parts = ["pins", "hub", "wheel"].map(|name| {
+            json!({
+                "name":name, "area":1, "volume":1, "faces":6, "solids":1,
+                "is_valid":true, "is_manifold":true, "color":"#eeeeee",
+                "bbox":{"min":[0,0,0],"max":[30,30,30]}
+            })
+        });
+        serde_json::from_value(json!({
+            "protocol":0, "status":"ok", "parts":parts,
+            "checks":[{"id":"fit_pairs","status":"pass","severity":"error","message":"",
+                "data":{"kind":"assembly","parts":["pins","hub"],"pin_at":[5,5,11]}}]
+        }))
+        .unwrap_or_else(|error| panic!("invalid assembly fixture: {error}"))
+    }
+
+    fn span(host: &str, x: i32, z: i32) -> Value {
+        json!({"parts":["pins",host],"axis":[0,0,-1],"center":[x,5,z],
+            "outer_mm":4,"bore_mm":4.4,"overlap_mm":4,"axis_offset_mm":0})
+    }
+
+    #[test]
+    fn repeated_pins_and_separate_spans_need_their_own_checks() {
+        let mut r = build();
+        r.cylindrical_interfaces = vec![
+            span("hub", 5, 10),
+            span("hub", 15, 10),
+            span("hub", 15, 10),
+            span("hub", 5, 20),
+            span("wheel", 5, 10),
+        ];
+        let text = cylinder_text(&r);
+        let hint = text
+            .lines()
+            .find(|s| s.starts_with("VERIFY JOINTS"))
+            .unwrap_or_else(|| panic!("missing joint hint in {text}"));
+        assert!(!hint.contains("pins in hub (5, 5, 10)"));
+        assert_eq!(hint.matches("pins in hub (15, 5, 10)").count(), 1);
+        assert!(hint.contains("pins in hub (5, 5, 20)"));
+        assert!(hint.contains("pins in wheel (5, 5, 10)"));
+        assert!(text.contains("minimum radial gap 0.2"));
+        assert!(text.chars().count() < 1200);
+    }
+
+    #[test]
+    fn only_local_joint_evidence_suppresses_the_hint() {
+        let mut r = build();
+        r.cylindrical_interfaces = vec![span("hub", 5, 10)];
+        assert!(!cylinder_text(&r).contains("VERIFY JOINTS"));
+        r.checks[0].id = "contract".into();
+        r.checks[0].data = json!({"kind":"requirement","requirement_kind":"interface",
+            "parts":["hub","pins"],"journal":{"center":[5,5,10]}});
+        assert!(!cylinder_text(&r).contains("VERIFY JOINTS"));
+        r.checks[0].data["journal"]["center"] = json!([15, 5, 10]);
+        assert!(cylinder_text(&r).contains("VERIFY JOINTS"));
+        r.checks[0].id = "fit_pairs".into();
+        r.checks[0].data = json!({"kind":"pair","pair":"radial","parts":["pins","hub"],
+            "points":[[7,5,8],[7.2,5,8]]});
+        assert!(!cylinder_text(&r).contains("VERIFY JOINTS"));
+        r.checks[0].data["kind"] = json!("undeclared");
+        assert!(cylinder_text(&r).contains("VERIFY JOINTS"));
+    }
+
+    #[test]
+    fn distant_or_offset_cylinders_remain_observations() {
+        let mut r = build();
+        r.cylindrical_interfaces = vec![span("wheel", 5, 10); 3];
+        r.cylindrical_interfaces[0]["axis_offset_mm"] = json!(0.1);
+        r.cylindrical_interfaces[1]["bore_mm"] = json!(12);
+        r.cylindrical_interfaces[2]["overlap_mm"] = json!(0.2);
+        let text = cylinder_text(&r);
+        assert!(!text.contains("VERIFY JOINTS"));
+        assert_eq!(text.matches("minimum radial gap").count(), 3);
+    }
 }

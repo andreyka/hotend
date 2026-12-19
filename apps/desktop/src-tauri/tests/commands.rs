@@ -2053,15 +2053,24 @@ async fn a_research_cap_is_raised_only_in_the_native_dialog() {
     );
 }
 
-/// Design reviews are on until the person turns them off; nothing asks about them, the window
-/// turns them on again through the settings, and it can write neither what an earlier build
-/// recorded nor what the core fills in.
+/// Reviews stay off until enabled in Settings. The window cannot overwrite historical
+/// acknowledgments or computed settings.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn design_reviews_are_on_until_the_person_turns_them_off() {
+async fn design_reviews_require_explicit_opt_in() {
     let fx = fixture().await;
     let shell = &fx.shell;
     let at = json!({"projectId": "any", "version": 1});
     let on = |answer: Value| answer["agreed"].as_bool().unwrap();
+    assert!(!on(call(shell, "review_consent_ask", at.clone()).await));
+    let mut settings = call(shell, "settings_get", json!({})).await;
+    assert_eq!(settings["review"]["selective"], false);
+    settings["review"]["selective"] = json!(true);
+    call(shell, "settings_set", json!({"settings": settings})).await;
+    assert!(!on(call(shell, "review_consent_ask", at.clone()).await));
+    let mut settings = call(shell, "settings_get", json!({})).await;
+    assert_eq!(settings["review"]["selective"], true);
+    settings["review"]["automatic"] = json!(true);
+    call(shell, "settings_set", json!({"settings": settings})).await;
     assert!(on(call(shell, "review_consent_ask", at.clone()).await));
 
     call(shell, "review_consent_withdraw", json!({})).await;
@@ -2094,7 +2103,7 @@ async fn design_reviews_are_on_until_the_person_turns_them_off() {
     assert_eq!(
         settings["review"],
         json!({"provider": {"kind": "google", "model": "gemini-2.5-pro"}, "automatic": true,
-               "fix_rounds": 0, "withdrawn": false, "acknowledged_at_ms": null,
+               "selective": false, "fix_rounds": 0, "withdrawn": false, "acknowledged_at_ms": null,
                "acknowledged_provider": null, "acknowledged_model": null})
     );
     assert!(on(call(shell, "review_consent_ask", at).await));

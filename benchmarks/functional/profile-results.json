@@ -1,0 +1,133 @@
+{
+  "date": "2026-12-18",
+  "source": "Local working changes on 09053f6",
+  "candidate_sha256": "ed899cb6f820278c880233ac3f23d0c057bbe43b1d6b9b98cc8d8c7c2ea5da3d",
+  "build123d": "0.13.0",
+  "freeze_sha256": "281a329f88f09dd5b42e41512aa3410a1c37b16d3c3ccb0a3aa705caca09e076",
+  "scope": "60 previously evaluated stock assemblies. The same engine was tested first with the original adapter and separately with structured profile measurements. Inconclusive cases count against coverage. No generation or physical tests.",
+  "adapters": {
+    "hotend_check": {
+      "sha256": "acca28b0bdea94f6e9164c19ae93b98f86e3afb3bf74919dd6df0a6fdc34abd3",
+      "splits": {
+        "development": {
+          "abstentions": 16,
+          "briefs": 16,
+          "correct_decisions": 16,
+          "errors": 0,
+          "false_failures": 0,
+          "false_passes": 0,
+          "families": 8,
+          "outcomes": {
+            "faulty": {
+              "error": 0,
+              "fail": 10,
+              "pass": 0,
+              "unverified": 6
+            },
+            "valid": {
+              "error": 0,
+              "fail": 0,
+              "pass": 6,
+              "unverified": 10
+            }
+          },
+          "total_decisions": 32
+        },
+        "heldout": {
+          "abstentions": 25,
+          "briefs": 14,
+          "correct_decisions": 3,
+          "errors": 0,
+          "false_failures": 0,
+          "false_passes": 0,
+          "families": 7,
+          "outcomes": {
+            "faulty": {
+              "error": 0,
+              "fail": 3,
+              "pass": 0,
+              "unverified": 11
+            },
+            "valid": {
+              "error": 0,
+              "fail": 0,
+              "pass": 0,
+              "unverified": 14
+            }
+          },
+          "total_decisions": 28
+        }
+      }
+    },
+    "profile_check": {
+      "sha256": "8b71488de7694ea9409015b64b990eadaa77077a0e6c59f9b5b0cc7864719005",
+      "splits": {
+        "development": {
+          "abstentions": 13,
+          "briefs": 16,
+          "correct_decisions": 19,
+          "errors": 0,
+          "false_failures": 0,
+          "false_passes": 0,
+          "families": 8,
+          "outcomes": {
+            "faulty": {
+              "error": 0,
+              "fail": 13,
+              "pass": 0,
+              "unverified": 3
+            },
+            "valid": {
+              "error": 0,
+              "fail": 0,
+              "pass": 6,
+              "unverified": 10
+            }
+          },
+          "total_decisions": 32
+        },
+        "heldout": {
+          "abstentions": 24,
+          "briefs": 14,
+          "correct_decisions": 4,
+          "errors": 0,
+          "false_failures": 0,
+          "false_passes": 0,
+          "families": 7,
+          "outcomes": {
+            "faulty": {
+              "error": 0,
+              "fail": 4,
+              "pass": 0,
+              "unverified": 10
+            },
+            "valid": {
+              "error": 0,
+              "fail": 0,
+              "pass": 0,
+              "unverified": 14
+            }
+          },
+          "total_decisions": 28
+        }
+      }
+    }
+  },
+  "independent_measurements": {
+    "configurations": 24,
+    "controls": 72,
+    "supported_correct": 45,
+    "unsupported_abstained": 27,
+    "step_roundtrips": 6,
+    "input_manifest_sha256": "bcb404413da20c6ebca1db04a8765a7d934f0870edd2e4086d3166bb61a60a94",
+    "report_sha256": "5dcd8410caf2b783fe2d717449176d0df389521ab68a1a8a66ba8a1bcd509d7e"
+  },
+  "independent_contracts": {
+    "pairs": 8,
+    "accepted_valid": 8,
+    "rejected_faults": 8,
+    "consistent_step_verdicts": 16,
+    "input_manifest_sha256": "39c1e0009e159320d954bb1903131b0ccba8924967c52be265afaa286075cb92",
+    "report_sha256": "ccb4f262e45ff604033aa7b35f2bd84bf4877a69f38d3384cc13ed6fab62a361"
+  }
+}

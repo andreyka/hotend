@@ -63,7 +63,7 @@ impl Meter {
 }
 
 impl Core {
-    /// A fresh case with an independent credential, metered designer and automatic review.
+    /// A fresh case with its own credential, metered designer and default review settings.
     /// Never open the user's settings or keychain for a benchmark.
     pub async fn open_benchcad(
         dir: PathBuf,

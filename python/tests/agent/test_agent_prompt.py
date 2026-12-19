@@ -51,7 +51,8 @@ def _schema_words(schema: object) -> set[str]:
 VOCABULARY = (
     set(CHECK_IDS) | set(OPTIONAL_CHECK_IDS) | set(CONDITIONAL_CHECK_IDS) | set(cards.CARDS) | set(FIT_CLASSES)
     | set(PROVENANCES) | set(UNITS) | set(SPEC_KEYS)
-    | CONTRACT_KINDS | set(contract.Contract.model_fields) | set(contract.Mate.model_fields)
+    | CONTRACT_KINDS | set(contract.FunctionalInterface.model_fields)
+    | set(contract.Contract.model_fields) | set(contract.Mate.model_fields)
     | {name for model in REQUIREMENTS for name in model.model_fields}
     | {word for spec in TOOL_SPECS for word in _schema_words(spec["input_schema"])}
     # result statuses, and names of the script convention that are not data of any module

@@ -71,10 +71,13 @@ def test_worker_reloads_the_example_and_measures_both_gears(tmp_path):
     assert {k: v["teeth"] for k, v in data["profiles"].items()} == {"pinion": 12, "wheel": 24}
 
 
-@pytest.mark.parametrize(("index", "paths"), [(0, 1), (1, 2)])
-def test_documented_slide_and_reverse_insertion_build(index, paths, tmp_path):
+@pytest.mark.parametrize(("section", "paths"), [
+    ("Measure a sliding gap", 1), ("Verify the assembly sequence", 2),
+])
+def test_documented_slide_and_reverse_insertion_build(section, paths, tmp_path):
     doc = (EXAMPLE.parents[1] / "JOINTS.md").read_text(encoding="utf-8")
-    snippet = doc.split("```python\n")[index + 1].split("```")[0]
+    text = doc.split(f"## {section}\n", 1)[1].split("\n## ", 1)[0]
+    snippet = text.split("```python\n", 1)[1].split("```", 1)[0]
     job = prepare_job(tmp_path / "job", build_request())
     (job / "model.py").write_text(snippet)
     built = run_worker(job)
@@ -301,6 +304,9 @@ def test_coupled_bevel_train_controls_sign_and_reports_measured_geometry():
     assert data["links"][1]["speed_ratio"] == -1
     # A nominal speed cannot establish a straight shaft fit. This pair
     # needs different diameters, which a stepped shaft could accommodate.
+    space = data["links"][1]["shaft_space"]
+    assert space["status"] == "clear" and space["diameter_mm"] == 4
+    assert space["basis"] == "smaller_bore_between_sections"
     bores = data["links"][1]["section_bores"]
     assert bores["second"] == pytest.approx({"diameter_mm": 5, "offset_mm": 0})
     assert bores["third"] == pytest.approx({"diameter_mm": 4, "offset_mm": 0})

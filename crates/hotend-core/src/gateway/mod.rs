@@ -219,7 +219,7 @@ pub struct RunSession {
     /// The run's web research through a search service: it is offered `web_search` (and
     /// `web_fetch` when the grant has page reads), and the core makes the calls.
     web: Option<Arc<ServiceGrant>>,
-    /// The run answers the reviewer: it is offered [`tools::FIX_TOOLS`] alone.
+    /// A correction has [`tools::FIX_TOOLS`]. A bound target also permits read-only CAD studies.
     fix: bool,
     /// Successive drafts in one maker message share their protected design constraints.
     design: Arc<DesignTurn>,
@@ -273,8 +273,8 @@ impl RunSession {
         self
     }
 
-    /// Says whether the run answers the reviewer: the gateway then knows
-    /// [`tools::FIX_TOOLS`] and no other tool, whatever else the run was given.
+    /// Restrict a review correction to [`Self::with_fix`] mode. The gateway checks
+    /// any extra read-only CAD tools against the internal review target.
     pub fn with_fix(mut self, fix: bool) -> Self {
         self.fix = fix;
         self
@@ -455,7 +455,11 @@ impl Gateway {
             web.is_some_and(|web| web.offers_fetch()),
         );
         if session.fix {
-            offered.retain(|spec| tools::FIX_TOOLS.contains(&spec.name));
+            offered.retain(|spec| {
+                tools::FIX_TOOLS.contains(&spec.name)
+                    || (session.design.review_target.is_some()
+                        && matches!(spec.name, tools::PLAN_DESIGN | tools::COMPARE_DESIGNS))
+            });
         }
         offered
     }
@@ -756,8 +760,11 @@ impl Gateway {
         let project_id = session.project_id.as_str();
         let chat_id = session.chat_id.as_str();
         let version_number = || current.ok_or(ModelingError::NoCurrentVersion);
-        // Reviewer corrections already have a stricter whole-cycle rollback policy.
-        let turn = (!session.fix).then_some(session.design.as_ref());
+        // Only the core can supply the correction target or the maker's role hint.
+        let turn = (!session.fix
+            || session.design.review_target.is_some()
+            || session.design.interface_intent.is_some())
+        .then_some(session.design.as_ref());
         let text = |key: &str| {
             args.get(key)
                 .and_then(Value::as_str)
@@ -811,7 +818,7 @@ impl Gateway {
                     &report.result,
                 );
                 let dropped = self.use_sources(project_id, &mut report);
-                let mut text = render::build_report_with(&report, current, &proven, &dropped);
+                let mut text = render::design_report(&report, current, &proven, &dropped, turn);
                 if report.version.is_some() {
                     // A store error here must not fail the build that succeeded.
                     let _ = crate::research::after_build(
@@ -845,8 +852,8 @@ impl Gateway {
                     &report.result,
                 );
                 let dropped = self.use_sources(project_id, &mut report);
-                Ok(ToolOutcome::text(render::build_report_with(
-                    &report, current, &proven, &dropped,
+                Ok(ToolOutcome::text(render::design_report(
+                    &report, current, &proven, &dropped, turn,
                 )))
             }
             "run_checks" => {

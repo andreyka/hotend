@@ -835,7 +835,7 @@ def run_readback(request, job_dir: Path, timings: dict) -> dict:
     parts = load_parts(job_dir)
     started = time.perf_counter()
     result = _base_result("readback")
-    result["checks"] = [read_back(parts, job_dir).to_json()]
+    result["checks"] = [read_back(parts, job_dir, request.interfaces).to_json()]
     timings["readback_s"] = round(time.perf_counter() - started, 3)
     return result
 

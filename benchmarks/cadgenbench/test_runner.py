@@ -118,7 +118,7 @@ class RunnerTests(unittest.TestCase):
         )
         run.write(
             case / "result.json",
-            {"attachments": 1, "review": {"summary": {"reviews": 1}}},
+            {"attachments": 1, "review": {"step": "waiting", "why": "off"}},
         )
         run.write(case / "completed.json", {"mode": "stub", "step_sha256": "hash"})
         run.write(
@@ -135,7 +135,7 @@ class RunnerTests(unittest.TestCase):
         report = {"mode": "stub", "samples": {name: {"sha256": "hash"}}}
         calls = [
             {"role": r, "effort": "high", "output_tokens": 1000, "images": 1}
-            for r in ("designer", "reviewer")
+            for r in ("designer", "designer")
         ]
         path = case / "stub/requests.jsonl"
         for field, value in (
@@ -150,7 +150,12 @@ class RunnerTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "scripted requests"):
                     run.coverage(self.out, [name], report)
         path.write_text("\n".join(map(json.dumps, calls)))
-        self.assertEqual(run.coverage(self.out, [name], report)["reviewed"], 1)
+        self.assertEqual(run.coverage(self.out, [name], report)["reviewed"], 0)
+        (case / "result.json").write_text(
+            json.dumps({"attachments": 1, "review": {"summary": {"reviews": 1}}})
+        )
+        with self.assertRaisesRegex(ValueError, "scripted requests"):
+            run.coverage(self.out, [name], report)
 
     def test_native_input_cannot_count_as_a_completed_edit(self):
         self.assertIsNone(edited_version({"version": 1, "initial_version": 1}, True))

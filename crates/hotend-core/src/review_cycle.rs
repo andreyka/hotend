@@ -63,6 +63,8 @@ pub enum Waits {
     FailedChecks,
     /// There is no verified STEP for the design.
     FailedFiles,
+    /// No question for a specialist on this version.
+    NotNeeded,
     /// The person turned the reviewer off.
     Off,
     /// No model that could review: the designer's is a local one and no other was chosen.
@@ -81,6 +83,9 @@ impl Waits {
             Self::FailedFiles => {
                 "The reviewer needs a STEP that matches the design. Check the STEP comparison and try again."
             }
+            Self::NotNeeded => {
+                "Selective review skipped this version. Check the measured results and any remaining assumptions."
+            }
             Self::Off => "The reviewer is off. You can turn it on in Settings.",
             Self::NoReviewer => {
                 "Choose a reviewer that accepts images in Settings. Local models require an explicit selection."
@@ -96,6 +101,12 @@ impl Waits {
 /// How a cycle ended.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum End {
+    /// Only a qualified measurement can allow a selective edit.
+    Advisory,
+    /// No selective correction was saved, including rejected proposals.
+    Unchanged,
+    /// The requested local correction passed on a rechecked revision.
+    VerifiedCorrection,
     /// The reviewer raised nothing more.
     NothingMore,
     /// Only questions for the maker are left.
@@ -150,6 +161,9 @@ impl End {
     /// The code the audit and the window know it by.
     pub fn code(&self) -> &'static str {
         match self {
+            Self::VerifiedCorrection => "verified_correction",
+            Self::Advisory => "advisory",
+            Self::Unchanged => "unchanged",
             Self::NothingMore => "nothing_more",
             Self::AskMaker => "ask_maker",
             Self::ReportOnly => "report_only",
@@ -173,6 +187,9 @@ impl End {
     /// Why it ended, for the maker.
     pub fn sentence(&self) -> String {
         match self {
+            Self::Unchanged => "No correction was saved. The selected check is still open on the original version.".to_owned(),
+            Self::Advisory => "The concern has no matching failed measurement. The design is unchanged.".to_owned(),
+            Self::VerifiedCorrection => "The selected geometry check now passes. The original limits still apply. Review any remaining assumptions.".to_owned(),
             Self::NothingMore => {
                 "The reviewer found nothing more to fix. That is not a check.".to_owned()
             }
@@ -330,6 +347,27 @@ pub fn worse<'a>(before: &[CheckResult], after: &'a [CheckResult]) -> Option<&'a
         .find(|check| check.blocks_design() && !failed_before(check))
 }
 
+// Prescribed joint moves do not establish that two parts drive one
+// another. Retain each previously witnessed two-way geometric block.
+fn keeps_shaft_engagement(old: &Value, new: &Value) -> bool {
+    let blocked = |link: &Value| {
+        link["kind"] == "shaft"
+            && link["engagement"]["method"] == "locked_shaft_v1"
+            && link["engagement"]["status"] == "blocked"
+    };
+    old["links"].as_array().is_none_or(|links| {
+        links.iter().filter(|link| blocked(link)).all(|link| {
+            new["links"].as_array().is_some_and(|now| {
+                now.iter().any(|other| {
+                    blocked(other)
+                        && other["parts"] == link["parts"]
+                        && other["engagement"]["max_play_deg"] == link["engagement"]["max_play_deg"]
+                })
+            })
+        })
+    })
+}
+
 // More samples are useful only if every original pose is still covered.
 fn same_travel(old: &Value, new: &Value) -> bool {
     let continuous =
@@ -337,6 +375,7 @@ fn same_travel(old: &Value, new: &Value) -> bool {
     let upgrade = old["scope"] == "sampled_rigid_motion" && continuous(new);
     (old["scope"] == new["scope"] || upgrade)
         && (old["continuous"] != true || continuous(new))
+        && keeps_shaft_engagement(old, new)
         && old
             .get("mechanism")
             .is_none_or(|m| new.get("mechanism") == Some(m))
@@ -383,6 +422,12 @@ pub(crate) fn regression(before: &EngineResult, after: &EngineResult) -> Option<
     if let Some(reason) = crate::modeling::changed_reference(before, after) {
         return lost("reference_fit", &reason);
     }
+    if review::selective::lost_probe(before, after) {
+        return lost(
+            "fit_pairs",
+            "The correction lost support for previously observed motion.",
+        );
+    }
     lost_evidence(before, after, true).or_else(|| parameter_regression(before, after))
 }
 
@@ -405,6 +450,14 @@ pub(crate) fn lost_evidence(
                     "Hotend could not confirm that the corrected STEP matches the design.",
                 );
             }
+            continue;
+        }
+        // A guessed interface suggestion has no declared target. Replacing
+        // the construction may remove it without weakening a requirement.
+        if old.id == "fit_pairs"
+            && old.data["kind"] == "functional_probe"
+            && old.data["target_sha256"].is_null()
+        {
             continue;
         }
         let required = old.id == "design_laws"
@@ -450,6 +503,7 @@ pub(crate) fn lost_evidence(
                                 | "position"
                                 | "offset"
                                 | "d_shaft"
+                                | "interface"
                                 | "thread_pair"
                         )
                     ) || old.data["requirement_kind"] == "dimension"

@@ -6,11 +6,17 @@ are still answered):
 - `{"kind": "bbox", "part"?}`            -> `min`, `max`, `size`
 - `{"kind": "volume", "part"?}`          -> `volume` (mm3), `area` (mm2), `center_of_mass`
 - `{"kind": "distance", "a": S, "b": S}` -> `distance` and the closest `point_a`, `point_b`
+- `{"kind": "segment", "start": [x,y,z], "end": [x,y,z], "part"?, "expect"?: "material"|"void"}`
+                                         -> occupied and empty spans in mm from the start
+- `{"kind":"shaft_clearance","start":[x,y,z],"end":[x,y,z],"diameter_mm":d,"radial_gap_mm"?:g,"part"?}`
+                                         -> finite cylinder and optional radial allowance
 - `{"kind": "holes", "part"?, "start"?}` -> one page of round bores on a single part
+- `{"kind": "joint_profile", "moving": name, "fixed": name, "axis": "x"|"y"|"z"}`
+                                         -> simple stock, clearances and engagement
 - `{"kind": "section", "plane": "XY"|"XZ"|"YZ", "offset": mm, "part"?}`
                                          -> per part cut `area`, `bbox`, number of `regions`
 
-Except for `holes`, omitting `part` selects the whole model. A selector S is one of `{"part": name}`,
+Except for `holes` and `joint_profile`, omitting `part` selects the whole model. A selector S is one of `{"part": name}`,
 `{"part": name, "face": i}`, `{"part": name, "edge": i}` or `{"point": [x, y, z]}`; face and
 edge indices are those of mesh.json. Edges are numbered as the tessellator numbers them
 (`tessellate.mesh_edges`), which counts the degenerate edges build123d's `shape.edges()`
@@ -165,6 +171,41 @@ def _distance(parts: dict[str, NamedPart], query: dict) -> dict:
     return result
 
 
+def _segment(parts: dict[str, NamedPart], query: dict) -> dict:
+    from .reference_io import MAX_COORDINATE_MM
+    from .segment import profile
+
+    if set(query) - {"kind", "start", "end", "part", "expect"}:
+        raise QueryError("segment takes start, end, optional part and optional expect")
+    for key in ("start", "end"):
+        point = query.get(key)
+        if (not isinstance(point, (list, tuple)) or len(point) != 3
+                or not all(type(c) in (int, float) and abs(c) <= MAX_COORDINATE_MM for c in point)):
+            raise QueryError(f"'{key}' must be [x, y, z] in +/-{MAX_COORDINATE_MM:g} mm")
+    if "expect" in query and query["expect"] not in ("material", "void"):
+        raise QueryError("'expect' must be 'material' or 'void'")
+    if "part" in query and not isinstance(query["part"], str):
+        raise QueryError("'part' must be a part name")
+    chosen = [_part(parts, query["part"])] if "part" in query else list(parts.values())
+    try:
+        return profile(chosen, query["start"], query["end"], query.get("expect"))
+    except ValueError as exc:
+        raise QueryError(str(exc)) from exc
+
+
+def _shaft_clearance(parts: dict[str, NamedPart], query: dict) -> dict:
+    from .shaft import clearance
+
+    required = {"kind", "start", "end", "diameter_mm"}
+    if not required <= query.keys() or query.keys() - required - {"part", "radial_gap_mm"}:
+        raise QueryError("shaft_clearance takes start, end, diameter_mm, optional radial_gap_mm and part")
+    if "part" in query and not isinstance(query["part"], str):
+        raise QueryError("'part' must be a part name")
+    chosen = [_part(parts, query["part"])] if "part" in query else list(parts.values())
+    return clearance({p.name: p.shape for p in chosen}, query["start"], query["end"],
+                     query["diameter_mm"], query.get("radial_gap_mm", 0))
+
+
 def _holes(parts: dict[str, NamedPart], query: dict, *, cache: dict[str, list[dict]]) -> dict:
     """Read one part in isolation. An assembled shaft must not hide its mating hole."""
     from .readback import holes
@@ -236,12 +277,30 @@ def bore_inventory(parts: list[NamedPart], summaries: list[dict]) -> list[dict]:
             for row in run_queries(parts, tuple(queries)) if row["ok"] and row["holes"]]
 
 
+def _joint_profile(parts: dict[str, NamedPart], query: dict) -> dict:
+    from .checks.joint_profiles import inspect_joint
+
+    if set(query) != {"kind", "moving", "fixed", "axis"}:
+        raise QueryError("joint_profile requires moving, fixed and axis")
+    a, b = query["moving"], query["fixed"]
+    if a == b or not isinstance(a, str) or not isinstance(b, str) or query["axis"] not in ("x", "y", "z"):
+        raise QueryError("use distinct names and axis x, y or z")
+    profile = inspect_joint(_part(parts, a).shape, _part(parts, b).shape, query["axis"])
+    if not profile:
+        raise QueryError("no complete straight or coaxial joint profile on this axis")
+    # Keep the query's kind distinct from a blind or through bore.
+    if "kind" in profile:
+        profile["bore_type"] = profile.pop("kind")
+    return {"moving": a, "fixed": b, **profile}
+
+
 def run_queries(parts: list[NamedPart], queries: tuple[dict, ...]) -> list[dict]:
     """Answer each query; results are in the order of the queries."""
     by_name = {part.name: part for part in parts}
     # Share bore scans across pages in this batch only.
     kinds = {"bbox": _bbox, "volume": _volume, "distance": _distance, "section": _section,
-             "holes": partial(_holes, cache={})}
+             "holes": partial(_holes, cache={}), "joint_profile": _joint_profile,
+             "segment": _segment, "shaft_clearance": _shaft_clearance}
     results = []
     for query in queries:
         kind = query.get("kind")

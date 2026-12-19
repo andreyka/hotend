@@ -86,6 +86,29 @@ def run(turns: list[Any], outcomes: list[dict[str, Any]], *, kind: str = "anthro
     return result, core
 
 
+@pytest.mark.parametrize("kind", PROVIDERS)
+def test_interface_evidence_offers_one_local_repair_in_the_designer_turn(kind: str) -> None:
+    issue = text_outcome("status: ok\nversion: 1 created and now current\n"
+                         "repair: functional_interface\nInterface evidence: PRIVATE_DECOY")
+    _, core = run([WRITE, DONE, EDIT, "Rechecked."], [issue, OK], kind=kind)
+    assert core.tool_calls == [WRITE, EDIT]
+    assert b"repair only the mating feature" in core.llm_requests[2]["body"]
+
+
+@pytest.mark.parametrize("prefix", ["status: ok\nversion: 2 created and now current\nwarning\n",
+                                    "status: ok\nno version was created\n"])
+def test_a_late_interface_marker_is_not_a_request_for_repair(prefix: str) -> None:
+    _, core = run([WRITE, DONE], [text_outcome(prefix + "repair: functional_interface\n")])
+    assert core.tool_calls == [WRITE]
+
+
+def test_inferred_interface_cannot_override_a_request_for_one_attempt() -> None:
+    issue = text_outcome("status: ok\nversion: 2 created and now current\n"
+                         "repair: functional_interface\n")
+    _, core = run([WRITE, DONE], [issue], request="Design a coupling. One attempt only.")
+    assert core.tool_calls == [WRITE]
+
+
 def test_review_cycle_never_starts_another_automatic_repair() -> None:
     _, core = run([WRITE, DONE], [CHECK], review_fix=True)
     assert core.tool_calls == [WRITE]

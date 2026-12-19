@@ -7,6 +7,8 @@
 
 use std::path::Path;
 
+use serde_json::{Value, json};
+
 use super::{Modeler, ModelingError};
 use crate::engine::{CheckResult, CheckSeverity, CheckStatus, EngineRequest, ReadBackRequest};
 use crate::jobs::{JobError, JobScope};
@@ -19,6 +21,84 @@ const FILE: &str = "readback-v2.json";
 const INCOMPLETE: &str = "readback-v2-incomplete.json";
 /// The largest row that is kept or read.
 const MAX_BYTES: u64 = 256 * 1024;
+
+/// Send only data from the version being checked. The original JSON string keeps
+/// precision below the display rounding in measurement rows.
+fn interface_targets(dir: &Path) -> std::io::Result<Vec<Value>> {
+    #[derive(serde::Deserialize)]
+    struct Stored {
+        #[serde(default)]
+        checks: Vec<CheckResult>,
+    }
+
+    if !dir.join("result.json").try_exists()? {
+        return Ok(Vec::new());
+    }
+    let bytes = crate::import::read_capped(dir, "result.json", crate::jobs::MAX_RESULT_BYTES)
+        .map_err(std::io::Error::other)?;
+    let result: Stored = crate::stored::from_slice("a version's result.json", &bytes)?;
+    let mut targets = Vec::new();
+    for check in result.checks {
+        let data = check.data;
+        let declared = check.id == "contract" && data["requirement_kind"] == "interface";
+        let inferred = check.id == "fit_pairs"
+            && data["kind"] == "functional_probe"
+            && data["review_replay"] == true
+            && data["met"] == true
+            && data["replay"].is_object();
+        let source = if declared {
+            &data
+        } else if inferred {
+            &data["replay"]
+        } else {
+            continue;
+        };
+        let target = json!({
+            "requirement": source["requirement"],
+            "parts": data["parts"],
+            "target_sha256": source["target_sha256"],
+            "interface_target": source["interface_target"],
+            "met": data["met"],
+        });
+        if targets.len() >= 6
+            || target.to_string().len() > 16 * 1024
+            || (declared && data["kind"] != "requirement")
+            || check.part.is_some()
+            || !source["interface_target"].is_string()
+            || data.get("met").is_none()
+        {
+            return Err(std::io::Error::other("invalid saved interface requirement"));
+        }
+        targets.push(target);
+    }
+    Ok(targets)
+}
+
+/// A positive STEP verdict, including one with a 3MF error, must correspond
+/// one-to-one with the declared targets. Older workers may omit this evidence.
+fn covers(row: &CheckResult, targets: &[Value]) -> bool {
+    let Some(reports) = row.data.get("step_interfaces") else {
+        return targets.is_empty() || !row.step_verified();
+    };
+    let Some(reports) = reports.as_array() else {
+        return false;
+    };
+    reports.len() == targets.len()
+        && reports.iter().zip(targets).all(|(report, target)| {
+            let Some(raw) = target["interface_target"].as_str() else {
+                return false;
+            };
+            report["requirement"] == target["requirement"]
+                && report["parts"] == target["parts"]
+                && report["target_sha256"] == target["target_sha256"]
+                && report["declaration_sha256"] == crate::util::sha256_hex(raw.as_bytes())
+                && report["build_met"] == target["met"]
+                && (!row.step_verified()
+                    || (report["comparison"] == "same"
+                        && report["met"].is_boolean()
+                        && report["met"] == target["met"]))
+        })
+}
 
 /// Whether `row` is one this op may report.
 fn acceptable(row: &CheckResult) -> bool {
@@ -48,7 +128,7 @@ fn read_row(dir: &Path, name: &str) -> Option<CheckResult> {
         return None;
     }
     let row: CheckResult = serde_json::from_slice(&std::fs::read(&path).ok()?).ok()?;
-    acceptable(&row).then_some(row)
+    (acceptable(&row) && covers(&row, &interface_targets(dir).ok()?)).then_some(row)
 }
 
 /// Publish atomically without replacing completed evidence or recreating deleted folders.
@@ -114,13 +194,21 @@ impl Modeler {
         if staged_step {
             files.push(("staged.step", super::JobFile::Copy(dir.join("model.step"))));
         }
-        let request = EngineRequest::ReadBack(ReadBackRequest::default());
+        let interfaces = interface_targets(dir).map_err(|source| ModelingError::Io {
+            path: dir.join("result.json"),
+            source,
+        })?;
+        let request = EngineRequest::ReadBack(ReadBackRequest {
+            interfaces: interfaces.clone(),
+            ..ReadBackRequest::default()
+        });
         let job = self.jobs.run(scope, &request, files).await?;
         let mut row = match job.result.checks.as_slice() {
-            [row] if acceptable(row) => row.clone(),
+            [row] if acceptable(row) && covers(row, &interfaces) => row.clone(),
             _ => {
                 return Err(JobError::MalformedResult {
-                    reason: "reading the files back did not report its one row".to_owned(),
+                    reason: "file verification omitted its row or matching interface evidence"
+                        .to_owned(),
                 }
                 .into());
             }
@@ -143,7 +231,6 @@ impl Modeler {
 #[cfg(test)]
 mod tests {
     #![allow(clippy::unwrap_used)]
-    use serde_json::json;
 
     use super::*;
 
@@ -155,6 +242,55 @@ mod tests {
             message: "The files match.".to_owned(),
             part: None,
             data: json!({"differences": []}),
+        }
+    }
+
+    #[test]
+    fn an_interface_report_is_bound_to_its_exact_build_target() {
+        let dir = tempfile::tempdir().unwrap();
+        let raw = r#"{"gap_mm":0.00000123456789}"#;
+        let mut build = row("contract", CheckStatus::Pass);
+        build.data = json!({
+            "kind":"requirement","requirement_kind":"interface","met":true,
+            "requirement":"mount","parts":["lug","plate"],"interface_target":raw,
+            "target_sha256":"a".repeat(64),"unrelated":"omit"
+        });
+        let save = |build: &CheckResult| {
+            let data = json!({"checks":[build, row("fit_pairs", CheckStatus::Pass)]});
+            std::fs::write(dir.path().join("result.json"), data.to_string()).unwrap();
+        };
+        save(&build);
+        let targets = interface_targets(dir.path()).unwrap();
+        assert_eq!(targets.len(), 1);
+        assert_eq!(targets[0]["interface_target"], raw);
+        assert!(targets[0].get("unrelated").is_none());
+        let request = EngineRequest::ReadBack(ReadBackRequest::default())
+            .to_json()
+            .unwrap();
+        assert!(request.get("interfaces").is_none());
+        let mut verified = row(CHECK_ID, CheckStatus::Pass);
+        assert!(!covers(&verified, &targets));
+        verified.data["step_interfaces"] = json!([{
+            "requirement":"mount","parts":["lug","plate"],"build_met":true,"met":true,
+            "target_sha256":"a".repeat(64),"comparison":"same",
+            "declaration_sha256":crate::util::sha256_hex(raw.as_bytes())
+        }]);
+        assert!(covers(&verified, &targets));
+        keep(dir.path(), &verified).unwrap();
+        assert_eq!(stored(dir.path()), Some(verified.clone()));
+        verified.data["step_interfaces"][0]["met"] = json!(false);
+        assert!(!covers(&verified, &targets));
+        for (field, changed) in [
+            ("parts", json!(["plate", "lug"])),
+            ("requirement", json!("other")),
+            ("interface_target", json!("{}")),
+            ("target_sha256", json!("b".repeat(64))),
+            ("met", json!(false)),
+        ] {
+            let mut stale = build.clone();
+            stale.data[field] = changed;
+            save(&stale);
+            assert_eq!(stored(dir.path()), None);
         }
     }
 

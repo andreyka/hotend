@@ -433,13 +433,14 @@ async fn a_review_stops_at_the_ceiling_its_time_limit_and_when_its_caller_goes()
     let core = Core::open_with_upstream_for_tests(config, secrets, &upstream.origin)
         .await
         .unwrap();
-    let settings = Settings {
+    let mut settings = Settings {
         provider: Some(ProviderSettings {
             kind: ProviderKind::Anthropic,
             model: "claude-fable-5-2".into(),
         }),
         ..Settings::default()
     };
+    settings.review.automatic = Some(true);
     core.settings_set(settings).await.unwrap();
     let project = core.project_create("stand").await.unwrap().id;
     let report = core
@@ -624,6 +625,7 @@ async fn gemini_4_neon_reviews_with_its_own_limits_and_its_refusal_is_said_plain
         }),
         ..Settings::default()
     };
+    settings.review.automatic = Some(true);
     settings.review.provider = Some(ProviderSettings {
         kind: ProviderKind::Google,
         model: review::NEON.into(),
@@ -720,6 +722,7 @@ async fn a_reviewer_of_another_provider_uses_that_provider_and_its_key_alone() {
         }),
         ..Settings::default()
     };
+    settings.review.automatic = Some(true);
     settings.review.provider = Some(ProviderSettings {
         kind: ProviderKind::Openai,
         model: "gpt-reviewer".into(),
@@ -810,6 +813,7 @@ async fn local_review_needs_no_key_and_never_falls_back_to_the_designer() {
         }),
         ..Settings::default()
     };
+    settings.review.automatic = Some(true);
     settings.review.provider = Some(ProviderSettings {
         kind: ProviderKind::Ollama,
         model: "vision".into(),

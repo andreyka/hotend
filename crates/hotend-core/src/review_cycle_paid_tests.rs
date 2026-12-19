@@ -63,6 +63,7 @@ fn settings() -> Settings {
         }),
         ..Settings::default()
     };
+    settings.review.automatic = Some(true);
     settings.review.fix_rounds = 1;
     settings.research.source = SearchSource::Off;
     settings

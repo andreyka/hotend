@@ -13,7 +13,7 @@ from collections import Counter
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from pathlib import Path
 
-from case import held_for_checks
+from case import held_for_checks, review_disabled
 from inputs import packet
 from pack import DATA_REVISION, fixtures, preflight
 
@@ -223,7 +223,6 @@ def coverage(out, selected, report):
             totals["native_imports"] += 1
         held = held_for_checks(result, request.get("source_step"))
         if mode == "stub":
-            expected_reviews = 0 if held else 1
             calls = [
                 json.loads(line)
                 for line in (folder / "stub/requests.jsonl").read_text().splitlines()
@@ -238,8 +237,8 @@ def coverage(out, selected, report):
                 or len(calls) != meter["generation_requests"]
                 or sum(c["output_tokens"] for c in calls) != meter["output_tokens"]
                 or calls[0]["images"] != len(request["images"])
-                or sum(c["role"] == "reviewer" for c in calls) != expected_reviews
-                or review.get("reviews", 0) != expected_reviews
+                or any(c["role"] != "designer" for c in calls)
+                or not review_disabled(result)
                 or (
                     request["effort"]
                     and any(c["effort"] != request["effort"] for c in calls)

@@ -8,7 +8,8 @@ from pathlib import Path
 
 
 def seal(queue, results, name, *, timeout=False):
-    from generate import ADAPTER, MODEL, REVISION, ROUNDS, digest, evals, sha
+    from generate import ADAPTER, MODEL, REVISION, digest, evals, sha
+    from meter import review_metadata
 
     manifest = json.loads((results / "manifest.json").read_text())
     tasks = json.loads(queue.read_text())
@@ -18,7 +19,7 @@ def seal(queue, results, name, *, timeout=False):
         manifest["queue"] != sha(queue.read_bytes())
         or manifest["revision"] != REVISION
         or manifest["model"] != MODEL
-        or manifest["rounds"] != ROUNDS
+        or "rounds" not in manifest
         or manifest["adapter"] != sha(ADAPTER.encode())
         or task["sha256"] != digest(task["prompt"])
         or folder.resolve().parent != results.resolve()
@@ -28,9 +29,10 @@ def seal(queue, results, name, *, timeout=False):
     if (folder / "final.py").exists() or (folder / "metrics.json").exists():
         raise FileExistsError("An existing submission cannot be replaced")
     stderr = (folder / "private.stderr").read_text()
-    review = evals._review_metadata(stderr, ROUNDS)
+    rounds = manifest["rounds"]
+    review = review_metadata(evals, stderr, rounds)
     usage = evals.USAGE_LINE.search(stderr)
-    if review["end"] != "not_started":
+    if review["end"] != ("off" if rounds is None else "not_started"):
         raise ValueError("Unexpected review evidence")
     if timeout:
         if not usage or "the run failed (timeout)" not in stderr:

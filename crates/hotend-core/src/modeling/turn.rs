@@ -15,6 +15,9 @@ use crate::purpose::{quoted, quoted_to};
 #[derive(Default, Debug)]
 pub(crate) struct DesignTurn {
     saved: AtomicU32,
+    dimensions: dimensions::Mentions,
+    pub(crate) interface_intent: Option<&'static str>,
+    pub(crate) review_target: Option<crate::review::selective::Target>,
     pub(crate) export_target: Option<String>,
     directives: BTreeMap<String, Directive>,
     requests: Vec<corrections::Request>,
@@ -62,6 +65,21 @@ impl DesignTurn {
         .then_some(prose)
     }
 
+    pub(crate) fn for_correction(
+        interface_intent: Option<&'static str>,
+        review_target: Option<crate::review::selective::Target>,
+    ) -> Self {
+        Self {
+            interface_intent,
+            review_target,
+            ..Self::default()
+        }
+    }
+
+    pub(crate) fn dimension_hint(&self, result: &EngineResult) -> Option<String> {
+        self.dimensions.hint(result)
+    }
+
     pub(crate) fn for_maker(message: &str) -> Self {
         let mut turn = Self {
             protect_bore_wall: Corrections::wall_mentioned(message),
@@ -71,6 +89,7 @@ impl DesignTurn {
         // a measured value and an unambiguous target on the saved version.
         let mut fence = None;
         let mut conditional = false;
+        let mut intent = interface_intent::Hints::default();
         for line in message.lines() {
             let trimmed = line.trim_start();
             if let Some(marker) = fence {
@@ -82,6 +101,9 @@ impl DesignTurn {
             fence = ["\x60\x60\x60", "~~~"]
                 .into_iter()
                 .find(|marker| trimmed.starts_with(marker));
+            if fence.is_none() {
+                turn.dimensions.observe(line);
+            }
             if fence.is_none()
                 && line.len() <= 128
                 && let [action @ ("change" | "remove"), "law", name] =
@@ -113,6 +135,7 @@ impl DesignTurn {
                     .to_ascii_lowercase()
                     .replace("don't", "do not")
                     .replace("don\u{2019}t", "do not");
+                intent.observe(&prose);
                 let words = prose
                     .split(|c: char| !c.is_ascii_alphabetic())
                     .filter(|w| !w.is_empty())
@@ -145,10 +168,13 @@ impl DesignTurn {
         }
         if conditional {
             turn.requests.clear();
+            turn.dimensions = dimensions::Mentions::default();
             // A separate line may have parsed as a set, lock or law command.
             // Neither syntax can override a withdrawal in this same message.
             turn.directives.clear();
             turn.law_edits.clear();
+        } else {
+            turn.interface_intent = intent.selected();
         }
         turn
     }
@@ -186,8 +212,16 @@ impl DesignTurn {
         (number != 0).then_some(number)
     }
 
-    pub(super) fn remember(&self, number: u32) {
-        self.saved.store(number, Ordering::Relaxed);
+    pub(super) fn remember(&self, number: u32, result: &EngineResult) {
+        // A first draft with a missed interface may be saved for diagnosis.
+        // Keep its goals for retries in this turn, even before a working CAD
+        // revision exists. A new maker turn starts without this draft lock.
+        if result.design_eligible()
+            || self.baseline().is_some()
+            || requirements(result).any(|r| mechanical(r) && r.data["met"] == false)
+        {
+            self.saved.store(number, Ordering::Relaxed);
+        }
     }
 }
 
@@ -196,6 +230,13 @@ impl DesignTurn {
 pub(super) struct Edit<'a> {
     pub design: &'a DesignTurn,
     pub parameter: Option<&'a str>,
+}
+
+fn mechanical(row: &CheckResult) -> bool {
+    matches!(
+        row.data["requirement_kind"].as_str(),
+        Some("d_shaft" | "thread_pair" | "interface")
+    )
 }
 
 fn pinned(provenance: &str) -> bool {
@@ -493,6 +534,28 @@ pub(crate) fn target_summary(row: &CheckResult) -> String {
             a["max_gap"],
             a["max_play_deg"]
         ),
+        "interface" => {
+            let behavior = a["behavior"].as_str().unwrap_or_default();
+            let mut summary = format!(
+                " {behavior} {} axis {}",
+                a["parts"],
+                a["axis"].as_str().unwrap_or_default()
+            );
+            let keys: &[&str] = match behavior {
+                "drive" => &["origin", "max_play_deg"],
+                "free_rotation" => &["origin", "min_gap_mm", "max_gap_mm"],
+                "slide" => &["travel_mm", "min_gap_mm", "max_gap_mm"],
+                "retention" => &["travel_mm"],
+                "seat" => &["seat_at", "gap_mm", "tolerance_mm"],
+                _ => &[],
+            };
+            for &key in keys {
+                if !a[key].is_null() {
+                    summary.push_str(&format!(" {key}={}", a[key]));
+                }
+            }
+            summary
+        }
         "thread_pair" => format!(
             " {} at {} axis {}, length {} pitch {} starts {} hand {} phase {} deg gap {}..{} mm",
             a["parts"],
@@ -549,6 +612,8 @@ fn validate(
 }
 
 mod corrections;
+mod dimensions;
+mod interface_intent;
 pub(super) use corrections::Corrections;
 mod rules;
 
@@ -614,6 +679,25 @@ fn check_with_history(
     }
     for old in requirements(before) {
         let a = &old.data;
+        // A retry can improve the shape. It cannot redefine the task or turn
+        // a demonstrated mechanical miss into an unmeasured success.
+        if maker.is_none()
+            && (mechanical(old) || !before.design_eligible())
+            && !requirements(after).any(|new| {
+                let b = &new.data;
+                a["requirement"] == b["requirement"]
+                    && a["target_sha256"].is_string()
+                    && a["target_sha256"] == b["target_sha256"]
+                    && a["provenance"] == b["provenance"]
+                    && (a["met"] != true || b["met"] == true)
+                    && (!mechanical(old) || a["met"] != false || b["met"].is_boolean())
+            })
+        {
+            return Err(conflict(format!(
+                "Keep and recheck the original target {} from version {version}.",
+                quoted(a["requirement"].as_str().unwrap_or_default())
+            )));
+        }
         let source = a["provenance"].as_str().unwrap_or_default();
         // A guessed dimension is still a promise of space. Do not silently drop
         // the minimum to make an exploratory slider endpoint pass.
@@ -629,6 +713,7 @@ fn check_with_history(
                         | "position"
                         | "offset"
                         | "d_shaft"
+                        | "interface"
                         | "thread_pair"
                 )
             );
@@ -1038,6 +1123,30 @@ impl Modeler {
         edit: Edit<'_>,
     ) -> Result<Corrections, ModelingError> {
         edit.design.explicit(after)?;
+        if let Some(target) = edit.design.review_target {
+            // Validate against the exact version inspected. This is shared by
+            // read-only alternatives and all write tools under the build lock.
+            if parent != Some(target.version) {
+                return Err(ModelingError::DesignConflict(
+                    "No edit saved. This review can only correct the original version once.".into(),
+                ));
+            }
+            let saved = self.version_detail(project_id, target.version)?;
+            let before = &saved.result;
+            if !target.improved(before, after)
+                || crate::review::selective::lost_probe(before, after)
+            {
+                return Err(ModelingError::DesignConflict(
+                    "The selected measurement must pass on the same parts with the original limits and all earlier functional checks. No edit saved.".into(),
+                ));
+            }
+            if let Some((_, why)) = crate::review_cycle::regression(before, after) {
+                return Err(ModelingError::DesignConflict(format!(
+                    "The repair would lose previous evidence. {why} No edit saved."
+                )));
+            }
+            return check_with_history(target.version, before, after, edit.parameter, None, &[]);
+        }
         let mut cursor = parent;
         while let Some(n) = cursor {
             let base = self.store.version(project_id, n)?;
@@ -1085,6 +1194,9 @@ impl Modeler {
                     maker,
                     &history,
                 );
+            }
+            if edit.design.baseline() == Some(n) {
+                return check_with_history(n, &saved.result, after, edit.parameter, None, &[]);
             }
             if base.parent.is_some_and(|v| v >= n) {
                 return Err(ModelingError::DesignConflict(
@@ -1149,6 +1261,14 @@ pub(super) fn record(
                 "min_gap",
                 "max_gap",
                 "max_play_deg",
+                "behavior",
+                "origin",
+                "travel_mm",
+                "seat_at",
+                "gap_mm",
+                "tolerance_mm",
+                "min_gap_mm",
+                "max_gap_mm",
                 "centers",
                 "pitch",
                 "starts",

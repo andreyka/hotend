@@ -682,9 +682,10 @@ struct SettingsSet {
     /// An Ollama reviewer must be selected explicitly.
     #[arg(long, conflicts_with = "reviewer_provider")]
     reviewer_same: bool,
-    /// Turn design reviews on or off.
-    #[arg(long, value_enum, value_name = "ON|OFF")]
-    reviews: Option<OnOff>,
+    /// Use selective to review flagged designs with at most one correction,
+    /// on to review every eligible design, or off to disable automatic reviews.
+    #[arg(long, value_enum, value_name = "ON|SELECTIVE|OFF")]
+    reviews: Option<ReviewsArg>,
     /// Most rounds in which the designer answers the reviewer's doubts; 0 only reports them.
     #[arg(long, value_parser = clap::value_parser!(u32).range(0..=5), value_name = "ROUNDS")]
     review_rounds: Option<u32>,
@@ -730,11 +731,21 @@ struct SettingsSet {
     json: bool,
 }
 
-/// A switch of `hotend settings set`.
+/// The review policies accepted by `hotend settings set --reviews`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
-pub(crate) enum OnOff {
+pub(crate) enum ReviewsArg {
     On,
+    Selective,
     Off,
+}
+
+impl ReviewsArg {
+    fn apply(self, settings: &mut hotend_core::Settings) {
+        settings.review.automatic = Some(self != Self::Off);
+        if self != Self::Off {
+            settings.review.selective = self == Self::Selective;
+        }
+    }
 }
 
 /// The choices of `hotend settings set --previews`.
@@ -908,6 +919,10 @@ struct ChatArgs {
     /// Sends design context to the configured reviewer and may incur charges.
     #[arg(long, value_parser = clap::value_parser!(u32).range(0..=5), conflicts_with = "script")]
     review_rounds: Option<u32>,
+    /// Request selective review for this message only. Pair with --review-rounds 0 to
+    /// report only, or 1–5 for at most one correction. A saved opt-out still applies.
+    #[arg(long, requires = "review_rounds", conflicts_with = "script")]
+    review_selective: bool,
     /// Development only: replay a written conversation (`builtin:<name>` or a file) instead
     /// of asking a model. No key is used and nothing is sent.
     #[arg(long, hide = true, value_name = "SCRIPT", conflicts_with_all = ["provider", "model"])]
@@ -1193,9 +1208,44 @@ mod tests {
             assert!(parse(&["--review-rounds", count]).is_ok());
         }
         assert!(parse(&["--review-rounds", "6"]).is_err());
+        assert!(parse(&["--review-selective"]).is_err());
+        for rounds in ["0", "1", "5"] {
+            let cli = parse(&["--review-selective", "--review-rounds", rounds]).unwrap();
+            assert!(matches!(cli.command, Command::Chat(args) if args.review_selective));
+        }
+        assert!(
+            parse(&[
+                "--script",
+                "builtin:test",
+                "--review-rounds",
+                "0",
+                "--review-selective"
+            ])
+            .is_err()
+        );
         assert!(parse(&["--max-turns", "101"]).is_err());
         assert!(parse(&["--max-turns", "100"]).is_ok());
         assert!(parse(&["--script", "builtin:test", "--review-rounds", "1"]).is_err());
+    }
+
+    #[test]
+    fn review_mode_keeps_legacy_choices_and_remembers_a_selective_preference_while_off() {
+        let mut settings = hotend_core::Settings::default();
+        for (mode, on, selective) in [
+            ("selective", true, true),
+            ("off", false, true),
+            ("on", true, false),
+            ("off", false, false),
+        ] {
+            let cli =
+                Cli::try_parse_from(["hotend", "settings", "set", "--reviews", mode]).unwrap();
+            let Command::Settings(SettingsCommand::Set(args)) = cli.command else {
+                panic!("expected a settings command");
+            };
+            args.reviews.unwrap().apply(&mut settings);
+            assert_eq!(settings.review.automatic, Some(on));
+            assert_eq!(settings.review.selective, selective);
+        }
     }
 
     #[test]

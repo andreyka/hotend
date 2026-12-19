@@ -224,16 +224,22 @@ pub struct CoreConfig {
     /// ([`crate::review_cycle`]), while the person has the reviewer on. Off in this default,
     /// used by the CLI unless review is requested. Enabled for the desktop.
     pub review_cycle: bool,
-    /// Per-process limit for an explicit CLI evaluation. Never changes saved preferences.
+    /// Request review with this correction limit for this process only. Requires
+    /// `review_cycle` and honors an explicit opt-out. Never changes saved preferences.
     pub review_fix_rounds: Option<u32>,
+    /// Optional routing override for this invocation. Does not grant review consent.
+    pub review_selective: Option<bool>,
 }
 
-/// Only the spending limits and the target environment carry into a correction.
+/// Only spending limits, target environment and narrow geometric evidence carry into a correction.
 /// Maker permissions, tools and pending edits never do.
 #[derive(Clone)]
 struct MessageScope {
     budget: Arc<crate::egress::MessageBudget>,
     export_target: Option<String>,
+    visual: bool,
+    intent: Option<&'static str>,
+    target: Option<crate::review::selective::Target>,
 }
 
 /// Who a message to the designer is from.
@@ -458,6 +464,7 @@ struct Inner {
     /// Whether messages start cycles ([`CoreConfig::review_cycle`]).
     review_cycle: bool,
     review_fix_rounds: Option<u32>,
+    review_selective: Option<bool>,
     /// A cycle's time limit in milliseconds ([`crate::review_cycle::CYCLE_WALL`]; tests
     /// shorten it).
     cycle_wall_ms: std::sync::atomic::AtomicU64,
@@ -793,6 +800,7 @@ impl Core {
                 cycles: Mutex::new(HashMap::new()),
                 review_cycle,
                 review_fix_rounds: config.review_fix_rounds,
+                review_selective: config.review_selective,
                 cycle_wall_ms: std::sync::atomic::AtomicU64::new(
                     u64::try_from(crate::review_cycle::CYCLE_WALL.as_millis()).unwrap_or(u64::MAX),
                 ),

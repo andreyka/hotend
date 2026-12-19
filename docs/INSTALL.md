@@ -3,7 +3,7 @@
 Hotend's Setup for Windows installs Hotend for one person, without administrator rights. The
 file is about 380 MB. It is built from this repository (`scripts/installer/hotend-setup.iss`,
 after `scripts/installer/build-payload.sh`) and is available on the
-[v0.1.4 pre-release page](https://github.com/andreyka/hotend/releases/tag/v0.1.4).
+[v0.1.5 pre-release page](https://github.com/andreyka/hotend/releases/tag/v0.1.5).
 The installer contains the tagged code. Later development changes require a source build.
 
 Tests on one Windows 11 PC with earlier builds included a first installation, with and
@@ -85,7 +85,7 @@ one that was published. Compare it before you open Setup. In PowerShell, in the 
 download:
 
 ```powershell
-Get-FileHash .\Hotend-Setup-0.1.4.exe -Algorithm SHA256
+Get-FileHash .\Hotend-Setup-0.1.5.exe -Algorithm SHA256
 ```
 
 The result must be the SHA-256 the release states; capital and small letters do not matter.

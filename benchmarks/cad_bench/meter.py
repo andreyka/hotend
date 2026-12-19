@@ -47,11 +47,29 @@ def value(b):
     }
 
 
-def read_db(path):
+def review_metadata(evals, stderr, rounds):
+    """An omitted flag disables review. Zero explicitly requests a report."""
+    if rounds is None:
+        if any(line.startswith("HOTEND_REVIEW_JSON=") for line in stderr.splitlines()):
+            raise ValueError("Unexpected review summary with review disabled")
+        return {"rounds": None, "end": "off"}
+    if type(rounds) is not int or rounds not in range(6):
+        raise ValueError("Invalid review limit in run manifest")
+    return evals._review_metadata(stderr, rounds)
+
+
+def read_db(path, *, review_enabled=True):
     designer, review = Counter(), Counter()
     db = sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)
     try:
         db.execute("begin")
+        if (
+            not review_enabled
+            and db.execute(
+                "SELECT 1 FROM audit WHERE kind IN ('review_start', 'review', 'review_cycle')"
+            ).fetchone()
+        ):
+            raise ValueError("Unexpected review activity with review disabled")
         for (history,) in db.execute("select history_json from chat_messages"):
             for message in json.loads(history):
                 if message.get("usage"):
