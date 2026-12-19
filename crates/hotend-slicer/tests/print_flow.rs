@@ -922,19 +922,26 @@ async fn a_layout_in_which_nothing_fits_is_stored_and_says_why() {
     };
     let shown =
         |error: CoreError| serde_json::to_value(hotend_core::ApiError::from(&error)).unwrap();
-    let slab = |side: f64| {
+    let slab = |side: f64, thickness: f64| {
         format!(
             "from build123d import *\n\nPARAMS = {{}}\n\n\ndef build(p, ctx):\n    \
              bottom = (Align.CENTER, Align.CENTER, Align.MIN)\n    \
-             return {{\"slab\": Box({side:.1}, {side:.1}, 5.0, align=bottom)}}\n"
+             return {{\"slab\": Box({side:.1}, {side:.1}, {thickness:.1}, align=bottom)}}\n"
         )
     };
 
-    // 254 x 254 mm: inside the main nozzle's 256 mm reach as drawn, outside it with the
-    // 2 mm margin a plate keeps. The version exists and fails its build-volume check.
+    // The 254 mm square fits the bare 256 mm bed. At 110 mm thick it cannot
+    // fit after margins, even on edge at 45 degrees (257.4 mm).
+    // Keep the margin-only case aligned with the engine's build-volume test.
     let project = core.project_create("Slab").await.unwrap();
     let built = core
-        .model_build(&project.id, None, &slab(254.0), Default::default(), "")
+        .model_build(
+            &project.id,
+            None,
+            &slab(254.0, 110.0),
+            Default::default(),
+            "",
+        )
         .await
         .unwrap();
     let version = built
@@ -972,7 +979,7 @@ async fn a_layout_in_which_nothing_fits_is_stored_and_says_why() {
     // piece and what to do about it.
     let project = core.project_create("Smaller bed").await.unwrap();
     let built = core
-        .model_build(&project.id, None, &slab(240.0), Default::default(), "")
+        .model_build(&project.id, None, &slab(230.0, 5.0), Default::default(), "")
         .await
         .unwrap();
     assert_eq!(
@@ -981,6 +988,13 @@ async fn a_layout_in_which_nothing_fits_is_stored_and_says_why() {
         "{:?}",
         built.result.checks
     );
+    let before = core
+        .prepare_run(&project.id, None, Default::default())
+        .await
+        .unwrap();
+    assert_eq!(before.status, hotend_core::EngineStatus::Ok);
+    assert_eq!(before.plates.len(), 1);
+    assert!(before.unplaced.is_empty());
     let mut settings = core.settings_get().await.unwrap();
     settings.printer_id = "prusa-mk4s".to_owned();
     core.settings_set(settings).await.unwrap();
