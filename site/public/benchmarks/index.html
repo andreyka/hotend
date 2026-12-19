@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>CAD and print preparation benchmarks · Hotend</title>
-  <meta name="description" content="See how Hotend scored on 17 CAD-bench tasks with automatic review off. Compare earlier development runs, offline slicing tests and models from the 0.1.2 release.">
+  <meta name="description" content="Compare Hotend development results on 17 public CAD-bench tasks. Explore STEP import reliability, functional checks, automatic review and slicing tests.">
   <link rel="canonical" href="https://hotend.dev/benchmarks/">
   <link rel="icon" href="/favicon.svg">
   <meta property="og:image" content="https://hotend.dev/benchmarks/gallery-preview.png">
@@ -16,38 +16,103 @@
 <header class="mast"><div class="wrap bar">
 <a class="brand" href="/" aria-label="Hotend home"><img width="38" height="38" src="/favicon.svg" alt=""><span>hotend</span></a>
 <nav aria-label="Results"><a href="#results">CAD-bench</a><a href="#manufacturing">Slicing</a><a href="#benchcad">Other tests</a><a href="#archive">Archive</a></nav>
-<a class="github" href="cad-bench-2026-12-18.json" download>Scores JSON ↓</a>
+<a class="github" href="cad-bench-2026-12-19.json" download>Scores JSON ↓</a>
 </div></header>
 <main class="wrap">
 <!-- begin generated results -->
 <section class="run-intro" id="results" aria-labelledby="headline">
-<div class="stamp"><i></i> Development snapshot &nbsp; / &nbsp; <time datetime="2026-12-18">18 Dec 2026</time></div>
+<div class="stamp"><i></i> Development comparison &nbsp; / &nbsp; <time datetime="2026-12-19">19 Dec 2026</time></div>
 <div class="intro-line"><h1 id="headline">CAD benchmarks<span>.</span></h1>
-<p>We ran all 17 public CAD-bench tasks once with automatic review off. We tested a development build before the <a href="/#release">0.1.5 installer</a> was packaged. The installer itself has no score.</p></div>
+<p>We ran all 17 public CAD-bench tasks once on each of two builds with review off. Both runs predate the <a href="/#release">0.1.6 installer</a>. We haven&rsquo;t scored that release on CAD-bench.</p></div>
 <div class="comparison">
-<div class="control-score"><h2>Latest CAD-bench run</h2>
+<div class="control-score"><h2>Development build</h2>
+<strong>0.7631<small> / 1</small></strong>
+<p>This run scored 0.0070 below the 0.1.5 control. One run per build is too little evidence to establish a trend.</p></div>
+<div class="rounds"><table class="run-matrix">
+<caption class="sr">Fresh CAD-bench runs, including designer requests and difficulty-weighted score</caption>
+<thead><tr><th scope="col">Build</th><th scope="col">Built</th><th scope="col">Full credit</th><th scope="col">Requests</th><th scope="col">Score</th></tr></thead>
+<tbody><tr>
+<th scope="row">0.1.5 source</th>
+<td data-round="Built">17/17</td><td data-round="Full credit">9</td>
+<td data-round="Requests">88</td><td data-round="Score">0.7701</td></tr>
+<tr>
+<th scope="row">Development</th>
+<td data-round="Built">17/17</td><td data-round="Full credit">9</td>
+<td data-round="Requests">90</td><td data-round="Score">0.7631</td></tr></tbody></table>
+<p>Of the 17 task scores, 3 rose, 2 fell and 12 tied. Only the hardest tier lost ground. It accounts for 40% of the total and fell from 0.5261 to 0.5063.</p></div>
+</div>
+<div class="rowend"><a href="cad-bench-2026-12-19.json" download>Download the comparison (JSON) ↓</a><a href="#engineering">See the 0.1.6 development checks ↓</a></div>
+<details class="explain" id="fresh-method"><summary>How we scored the builds and checked the difference</summary>
+<p>We rebuilt the 0.1.5 source for the control. The development build added engineering checks before the later changes to time limits and editing. Three designers used Hotend&rsquo;s local tools with the same task assignments and prompt revision <code>2026-12-18.3</code>. We could not verify the exact model version.</p>
+<p>The designers received no grader feedback before we sealed the submissions. The team had seen these tasks before, and the coordinator knew the development score before running the control. These local results carry no official ranking.</p>
+<p>The <a href="https://github.com/CAD-bench/cad-bench/blob/f1084c3d345f859ba48a4bd9d5c95bccca7dcb46/dataset/metric.py">upstream metric</a> scores Python programs and weights the four difficulty averages by 10%, 20%, 30% and 40%, from easiest to hardest. Separately, Hotend flagged thin walls in 3 control models and 2 development models.</p>
+<p>For each task whose score changed, we replayed each build&rsquo;s answers on the other. All 10 replays reproduced the program from the original answers. The scores tracked the generated solutions. Changes in tool feedback could still influence future answers.</p>
+<p>In a separate replay under heavy load, the development build produced 15/17 programs and scored 0.6316. With fewer simultaneous jobs, it reproduced all 17 archived programs and scored 0.7116. Neither replay counts toward the fresh scores above.</p></details>
+</section>
+<section class="run-intro history" id="engineering" aria-labelledby="engineering-title">
+<div class="stamp">0.1.6 development checks &nbsp; / &nbsp; <time datetime="2026-12-19">19 Dec 2026</time></div>
+<h2 id="engineering-title">What changed for slow imports?</h2>
+<p class="lede">We gave Hotend two STEP files that had timed out. Each build tried each file twice with only 30% of one CPU and 6 GiB of memory. The previous two-minute limit stopped the larger file both times.</p>
+<dl class="scoreboard">
+<div><dt>STEP imports before</dt><dd>2<span>/4</span></dd></div>
+<div><dt>STEP imports after</dt><dd>4<span>/4</span></dd></div>
+<div><dt>Product checks passed</dt><dd>39<span>/39</span></dd></div>
+<div><dt>Plates sliced</dt><dd>9<span>/9</span></dd></div>
+</dl>
+<p class="lede">With the longer time limit, the larger file finished in 159 and 150.8 seconds. This small test shows that both imports could finish. It cannot establish a speed gain or predict success on other files.</p>
+<div class="comparison">
+<div class="control-score"><h3>Functional checks resolved</h3>
+<strong>23<small> / 60</small></strong>
+<p>On 30 working assemblies and 30 faulty ones, Hotend made 23 correct decisions and left 37 unresolved. We saw no false passes or false failures.</p></div>
+<div class="rounds"><h3>Does automatic review help?</h3><table class="run-matrix">
+<caption class="sr">Review requests, designs losing a working property and final passes on the same nine scripted trials</caption>
+<thead><tr><th scope="col">Review policy</th><th scope="col">Reviews</th><th scope="col">Regressed</th><th scope="col">Passed</th></tr></thead>
+<tbody><tr><th scope="row">Off</th>
+<td data-round="Reviews">0</td><td data-round="Regressed">0</td>
+<td data-round="Passed">4/9</td></tr>
+<tr><th scope="row">Always on</th>
+<td data-round="Reviews">14</td><td data-round="Regressed">1</td>
+<td data-round="Passed">6/9</td></tr>
+<tr><th scope="row">Selective</th>
+<td data-round="Reviews">6</td><td data-round="Regressed">0</td>
+<td data-round="Passed">7/9</td></tr></tbody></table>
+<p>Selective review did best on these nine scripted designs. Always-on review lost a working property in one case. Every outcome matched the previous run. Review remains optional.</p></div>
+</div>
+<div class="rowend"><a href="engineering-2026-12-19.json" download>Download the engineering checks (JSON) ↓</a><a href="#december-18">Earlier CAD-bench runs ↓</a></div>
+<details class="explain"><summary>What these local checks can tell us</summary>
+<p>We ran the import tests in isolated containers with the same geometry worker. We ran the two builds in sequence, then together. These tests and the review pilot preceded a final cancellation fix. No live model or physical printer took part.</p>
+<p>The product checks covered modeling, edits, motion and fit. Four original STEP files and four edited files matched their references. All four deliberately wrong edits were rejected. Bambu Studio 02.09.01.70 generated layers and positive estimates of material and time for all nine plates. Physical fit, strength and print success remain untested.</p>
+<p>Coverage stayed the same. The profile checker correctly resolved 19/32 decisions on the development split and 4/28 on a previously used held-out split. All remaining decisions lacked enough evidence.</p>
+<p>We replayed the same initial designs and scripted responses for each policy. Hotend built real solids and we compared the exported STEP geometry. The review column counts reviewer requests. With only nine scripts, this result cannot predict how a live model will perform.</p></details>
+</section>
+<section class="run-intro history" id="december-18" aria-labelledby="december-18-title">
+<div class="stamp">Earlier development snapshot &nbsp; / &nbsp; <time datetime="2026-12-18">18 Dec 2026</time></div>
+<h2 id="december-18-title">Three runs with review off</h2>
+<p class="lede">We used the same 17 public CAD-bench tasks in all three runs. These builds predate the 0.1.5 installer.</p>
+<div class="comparison">
+<div class="control-score"><h3>December 18 run .3</h3>
 <strong>0.7156<small> / 1</small></strong>
 <p>The previous two runs averaged 0.7129. One new run is too little evidence to tell whether the change will hold.</p></div>
 <div class="rounds"><table class="run-matrix">
 <caption class="sr">CAD-bench results for three development runs with automatic review off</caption>
 <thead><tr><th scope="col">Run</th><th scope="col">Built</th><th scope="col">Full credit</th><th scope="col">Zero</th><th scope="col">Score</th></tr></thead>
 <tbody><tr>
-<th scope="row">Prior A</th>
+<th scope="row">Prompt .2 A</th>
 <td data-round="Built">17/17</td><td data-round="Full credit">9</td>
 <td data-round="Zero">1</td><td data-round="Score">0.7116</td></tr>
 <tr>
-<th scope="row">Prior B</th>
+<th scope="row">Prompt .2 B</th>
 <td data-round="Built">17/17</td><td data-round="Full credit">9</td>
 <td data-round="Zero">1</td><td data-round="Score">0.7142</td></tr>
 <tr>
-<th scope="row">Latest</th>
+<th scope="row">Prompt .3</th>
 <td data-round="Built">17/17</td><td data-round="Full credit">9</td>
 <td data-round="Zero">1</td><td data-round="Score">0.7156</td></tr></tbody></table>
-<p>The same task scored zero in all three runs. In the latest run, all 17 saved STEP files reopened with valid geometry. Hotend separately flagged 2 models for walls below the minimum thickness.</p></div>
+<p>The same task scored zero in all three runs. In run .3, all 17 saved STEP files reopened with valid geometry. Hotend separately flagged 2 models for walls below the minimum thickness.</p></div>
 </div>
 <div class="rowend"><a href="cad-bench-2026-12-18.json" download>Download the scores (JSON) ↓</a><a href="#december-17">Earlier runs with review on ↓</a></div>
 <details class="explain" id="bridge-method"><summary>How we ran and scored the tests</summary>
-<p>Three design agents used Hotend&rsquo;s local product bridge. The latest run used prompt revision <code>2026-12-18.3</code>. Both earlier runs used <code>2026-12-18.2</code>. We used the same tasks and grading scripts each time and sealed each set of submissions before grading.</p>
+<p>Three design agents used Hotend&rsquo;s local product bridge. The third run used prompt revision <code>2026-12-18.3</code>. Both earlier runs used <code>2026-12-18.2</code>. We used the same tasks and grading scripts each time and sealed each set of submissions before grading.</p>
 <p>CAD-bench graded the exported Python programs. Its <a href="https://github.com/CAD-bench/cad-bench/blob/f1084c3d345f859ba48a4bd9d5c95bccca7dcb46/dataset/metric.py">weighted score</a> combines the four difficulty averages with weights of 10%, 20%, 30% and 40%, from easiest to hardest. Hotend checked the STEP files and wall thickness separately.</p>
 <p>We had seen these public tasks before. This local test carries no official ranking. It cannot establish physical fit or print quality.</p></details>
 </section>
@@ -152,9 +217,9 @@
 <div class="stamp">Separate evaluations</div>
 <h2 id="diagnostics-title">Beyond CAD-bench</h2>
 <div class="sample-note"><h3>CADGenBench</h3>
-<p><strong>77/81 STEP files</strong> passed the <a href="https://huggingface.co/datasets/HuggingAI4Engineering/cadgenbench-data">CADGenBench</a> validity check. We used recorded designs with build <a href="https://github.com/andreyka/hotend/commit/dec6e43faef788c309f6a17f62f0ec12d0de0f3f">dec6e43</a>. This checks file integrity. We could not measure how closely the models matched the target geometry.</p></div>
+<p>Before the runtime update, the December 19 development build produced <strong>71/81 valid STEP files</strong> in a <a href="https://huggingface.co/datasets/HuggingAI4Engineering/cadgenbench-data">CADGenBench</a> replay. 7 imports timed out before the first design request. The December 18 run produced 76/81 valid files on the first attempt and 77/81 STEP files after a retry. This checks file integrity only. The full suite has yet to run with the new time limits.</p></div>
 <div class="sample-note"><h3>Hotend workflows</h3>
-<p><strong>2/11 briefs</strong> passed every required check when we replayed recorded conversations on the same build using a simulated slicer. The most common failures were incorrect shapes and lost dimensions or constraints.</p></div>
+<p>On December 19, <strong>2/11 briefs</strong> passed every required check on both builds with recorded conversations and a simulated slicer. In a separate test, 7/8 multi-turn workflows passed. Both tests preceded the 0.1.6 editing changes.</p></div>
 <div class="sample-note"><h3>BenchCAD</h3>
 <p>We ran all 100 <a href="https://huggingface.co/datasets/BenchCAD/benchcad-2.0-public">BenchCAD Public</a> cases locally to test the integration. Official scoring requires the separate Core set. We have no Core score.</p></div>
 <div class="sample-note" id="benchcad-samples"><h3>BenchCAD 2.1 samples</h3>

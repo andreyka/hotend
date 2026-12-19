@@ -1,0 +1,177 @@
+{
+  "date": "2026-12-19",
+  "scope": "Local development checks leading up to 0.1.6. The pressure and review comparisons preceded a final cancellation cleanup. No live model, physical print or official submission.",
+  "method": "Offline checks and scripted replies through the local Hotend bridge. These checks are separate from CAD-bench.",
+  "step_imports": {
+    "method": "Two files per build, tested twice. Network-disabled containers with 0.30 CPU and 6 GiB each. Frozen Python worker and sandbox. Builds ran in sequence in round one and concurrently in round two. Times include startup. The previous geometry worker limit was 120 seconds.",
+    "runs": [
+      {
+        "before": [
+          {
+            "imported": true,
+            "timeout": false,
+            "seconds": 100.1
+          },
+          {
+            "imported": false,
+            "timeout": true,
+            "seconds": 121.4
+          }
+        ],
+        "updated": [
+          {
+            "imported": true,
+            "timeout": false,
+            "seconds": 124.1
+          },
+          {
+            "imported": true,
+            "timeout": false,
+            "seconds": 159.0
+          }
+        ]
+      },
+      {
+        "before": [
+          {
+            "imported": true,
+            "timeout": false,
+            "seconds": 112.8
+          },
+          {
+            "imported": false,
+            "timeout": true,
+            "seconds": 122.1
+          }
+        ],
+        "updated": [
+          {
+            "imported": true,
+            "timeout": false,
+            "seconds": 111.7
+          },
+          {
+            "imported": true,
+            "timeout": false,
+            "seconds": 150.8
+          }
+        ]
+      }
+    ]
+  },
+  "checks": {
+    "product": [
+      39,
+      39
+    ],
+    "original_step": [
+      4,
+      4
+    ],
+    "edited_step": [
+      4,
+      4
+    ],
+    "incorrect_patterns_rejected": [
+      4,
+      4
+    ],
+    "camera_fit": [
+      7,
+      7
+    ],
+    "plates_sliced": [
+      9,
+      9
+    ]
+  },
+  "check_units": "[passed, attempted]. Slices must produce layers and positive estimates of material and time.",
+  "slicer": {
+    "name": "Bambu Studio",
+    "version": "02.09.01.70"
+  },
+  "functional": {
+    "method": "Frozen assembly checks. The development and held-out splits were previously used. Both reports were identical to the prior run. Unresolved cases remain in the denominator.",
+    "source_manifest_sha256": "f77af7fc330d2821c4a483140d2167e7e702ae91c6e9a63d5cd6d207639b6d3e",
+    "hotend_check": {
+      "development": {
+        "abstentions": 16,
+        "correct_decisions": 16,
+        "errors": 0,
+        "false_failures": 0,
+        "false_passes": 0,
+        "total_decisions": 32
+      },
+      "heldout": {
+        "abstentions": 25,
+        "correct_decisions": 3,
+        "errors": 0,
+        "false_failures": 0,
+        "false_passes": 0,
+        "total_decisions": 28
+      }
+    },
+    "profile_check": {
+      "development": {
+        "abstentions": 13,
+        "correct_decisions": 19,
+        "errors": 0,
+        "false_failures": 0,
+        "false_passes": 0,
+        "total_decisions": 32
+      },
+      "heldout": {
+        "abstentions": 24,
+        "correct_decisions": 4,
+        "errors": 0,
+        "false_failures": 0,
+        "false_passes": 0,
+        "total_decisions": 28
+      }
+    }
+  },
+  "review_pilot": {
+    "method": "The same nine designs and scripted responses under three policies. Hotend built real geometry and the checker compared STEP exports. A property regression means a previously working property was lost.",
+    "source_sha256": "d1a408e66ffd5298e061c02a9f1d1b02383ccce50b639e5882d8697534bf84a3",
+    "before": {
+      "off": {
+        "cases": 9,
+        "pass": 4,
+        "property_regressed": 0,
+        "review_requests": 0
+      },
+      "always": {
+        "cases": 9,
+        "pass": 6,
+        "property_regressed": 1,
+        "review_requests": 14
+      },
+      "selective": {
+        "cases": 9,
+        "pass": 7,
+        "property_regressed": 0,
+        "review_requests": 6
+      }
+    },
+    "updated": {
+      "off": {
+        "cases": 9,
+        "pass": 4,
+        "property_regressed": 0,
+        "review_requests": 0
+      },
+      "always": {
+        "cases": 9,
+        "pass": 6,
+        "property_regressed": 1,
+        "review_requests": 14
+      },
+      "selective": {
+        "cases": 9,
+        "pass": 7,
+        "property_regressed": 0,
+        "review_requests": 6
+      }
+    }
+  }
+}

@@ -358,26 +358,167 @@ for (const r of bridgeRuns) {
 assert.equal(exportsChecked.valid_step, bridge.tasks);
 assert.equal(exportsChecked.minimum_wall_flags, 2);
 const bridgeRows = bridgeRuns.map((r,i) => `<tr>
-<th scope="row">${['Prior A','Prior B','Latest'][i]}</th>
+<th scope="row">${['Prompt .2 A','Prompt .2 B','Prompt .3'][i]}</th>
 <td data-round="Built">${r.built}/${bridge.tasks}</td><td data-round="Full credit">${r.full_credit}</td>
 <td data-round="Zero">${r.zero}</td><td data-round="Score">${score4(r.score)}</td></tr>`).join('\n');
+// December 19. The fresh CAD-bench comparison predates the local runtime
+// changes. Keep its scores separate from scripted release checks and replays.
+const freshFile = 'cad-bench-2026-12-19.json';
+const engineeringFile = 'engineering-2026-12-19.json';
+const fresh = JSON.parse(read(freshFile));
+const engineering = JSON.parse(read(engineeringFile));
+const {control: original, development, comparison: change, diagnostics} = fresh;
+const {recording_A_under_load: loaded, recording_A_reduced_concurrency: lighter,
+  recording_B: second, cadgenbench: gen} = diagnostics;
+assert.equal(freshFile, `cad-bench-${fresh.date}.json`);
+assert.equal(engineering.date, fresh.date);
+assert.equal(fresh.benchmark, 'CAD-bench');
+assert.equal(fresh.revision, study.revision);
+assert.equal(fresh.metric, study.metric);
+assert.equal(fresh.tasks, study.tasks);
+assert.equal(fresh.development_snapshot, true);
+assert.equal(fresh.official_submission, false);
+assert.equal(fresh.automatic_review, false);
+assert.equal(fresh.prompt_revision, current.prompt_revision);
+assert.notEqual(original.source_sha256, development.source_sha256);
+for (const run of [original, development]) {
+  verifyWeightedScore(run);
+  assert.match(run.source_sha256, /^[a-f0-9]{64}$/);
+  assert.equal(run.submissions, fresh.tasks);
+  assert.equal(run.built, fresh.tasks);
+  assert.equal(run.full_credit, 9);
+  assert.equal(run.timeout_cases, 0);
+}
+assert.deepEqual([original.minimum_wall_flags,development.minimum_wall_flags], [3,2]);
+assert.deepEqual([original.design_requests,development.design_requests],[88,90]);
+assert.deepEqual([change.higher_1e6,change.lower_1e6,change.equal_1e6],[3,2,12]);
+assert.ok(development.tiers.insane < original.tiers.insane);
+assert.ok(['easy','medium','hard'].every(k => development.tiers[k] >= original.tiers[k]));
+assert.ok(change.change < 0 && Math.abs(development.score-original.score-change.change) < 1e-12);
+assert.equal(change.higher_1e6 + change.lower_1e6 + change.equal_1e6, fresh.tasks);
+assert.equal(diagnostics.cross_replay_cases, 2 * (fresh.tasks-change.equal_1e6));
+assert.equal(diagnostics.cross_replay_matches, diagnostics.cross_replay_cases);
+for (const run of [loaded, lighter, second]) verifyWeightedScore(run);
+near(lighter.score, previous[0].score, 'First archived run');
+near(second.score, previous[1].score, 'Second archived run');
+assert.deepEqual([loaded.built,lighter.built,second.built], [15,17,17]);
+assert.deepEqual([gen.valid,gen.previous_valid,gen.previous_including_retry,gen.total], [71,76,77,81]);
+
+assert.equal(gen.import_timeouts,7);
+assert.deepEqual([diagnostics.internal.passed,diagnostics.internal.done],[2,11]);
+assert.deepEqual([diagnostics.multi_turn.passing,diagnostics.multi_turn.complete],[7,8]);
+const {step_imports: imports, checks: offline, functional, review_pilot: review} = engineering;
+assert.equal(imports.runs.length, 2);
+for (const run of imports.runs) {
+  for (const [side, expected] of [['before', [true, false]], ['updated', [true, true]]]) {
+    assert.deepEqual(run[side].map(f => f.imported), expected);
+    for (const f of run[side]) {
+      assert.ok(Number.isFinite(f.seconds) && f.seconds > 0);
+      assert.equal(f.timeout, !f.imported);
+    }
+  }
+  assert.ok(run.updated[1].seconds > 120);
+}
+const countImports = side => imports.runs.flatMap(r => r[side]).filter(f => f.imported).length;
+const profile = functional.profile_check;
+const verified = sum(Object.values(profile),'correct_decisions');
+const openChecks = sum(Object.values(profile),'abstentions');
+for (const checker of [profile, functional.hotend_check]) {
+  assert.deepEqual([checker.development.total_decisions,checker.heldout.total_decisions],[32,28]);
+  for (const split of Object.values(checker)) {
+    assert.deepEqual([split.false_passes,split.false_failures,split.errors],[0,0,0]);
+    assert.equal(split.correct_decisions+split.abstentions,split.total_decisions);
+  }
+}
+assert.deepEqual([verified,openChecks],[23,37]);
+assert.deepEqual(offline,{product:[39,39],original_step:[4,4],edited_step:[4,4],
+  incorrect_patterns_rejected:[4,4],camera_fit:[7,7],plates_sliced:[9,9]});
+assert.equal(engineering.slicer.name,'Bambu Studio');
+assert.equal(engineering.slicer.version,'02.09.01.70');
+assert.deepEqual(review.before,review.updated);
+const policies = ['off','always','selective'];
+assert.deepEqual(policies.map(mode => review.updated[mode].cases),[9,9,9]);
+assert.deepEqual(policies.map(mode => review.updated[mode].pass),[4,6,7]);
+assert.deepEqual(policies.map(mode => review.updated[mode].property_regressed),[0,1,0]);
+assert.deepEqual(policies.map(mode => review.updated[mode].review_requests),[0,14,6]);
+const pilotRows = policies.map((mode, i) => {
+  const run = review.updated[mode];
+  return `<tr><th scope="row">${['Off','Always on','Selective'][i]}</th>
+<td data-round="Reviews">${run.review_requests}</td><td data-round="Regressed">${run.property_regressed}</td>
+<td data-round="Passed">${run.pass}/${run.cases}</td></tr>`;
+}).join('\n');
+const freshRows = [original,development].map((run,i) => `<tr>
+<th scope="row">${['0.1.5 source','Development'][i]}</th>
+<td data-round="Built">${run.built}/${fresh.tasks}</td><td data-round="Full credit">${run.full_credit}</td>
+<td data-round="Requests">${run.design_requests}</td><td data-round="Score">${score4(run.score)}</td></tr>`).join('\n');
+
 const content = `<section class="run-intro" id="results" aria-labelledby="headline">
-<div class="stamp"><i></i> Development snapshot &nbsp; / &nbsp; <time datetime="${bridge.date}">18 Dec 2026</time></div>
+<div class="stamp"><i></i> Development comparison &nbsp; / &nbsp; <time datetime="${fresh.date}">19 Dec 2026</time></div>
 <div class="intro-line"><h1 id="headline">CAD benchmarks<span>.</span></h1>
-<p>We ran all ${bridge.tasks} public CAD-bench tasks once with automatic review off. We tested a development build before the <a href="/#release">0.1.5 installer</a> was packaged. The installer itself has no score.</p></div>
+<p>We ran all ${fresh.tasks} public CAD-bench tasks once on each of two builds with review off. Both runs predate the <a href="/#release">0.1.6 installer</a>. We haven&rsquo;t scored that release on CAD-bench.</p></div>
 <div class="comparison">
-<div class="control-score"><h2>Latest CAD-bench run</h2>
+<div class="control-score"><h2>Development build</h2>
+<strong>${score4(development.score)}<small> / 1</small></strong>
+<p>This run scored ${score4(-change.change)} below the 0.1.5 control. One run per build is too little evidence to establish a trend.</p></div>
+<div class="rounds"><table class="run-matrix">
+<caption class="sr">Fresh CAD-bench runs, including designer requests and difficulty-weighted score</caption>
+<thead><tr><th scope="col">Build</th><th scope="col">Built</th><th scope="col">Full credit</th><th scope="col">Requests</th><th scope="col">Score</th></tr></thead>
+<tbody>${freshRows}</tbody></table>
+<p>Of the ${fresh.tasks} task scores, ${change.higher_1e6} rose, ${change.lower_1e6} fell and ${change.equal_1e6} tied. Only the hardest tier lost ground. It accounts for 40% of the total and fell from ${score4(original.tiers.insane)} to ${score4(development.tiers.insane)}.</p></div>
+</div>
+<div class="rowend"><a href="${freshFile}" download>Download the comparison (JSON) ↓</a><a href="#engineering">See the 0.1.6 development checks ↓</a></div>
+<details class="explain" id="fresh-method"><summary>How we scored the builds and checked the difference</summary>
+<p>We rebuilt the 0.1.5 source for the control. The development build added engineering checks before the later changes to time limits and editing. Three designers used Hotend&rsquo;s local tools with the same task assignments and prompt revision <code>${fresh.prompt_revision}</code>. We could not verify the exact model version.</p>
+<p>The designers received no grader feedback before we sealed the submissions. The team had seen these tasks before, and the coordinator knew the development score before running the control. These local results carry no official ranking.</p>
+<p>The <a href="${upstream}/dataset/metric.py">upstream metric</a> scores Python programs and weights the four difficulty averages by 10%, 20%, 30% and 40%, from easiest to hardest. Separately, Hotend flagged thin walls in ${original.minimum_wall_flags} control models and ${development.minimum_wall_flags} development models.</p>
+<p>For each task whose score changed, we replayed each build&rsquo;s answers on the other. All ${diagnostics.cross_replay_matches} replays reproduced the program from the original answers. The scores tracked the generated solutions. Changes in tool feedback could still influence future answers.</p>
+<p>In a separate replay under heavy load, the development build produced ${loaded.built}/${fresh.tasks} programs and scored ${score4(loaded.score)}. With fewer simultaneous jobs, it reproduced all ${lighter.built} archived programs and scored ${score4(lighter.score)}. Neither replay counts toward the fresh scores above.</p></details>
+</section>
+<section class="run-intro history" id="engineering" aria-labelledby="engineering-title">
+<div class="stamp">0.1.6 development checks &nbsp; / &nbsp; <time datetime="${engineering.date}">19 Dec 2026</time></div>
+<h2 id="engineering-title">What changed for slow imports?</h2>
+<p class="lede">We gave Hotend two STEP files that had timed out. Each build tried each file twice with only 30% of one CPU and 6 GiB of memory. The previous two-minute limit stopped the larger file both times.</p>
+<dl class="scoreboard">
+${stat('STEP imports before',countImports('before')+'<span>/4</span>')}
+${stat('STEP imports after',countImports('updated')+'<span>/4</span>')}
+${stat('Product checks passed',offline.product[0]+'<span>/39</span>')}
+${stat('Plates sliced',offline.plates_sliced[0]+'<span>/9</span>')}
+</dl>
+<p class="lede">With the longer time limit, the larger file finished in ${imports.runs.map(r=>r.updated[1].seconds).join(' and ')} seconds. This small test shows that both imports could finish. It cannot establish a speed gain or predict success on other files.</p>
+<div class="comparison">
+<div class="control-score"><h3>Functional checks resolved</h3>
+<strong>${verified}<small> / ${verified+openChecks}</small></strong>
+<p>On 30 working assemblies and 30 faulty ones, Hotend made ${verified} correct decisions and left ${openChecks} unresolved. We saw no false passes or false failures.</p></div>
+<div class="rounds"><h3>Does automatic review help?</h3><table class="run-matrix">
+<caption class="sr">Review requests, designs losing a working property and final passes on the same nine scripted trials</caption>
+<thead><tr><th scope="col">Review policy</th><th scope="col">Reviews</th><th scope="col">Regressed</th><th scope="col">Passed</th></tr></thead>
+<tbody>${pilotRows}</tbody></table>
+<p>Selective review did best on these nine scripted designs. Always-on review lost a working property in one case. Every outcome matched the previous run. Review remains optional.</p></div>
+</div>
+<div class="rowend"><a href="${engineeringFile}" download>Download the engineering checks (JSON) ↓</a><a href="#december-18">Earlier CAD-bench runs ↓</a></div>
+<details class="explain"><summary>What these local checks can tell us</summary>
+<p>We ran the import tests in isolated containers with the same geometry worker. We ran the two builds in sequence, then together. These tests and the review pilot preceded a final cancellation fix. No live model or physical printer took part.</p>
+<p>The product checks covered modeling, edits, motion and fit. Four original STEP files and four edited files matched their references. All four deliberately wrong edits were rejected. Bambu Studio ${engineering.slicer.version} generated layers and positive estimates of material and time for all nine plates. Physical fit, strength and print success remain untested.</p>
+<p>Coverage stayed the same. The profile checker correctly resolved ${profile.development.correct_decisions}/${profile.development.total_decisions} decisions on the development split and ${profile.heldout.correct_decisions}/${profile.heldout.total_decisions} on a previously used held-out split. All remaining decisions lacked enough evidence.</p>
+<p>We replayed the same initial designs and scripted responses for each policy. Hotend built real solids and we compared the exported STEP geometry. The review column counts reviewer requests. With only nine scripts, this result cannot predict how a live model will perform.</p></details>
+</section>
+<section class="run-intro history" id="december-18" aria-labelledby="december-18-title">
+<div class="stamp">Earlier development snapshot &nbsp; / &nbsp; <time datetime="${bridge.date}">18 Dec 2026</time></div>
+<h2 id="december-18-title">Three runs with review off</h2>
+<p class="lede">We used the same ${bridge.tasks} public CAD-bench tasks in all three runs. These builds predate the 0.1.5 installer.</p>
+<div class="comparison">
+<div class="control-score"><h3>December 18 run .3</h3>
 <strong>${score4(current.score)}<small> / 1</small></strong>
 <p>The previous two runs averaged ${score4(bridge.previous_mean)}. One new run is too little evidence to tell whether the change will hold.</p></div>
 <div class="rounds"><table class="run-matrix">
 <caption class="sr">CAD-bench results for three development runs with automatic review off</caption>
 <thead><tr><th scope="col">Run</th><th scope="col">Built</th><th scope="col">Full credit</th><th scope="col">Zero</th><th scope="col">Score</th></tr></thead>
 <tbody>${bridgeRows}</tbody></table>
-<p>The same task scored zero in all three runs. In the latest run, all ${exportsChecked.valid_step} saved STEP files reopened with valid geometry. Hotend separately flagged ${exportsChecked.minimum_wall_flags} models for walls below the minimum thickness.</p></div>
+<p>The same task scored zero in all three runs. In run .3, all ${exportsChecked.valid_step} saved STEP files reopened with valid geometry. Hotend separately flagged ${exportsChecked.minimum_wall_flags} models for walls below the minimum thickness.</p></div>
 </div>
 <div class="rowend"><a href="${bridgeFile}" download>Download the scores (JSON) ↓</a><a href="#december-17">Earlier runs with review on ↓</a></div>
 <details class="explain" id="bridge-method"><summary>How we ran and scored the tests</summary>
-<p>Three design agents used Hotend&rsquo;s local product bridge. The latest run used prompt revision <code>${current.prompt_revision}</code>. Both earlier runs used <code>${previous[0].prompt_revision}</code>. We used the same tasks and grading scripts each time and sealed each set of submissions before grading.</p>
+<p>Three design agents used Hotend&rsquo;s local product bridge. The third run used prompt revision <code>${current.prompt_revision}</code>. Both earlier runs used <code>${previous[0].prompt_revision}</code>. We used the same tasks and grading scripts each time and sealed each set of submissions before grading.</p>
 <p>CAD-bench graded the exported Python programs. Its <a href="${upstream}/dataset/metric.py">weighted score</a> combines the four difficulty averages with weights of 10%, 20%, 30% and 40%, from easiest to hardest. Hotend checked the STEP files and wall thickness separately.</p>
 <p>We had seen these public tasks before. This local test carries no official ranking. It cannot establish physical fit or print quality.</p></details>
 </section>
@@ -430,9 +571,9 @@ ${require("./render-placement.cjs")(read)}
 <div class="stamp">Separate evaluations</div>
 <h2 id="diagnostics-title">Beyond CAD-bench</h2>
 <div class="sample-note"><h3>CADGenBench</h3>
-<p><strong>${local.cadgenbench.valid_step}/${local.cadgenbench.total} STEP files</strong> passed the <a href="https://huggingface.co/datasets/HuggingAI4Engineering/cadgenbench-data">CADGenBench</a> validity check. We used recorded designs with build ${commitLink(local.commit)}. This checks file integrity. We could not measure how closely the models matched the target geometry.</p></div>
+<p>Before the runtime update, the December 19 development build produced <strong>${gen.valid}/${gen.total} valid STEP files</strong> in a <a href="https://huggingface.co/datasets/HuggingAI4Engineering/cadgenbench-data">CADGenBench</a> replay. ${gen.import_timeouts} imports timed out before the first design request. The December 18 run produced ${gen.previous_valid}/${gen.total} valid files on the first attempt and ${gen.previous_including_retry}/${gen.total} STEP files after a retry. This checks file integrity only. The full suite has yet to run with the new time limits.</p></div>
 <div class="sample-note"><h3>Hotend workflows</h3>
-<p><strong>${local.internal.passed}/${local.internal.total} briefs</strong> passed every required check when we replayed recorded conversations on the same build using a simulated slicer. The most common failures were incorrect shapes and lost dimensions or constraints.</p></div>
+<p>On December 19, <strong>${diagnostics.internal.passed}/${diagnostics.internal.done} briefs</strong> passed every required check on both builds with recorded conversations and a simulated slicer. In a separate test, ${diagnostics.multi_turn.passing}/${diagnostics.multi_turn.complete} multi-turn workflows passed. Both tests preceded the 0.1.6 editing changes.</p></div>
 <div class="sample-note"><h3>BenchCAD</h3>
 <p>We ran all ${local.benchcad.public_cases_checked} <a href="https://huggingface.co/datasets/BenchCAD/benchcad-2.0-public">BenchCAD Public</a> cases locally to test the integration. Official scoring requires the separate Core set. We have no Core score.</p></div>
 <div class="sample-note" id="benchcad-samples"><h3>BenchCAD 2.1 samples</h3>
@@ -516,6 +657,7 @@ function render(file, section) {
 render('index.html', content);
 render('models/index.html', library('internal', internal, 'Hotend workflow') + '\n' +
        library('cad_bench', cad, 'CAD-bench'));
+console.log(`Verified ${fresh.date} comparison. CAD-bench ${score4(development.score)} vs ${score4(original.score)}. STEP imports ${countImports('before')} to ${countImports('updated')} of 4.`);
 console.log(`Verified ${bridge.date} development run. CAD-bench ${score4(current.score)}, prior mean ${score4(bridge.previous_mean)}.`);
 console.log(`Verified ${paired.date} paired CAD-bench. Control ${score4(baseline.mean)}, candidate ${score4(candidate.mean)}. ${sum(allRuns,"submitted")} submissions.`);
 console.log(`Verified ${comparison.date} comparison. ${trials.length} runs, ${total} submissions. Control ${score4(control.mean)}.`);

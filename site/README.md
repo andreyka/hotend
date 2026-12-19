@@ -44,12 +44,22 @@ blender --background --python studio/render.py -- section 1800
 
 ## Benchmark results
 
-The [results page](public/benchmarks/index.html) leads with the December 18
-[CAD-bench development snapshot](public/benchmarks/cad-bench-2026-12-18.json).
-The product bridge ran once with prompt revision 2026-12-18.3 and twice with
-2026-12-18.2, with automatic review off throughout. Keep the local STEP and
-wall checks separate from the weighted score. These runs predate the 0.1.5
-installer. Publish only aggregate results and source digests for this test.
+The [results page](public/benchmarks/index.html) opens with the December 19
+[CAD-bench comparison](public/benchmarks/cad-bench-2026-12-19.json). Each
+build ran the same 17 tasks once through the product bridge with automatic
+review off. The control was built from 0.1.5 source. Both runs preceded
+the runtime and editing changes in 0.1.6. Keep replays and wall checks
+separate from fresh generation scores. Publish only aggregates and digests.
+
+The [engineering checks](public/benchmarks/engineering-2026-12-19.json)
+cover two STEP inputs tried twice per build, local geometry and slicing
+checks, functional verification and a scripted comparison of review policies.
+These checks used development builds. Keep them separate from CAD-bench
+and any future evaluations of an installer.
+
+The December 18 [development snapshot](public/benchmarks/cad-bench-2026-12-18.json)
+used prompt revision 2026-12-18.3 once and 2026-12-18.2 twice with review
+off. Those runs predate the 0.1.5 installer.
 
 The December 17 [paired runs](public/benchmarks/cad-bench-2026-12-17.json)
 used automatic review.

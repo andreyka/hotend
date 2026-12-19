@@ -1,0 +1,121 @@
+{
+  "date": "2026-12-19",
+  "benchmark": "CAD-bench",
+  "revision": "f1084c3d345f859ba48a4bd9d5c95bccca7dcb46",
+  "harbor": "0.19.0",
+  "metric": "benchmark_score",
+  "tasks": 17,
+  "development_snapshot": true,
+  "official_submission": false,
+  "automatic_review": false,
+  "method": "Three conversation agents with the same task assignments used the local Hotend bridge. One fresh generation per task and build. The agents had no access through the bridge to reference solutions or grader feedback. Each set was sealed before grading. The team had seen the suite before. The coordinator knew the development score before running the control. The test could not verify an exact backend model version.",
+  "scope": "Control rebuilt from 0.1.5 source with website-only changes. Development includes initial reliability changes. These runs predate the 0.1.6 runtime and editing updates. Neither installer was scored.",
+  "prompt_revision": "2026-12-18.3",
+  "control": {
+    "source_sha256": "fdf7d52f545739082394bf0ba8d7723ed23ffa0da754fb0a06b93112b8b1de40",
+    "score": 0.7701009408517311,
+    "tiers": {
+      "easy": 1.0,
+      "medium": 0.9678284924848075,
+      "hard": 0.8870401941971043,
+      "insane": 0.5260579602390957
+    },
+    "submissions": 17,
+    "built": 17,
+    "full_credit": 9,
+    "design_requests": 88,
+    "timeout_cases": 0,
+    "minimum_wall_flags": 3
+  },
+  "development": {
+    "source_sha256": "a59f7a5e846b167185d60e4e29b6a508920af23e92d4c01a3b698d9b5871c63e",
+    "score": 0.7631421794887615,
+    "tiers": {
+      "easy": 1.0,
+      "medium": 0.9678284924848075,
+      "hard": 0.890223785249078,
+      "insane": 0.5062733635426916
+    },
+    "submissions": 17,
+    "built": 17,
+    "full_credit": 9,
+    "design_requests": 90,
+    "timeout_cases": 0,
+    "minimum_wall_flags": 2
+  },
+  "comparison": {
+    "change": -0.006958761362969579,
+    "higher_1e6": 3,
+    "lower_1e6": 2,
+    "equal_1e6": 12,
+    "largest_loss_contribution": -0.010487113514535235
+  },
+  "diagnostics": {
+    "method": "Replays use fixed responses and are excluded from the fresh scores. Both builds reproduced the lower-load outputs. Unchanged programs use archived verified rewards with the upstream metric rerun. High-load outputs were graded separately.",
+    "cross_replay_cases": 10,
+    "cross_replay_matches": 10,
+    "recording_A_under_load": {
+      "score": 0.6315818845865634,
+      "tiers": {
+        "easy": 1.0,
+        "medium": 0.9678284924848075,
+        "hard": 0.7845117000965338,
+        "insane": 0.2566566901516043
+      },
+      "built": 15,
+      "timeout_cases": 3
+    },
+    "recording_A_reduced_concurrency": {
+      "score": 0.7115785969955255,
+      "tiers": {
+        "easy": 1.0,
+        "medium": 0.9678284924848075,
+        "hard": 0.8889794969221998,
+        "insane": 0.3782976235547602
+      },
+      "built": 17,
+      "timeout_cases": 1
+    },
+    "recording_B": {
+      "score": 0.7141800597587575,
+      "tiers": {
+        "easy": 1.0,
+        "medium": 0.9678284924848075,
+        "hard": 0.8887965832588586,
+        "insane": 0.3849384657103464
+      },
+      "built": 17,
+      "timeout_cases": 0
+    },
+    "internal": {
+      "done": 11,
+      "passed": 2,
+      "stages": {
+        "cad": {
+          "pass": 2,
+          "unverified": 6,
+          "fail": 3
+        },
+        "print": {
+          "pass": 8,
+          "unverified": 3
+        }
+      }
+    },
+    "multi_turn": {
+      "complete": 8,
+      "passing": 7,
+      "checks": 25,
+      "checks_passed": 21
+    },
+    "cadgenbench": {
+      "metric": "STEP file validity only. The primary comparison uses first attempts.",
+      "previous": "December 18 local bridge, review off",
+      "total": 81,
+      "valid": 71,
+      "previous_valid": 76,
+      "previous_including_retry": 77,
+      "import_timeouts": 7
+    }
+  }
+}
