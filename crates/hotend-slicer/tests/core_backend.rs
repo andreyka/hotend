@@ -190,3 +190,68 @@ async fn the_stand_in_makes_no_editable_project_through_the_seam() {
     assert!(message.contains("stand-in"), "{message}");
     assert!(!version.output_dir.join("proof").exists());
 }
+
+#[tokio::test]
+async fn a_diagonal_placement_still_obeys_the_verified_start_routine_height() {
+    // Run the production preflight. The stand-in allows a non-printable
+    // preview even when the printer's start routine blocks a real slice.
+    let program = Script::new(
+        SlicerKind::BambuStudio,
+        r#"case "$1" in --help) echo BambuStudio-02.09.01.70 ;; *) exit 1 ;; esac"#,
+    );
+    let Some((_tmp, core)) = tpu_core(
+        "diagonal slab",
+        hotend_slicer::Programs::Installed,
+        |settings| {
+            settings
+                .slicer_executables
+                .insert("bambu-studio".into(), program.installation.path.clone());
+        },
+    )
+    .await
+    else {
+        return;
+    };
+    let project = core.project_create("Thin panel").await.unwrap();
+    let code = r#"from build123d import *
+
+PARAMS = {}
+
+
+def build(p, ctx):
+    return {"slab": Box(254, 254, 5, align=(Align.CENTER, Align.CENTER, Align.MIN))}
+"#;
+    core.model_build(&project.id, None, code, Default::default(), "")
+        .await
+        .unwrap();
+    let layout = core
+        .prepare_run(&project.id, None, Default::default())
+        .await
+        .unwrap();
+    assert_eq!(layout.status, hotend_core::EngineStatus::Ok);
+    assert!(layout.unplaced.is_empty());
+    assert_eq!(layout.plates.len(), 1);
+    let plate = &layout.plates[0];
+    assert_eq!(plate.items.len(), 1);
+    let bounds = &plate.items[0].bbox;
+    for axis in 0..2 {
+        assert!(bounds.min[axis] >= 2.0 - 1e-6, "{bounds:?}");
+        assert!(bounds.max[axis] <= 254.0 + 1e-6, "{bounds:?}");
+    }
+    assert!(
+        (bounds.max[2] - bounds.min[2] - 254.0).abs() < 1e-6,
+        "{bounds:?}"
+    );
+
+    // Geometric reach is 260 mm. The X2D start routine has only been
+    // verified up to 143.8 mm, so preparation must not authorize slicing.
+    let plan = core.print_plan_get(&project.id, None, None).await.unwrap();
+    assert_eq!(plan.blocked.unwrap().code, "tall_part_unmeasured");
+    let error = core
+        .slice_run(&project.id, None, "demo-0.20mm", None, None)
+        .await
+        .unwrap_err();
+    let refusal = serde_json::to_value(hotend_core::ApiError::from(&error)).unwrap();
+    assert_eq!(refusal["code"], "tall_part_unmeasured", "{refusal}");
+    assert!(core.slice_get(&project.id, None).await.unwrap().is_none());
+}

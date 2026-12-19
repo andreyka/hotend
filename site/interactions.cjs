@@ -4,7 +4,7 @@ const fs = require('node:fs/promises');
 const origin = new URL(process.argv[2]).origin;
 const path = require('node:path');
 const local = name => path.join(__dirname,'public',name);
-const digest = 'bae44569308aff227d48c94998e632e2b31d0bbfb551c9a11a95934973a4ef89';
+const digest = 'e2bbc5921fc427c91e656abe3f46f29a2c7a15de46dbcf7bd2367ad7c51bf63a';
 
 (async() => {
   await fs.mkdir(path.join(__dirname, 'proofs'), {recursive:true});
