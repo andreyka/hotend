@@ -90,13 +90,17 @@ def test_valid_shape_can_fail_only_printer_checks_without_releasing_print_gate(s
     assert print_only_failure([{"id": row["id"], "status": row["status"]} for row in rows])
 
 
-def test_explicit_wall_target_still_fails_design_even_on_a_thin_wall_printer():
-    env = make_env({"plate": Box(35, 20, 0.4)}, min_wall=0.3, contract=True)
-    env.contract = parse_contract({
+def wall_contract(minimum, source="measured"):
+    return parse_contract({
         "protocol": 0, "name": "Plate", "parts": ["plate"],
         "requirements": [{"id": "thickness", "kind": "wall_min", "part": "plate",
-                          "value": 0.5, "provenance": "measured"}],
+                          "value": minimum, "provenance": source}],
     })
+
+
+def test_explicit_wall_target_still_fails_design_even_on_a_thin_wall_printer():
+    env = make_env({"plate": Box(35, 20, 0.4)}, min_wall=0.3, contract=True)
+    env.contract = wall_contract(0.5)
     for limit in (0.3, 0.8):
         env.options = env.options.model_copy(update={"min_wall": limit})
         results = run_checks(env)
@@ -107,6 +111,51 @@ def test_explicit_wall_target_still_fails_design_even_on_a_thin_wall_printer():
         required, = [row for row in rows if row["id"] == "contract"]
         assert required["status"] == "fail" and required["data"]["requirement_kind"] == "wall_min"
         assert not print_only_failure(rows)
+
+
+@pytest.mark.parametrize("width, floor, source, expected, state", [
+    (0.8, 1.0, "measured", "fail", "not_met"),  # 0.64 mm² falls below the printer failure threshold
+    (1.0, 1.0, "measured", "fail", "not_met"),
+    (1.2, 1.0, "measured", "fail", "not_met"),
+    (0.8, 1.5, "measured", "pass", "checked"),
+    (0.8, 2.0, "measured", "pass", "checked"),
+    (0.8, 1.0, "guessed", "warn", "not_met"),
+    (0.8, 2.0, "guessed", "warn", "on_guess"),
+])
+def test_wall_target_applies_to_tiny_pockets(width, floor, source, expected, state):
+    from hotend_engine.use_contract import characteristic_state
+    from hotend_fit.contract import UseCharacteristic
+
+    plate = Box(30, 30, 4) - Pos(0, 0, floor) * Box(width, width, 4)
+    env = make_env({"plate": plate}, min_wall=0.8, only=("min_wall", "contract"))
+    env.contract = wall_contract(1.5, source)
+    results = run_checks(env)
+    printer, required = results
+    assert printer.status == "pass"
+    assert required.status == expected
+    assert required.data["thinnest"] == pytest.approx(floor)
+    assert required.data["met"] is (floor >= 1.5)
+    assert has_blocking_failure(results) is (expected == "fail")
+    proof = UseCharacteristic(id="floor", part="plate", feature="floor",
+                              what="At least 1.5 mm thick", proof={"requirement": "thickness"})
+    requirements = {"thickness": env.contract.requirements[0]}
+    rows = [result.to_json() for result in results]
+    assert characteristic_state(proof, requirements, rows, {}, None)[0] == state
+
+
+def test_wall_target_skips_without_a_measurement():
+    env = make_env({"plate": Box(30, 30, 4)}, mesh=False, only=("contract",))
+    env.contract = wall_contract(1.5)
+    required, = run_checks(env)
+    assert required.status == "skipped"
+    assert required.data["met"] is None and required.data["not_checkable"]
+
+
+def test_printer_min_wall_still_warns_for_a_tiny_region():
+    plate = Box(30, 30, 4) - Pos(0, 0, 1) * Box(0.8, 0.8, 4)
+    result = one(min_wall, plate, min_wall=1.5)
+    assert result.status == "warn"
+    assert result.data["thin_area"] == pytest.approx(0.64)
 
 
 def test_saved_design_requires_solid_evidence_for_every_part():

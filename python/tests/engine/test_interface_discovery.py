@@ -1,5 +1,7 @@
 """Automatic rotation hints select an actual journal independently of part names."""
 
+import json
+
 import pytest
 from build123d import Box, Cylinder, Pos, Rot
 
@@ -48,3 +50,35 @@ def test_no_repair_suggested_when_the_shared_axis_is_missing_or_ambiguous():
                   {"a": pin, "b": wheel, "c": Pos(25, 0, 0) * pin, "d": Pos(25, 0, 0) * wheel}]:
         data = _probe(scene, "drive")
         assert data["met"] is None and not data["actionable"] and "parts" not in data
+
+
+@pytest.mark.parametrize("width,drive,repair,spins", [
+    (5.2, True, False, False),
+    (6.0, False, False, False),  # more than the assumed 10°, still a working stop
+    (7.2, False, True, True),    # diagonal fits, no stop anywhere
+])
+def test_infer_rectangular_shaft_with_no_specification(width, drive, repair, spins):
+    pose = Pos(-7, 1, 4) * Rot(X=-90)
+    shapes = {"a": pose * (Cylinder(8, 6) - Box(width, width, 10)),
+              "b": pose * Pos(0, 0, 2) * Box(5, 5, 12)}
+    data = _probe(shapes, "drive")
+    m = data["measurement"]
+    assert data["parts"] == ["b", "a"] and m["axis"] == "y"
+    assert m["rotation_axis"] == {"center": [-7, 1, 4], "axis": "y", "pin": "b", "socket": "a"}
+    assert m["drive_profile"] == {"profile": "rectangular", "can_spin": spins}
+    assert data["met"] is drive and data["actionable"] is repair
+    assert json.loads(data["replay"]["interface_target"])["provenance"] == "guessed"
+    free = _probe(shapes, "free_rotation")
+    assert free["met"] is spins and free["actionable"] is not spins
+
+
+def test_inferred_shaft_requires_one_enclosed_and_centered_pair():
+    bar = Box(5, 5, 12)
+    housing = Box(15, 15, 6) - Box(5.4, 5.4, 12)
+    guide = Box(15, 15, 6) - Pos(0, 4, 0) * Box(5.4, 13.4, 12)
+    extra = Pos(30, 0, 0)
+    for shapes in ({"a": bar, "b": guide}, {"a": Pos(0.1, 0, 0) * bar, "b": housing},
+                   {"a": bar, "b": housing, "c": extra * Cylinder(3, 8),
+                    "d": extra * (Cylinder(9, 5) - Cylinder(3.2, 9))}):
+        data = _probe(shapes, "drive")
+        assert data["met"] is None and "parts" not in data and not data["actionable"]

@@ -24,7 +24,11 @@ python/.venv/bin/python -B benchmarks/review_pilot/run.py \
 ```
 
 The stage step copies source files to a fresh snapshot, adds `bridge.rs` there
-as a test module and compiles a test executable. Its only provider endpoint is a
+as a test module and compiles a test executable. The snapshot has a private
+Cargo target directory under the output folder. Allow a few extra GiB for
+that build. This keeps the replay independent of binaries from other checkouts.
+Trials use the normal Hotend run and review limits without a second per-trial
+subprocess timer. The only provider endpoint is a
 loopback Responses server with an inert credential. The test harness starts a
 different isolated data directory for each trial. The only scripted model tool
 is `write_model_code`. Neither the grader nor the cases are installed in the

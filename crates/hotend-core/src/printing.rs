@@ -1072,19 +1072,20 @@ fn slice_notice(summary: &SliceSummary, code: &str) -> Option<LintFinding> {
 
 /// The warnings of a print review, in the order they are shown. The warning that support
 /// material reaches the edge comes first (the core puts the plan's `supports_on` sentence
-/// before it, so the two stand together), then the notice that the plate previews are
-/// Hotend's: the native dialog and the command line show only the first warnings, and the
-/// linter can report many.
+/// before it, so the two stand together). Keep a changed build context, the first
+/// finding (including a placeholder with no moves), and an assumed nozzle in
+/// the short list shown by the native dialog, even for files with many warnings.
 fn review_warnings(
     edge: Option<LintFinding>,
     built_for_other: Option<LintFinding>,
-    lint: impl Iterator<Item = LintFinding>,
+    mut lint: impl Iterator<Item = LintFinding>,
     nozzle_size_assumed: Option<LintFinding>,
 ) -> Vec<LintFinding> {
     edge.into_iter()
         .chain(built_for_other)
-        .chain(lint)
+        .chain(lint.next())
         .chain(nozzle_size_assumed)
+        .chain(lint)
         .collect()
 }
 
@@ -2602,7 +2603,7 @@ mod review_order_tests {
         assert_eq!(warnings.len(), 10);
         assert!(warnings.iter().all(|w| w.code != "hotend_made_previews"));
         assert_eq!(warnings[0].code, "built_for_other");
-        assert_eq!(warnings[9].code, "nozzle_size_assumed");
+        assert_eq!(warnings[2].code, "nozzle_size_assumed");
         // A slice without Hotend-made previews has no such fact.
         let plain: SliceSummary = serde_json::from_value(serde_json::json!({
             "status": "ok", "output": "o", "sha256": "ab", "time_s": 1.0,

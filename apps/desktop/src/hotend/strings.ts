@@ -89,6 +89,7 @@ export const S = {
   project: {
     export: "Export files…",
     exportTitle: "Export files",
+    exportNames: "If a name is taken, Hotend adds a number and keeps the existing file.",
     exportGo: "Choose a folder and export…",
     exportStep: "Export STEP…",
     exportStepGo: "Choose a folder and export STEP…",
@@ -111,6 +112,7 @@ export const S = {
     empty: "Nothing here yet. Describe what you want to make.",
     emptyHint: "The part appears here as soon as Hotend has built it.",
     plate: (name: string, x: number, y: number) => `${name} · plate ${x} × ${y} mm · Simulated`,
+    plateSlice: (name: string, x: number, y: number) => `Plate ${x} × ${y} mm · ${name} · Slice only`,
     plateShort: (x: number, y: number) => `Plate ${x} × ${y} mm · X2D Simulated`,
     // With a linked printer the plate is the real printer's.
     plateLinked: (name: string, x: number, y: number) => `${name} · plate ${x} × ${y} mm`,
@@ -180,7 +182,9 @@ export const S = {
     stop: "Stop",
     stopping: "Stopping…",
     rebuilding: (label: string, value: string) => `Rebuilding with ${label} ${value}`,
-    rebuildingAgain: "Rebuilding with your printer's measurements",
+    rebuildingAgain: "Rebuilding with current print settings",
+    recheckFailed: "Could not recheck this design. The previous version is still current.",
+    recheckSettings: "Rebuild for current settings",
     slow: (doing: string) => `Taking longer than usual: ${doing.charAt(0).toLowerCase()}${doing.slice(1)}`,
     rebuildFailed: (still: string) => `Could not rebuild. Still at ${still}.`,
     looking: (n: number, of: number) => `Looking at v${n} of ${of}`,
@@ -1002,6 +1006,7 @@ export const S = {
     turned: (turned: string) => turned.charAt(0).toUpperCase() + turned.slice(1),
   },
   print: {
+    previousSettings: "Unmet in the previous print setup. Rebuild to check again.",
     review: "Review",
     last: "Last print",
     what: (project: string, version: number, plate: number, of = 1) =>

@@ -42,7 +42,7 @@ def run(root, name, expected, **values):
     args = [CLI, "--data-dir", str(project), "build", str(source)]
     for key, value in values.items():
         args.extend(["--param", f"{key}={value}"])
-    proc = subprocess.run(args, text=True, capture_output=True, timeout=150)
+    proc = subprocess.run(args, text=True, capture_output=True)
     folders = list(project.glob("projects/*/versions/1"))
     assert len(folders) == 1, (proc.returncode, proc.stdout, proc.stderr)
     folder = folders[0]

@@ -355,6 +355,18 @@ impl Shell {
             .await?)
     }
 
+    pub async fn version_rebuild(
+        &self,
+        project_id: String,
+        chat_id: String,
+        version: u32,
+    ) -> Outcome<BuildReport> {
+        Ok(self
+            .core()?
+            .version_rebuild(&project_id, Some(&chat_id), version)
+            .await?)
+    }
+
     pub async fn parameter_set(
         &self,
         project_id: String,

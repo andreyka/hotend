@@ -271,6 +271,28 @@ fn matches_extent(row: &CheckResult, selector: &[String]) -> bool {
     contains_all(&names, selector)
 }
 
+impl DesignTurn {
+    /// Preview only targets the existing resolver identifies on the saved design.
+    /// No candidate data or old chat text here. Publication still rechecks the full edit.
+    pub(crate) fn linked_targets(&self, before: &EngineResult) -> Option<String> {
+        if self.baseline().is_some()
+            || !before.design_eligible()
+            // Resolve one kind of edit only. Mixed instructions can conflict.
+            || self.requests.is_empty() == self.directives.is_empty()
+            || self.directives.values().any(|d| matches!(d, Directive::Ambiguous))
+        {
+            return None;
+        }
+        let edits = Corrections::resolve(self, before);
+        if edits.requirements_mm.is_empty() {
+            return None;
+        }
+        // Never truncate a numeric target or show a partial set of linked edits.
+        let data = serde_json::to_string(&edits).ok()?;
+        (data.len() <= 1_200).then_some(data)
+    }
+}
+
 impl Corrections {
     pub(in crate::modeling) fn is_empty(&self) -> bool {
         self.parameters_mm.is_empty() && self.requirements_mm.is_empty()

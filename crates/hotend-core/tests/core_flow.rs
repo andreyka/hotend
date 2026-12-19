@@ -380,7 +380,11 @@ async fn an_agent_designs_a_part_and_the_ui_commands_see_it() {
     ));
 
     let out = tempfile::tempdir().unwrap();
-    std::fs::write(out.path().join("model.step"), "an older export").unwrap();
+    // A generated model can share a destination with another project's files.
+    let prior = ["model.step", "model.3mf", "lid.stl"];
+    for name in prior {
+        std::fs::write(out.path().join(name), format!("previous {name}")).unwrap();
+    }
     let files = core
         .export_run(
             &project.id,
@@ -395,10 +399,20 @@ async fn an_agent_designs_a_part_and_the_ui_commands_see_it() {
         .iter()
         .map(|f| f.path.file_name().unwrap().to_string_lossy().into_owned())
         .collect();
-    assert_eq!(names, ["model.step", "model.3mf", "lid.stl"]);
-    let step = std::fs::read(out.path().join("model.step")).unwrap();
-    assert!(step.starts_with(b"ISO-10303-21;"));
-    assert_eq!(files[0].sha256, hex(&Sha256::digest(&step)));
+    assert_eq!(names, ["model-2.step", "model-2.3mf", "lid-2.stl"]);
+    for (name, file) in prior.into_iter().zip(&files) {
+        assert_eq!(
+            std::fs::read_to_string(out.path().join(name)).unwrap(),
+            format!("previous {name}")
+        );
+        let bytes = std::fs::read(&file.path).unwrap();
+        assert_eq!(file.sha256, hex(&Sha256::digest(&bytes)));
+    }
+    assert!(
+        std::fs::read(&files[0].path)
+            .unwrap()
+            .starts_with(b"ISO-10303-21;")
+    );
     assert_eq!(files[2].part.as_deref(), Some("lid"));
     assert!(
         core.export_run(
@@ -1166,6 +1180,63 @@ fn valid_arguments(tool: &str, code: &str) -> Value {
     }
 }
 
+#[tokio::test]
+async fn a_disconnected_size_reports_unchanged_geometry_without_blocking_the_part() {
+    let Some(t) = common::open_core("no_effect", CoreConfig::default()).await else {
+        return;
+    };
+    let core = &t.core;
+    let id = core.project_create("Size feedback").await.unwrap().id;
+    let code = r#"from build123d import Box
+PARAMS = {
+    "width": {"default": 40, "min": 30, "max": 90, "provenance": "style"},
+    "depth": {"default": 30, "min": 20, "max": 90, "provenance": "style"}}
+def build(p, ctx):
+    return {"plate": Box(40, p.depth, 5)}
+"#;
+    let built = core
+        .model_build(&id, None, code, Default::default(), "")
+        .await
+        .unwrap();
+    assert!(built.version.is_some(), "{:?}", built.result.error);
+    let no_effect = core.parameter_set(&id, None, "width", 80.0).await.unwrap();
+    let version = no_effect.version.as_ref().unwrap();
+    assert_eq!(version.status, hotend_core::store::VersionStatus::Ok);
+    let detail = core.version_get(&id, version.number).await.unwrap();
+    let warn = detail
+        .result
+        .checks
+        .iter()
+        .find(|c| c.id == "parameter_effect")
+        .unwrap();
+    assert_eq!(warn.status, hotend_core::engine::CheckStatus::Warn);
+    assert_eq!(warn.data["parameter"], "width");
+    assert!(warn.message.contains("40 to 80 mm"));
+    assert!(no_effect.result.checks.contains(warn));
+    let changed = core.parameter_set(&id, None, "depth", 60.0).await.unwrap();
+    assert!(changed.version.is_some());
+    assert!(
+        !changed
+            .result
+            .checks
+            .iter()
+            .any(|c| c.id == "parameter_effect")
+    );
+    let rebuilt = core
+        .version_rebuild(&id, None, changed.version.unwrap().number)
+        .await
+        .unwrap();
+    assert_eq!(rebuilt.result.params["depth"], 60.0);
+    assert_eq!(rebuilt.result.params["width"], 80.0);
+    assert!(
+        !rebuilt
+            .result
+            .checks
+            .iter()
+            .any(|c| c.id == "parameter_effect")
+    );
+}
+
 /// `param set` of a guessed size outside its range (the cable box's Inside width, guessed,
 /// 60 to 200 mm) is refused in the person's words: its range, and that the range is Hotend's
 /// own choice for a guess. A size that is not guessed (Wall thickness, style, 1.6 to 3 mm)
@@ -1500,16 +1571,31 @@ async fn preparation_questions_gauges_and_calibration_through_the_facade() {
         Err(CoreError::Modeling(_))
     ));
 
-    // Gauges of the version's cards, exported to a folder of the user's.
+    // Gauge exports must preserve earlier plates and views too.
     let out = tempfile::tempdir().unwrap();
+    for name in ["gauge-plate-1.3mf", "gauge-plate-1-top.png"] {
+        std::fs::write(out.path().join(name), "previous gauge").unwrap();
+    }
     let gauges = core
         .gauge_export(Some(&project.id), None, None, None, out.path())
         .await
         .unwrap();
     let cards: Vec<&str> = gauges.gauges.iter().map(|g| g.card.as_str()).collect();
     assert_eq!(cards.len(), 2, "{cards:?}");
-    assert!(out.path().join("gauge-plate-1.3mf").is_file());
-    assert!(gauges.files.iter().any(|f| f.kind == "top"));
+    for (kind, base, ext, signature) in [
+        ("3mf", "gauge-plate-1", "3mf", b"PK".as_slice()),
+        ("top", "gauge-plate-1-top", "png", b"\x89PNG".as_slice()),
+    ] {
+        let original = out.path().join(format!("{base}.{ext}"));
+        assert_eq!(std::fs::read(original).unwrap(), b"previous gauge");
+        let file = gauges
+            .files
+            .iter()
+            .find(|f| f.plate == 1 && f.kind == kind)
+            .unwrap();
+        assert_eq!(file.path, out.path().join(format!("{base}-2.{ext}")));
+        assert!(std::fs::read(&file.path).unwrap().starts_with(signature));
+    }
     let dimension = gauges
         .gauges
         .iter()

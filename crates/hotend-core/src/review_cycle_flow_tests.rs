@@ -1538,6 +1538,15 @@ def build(p, ctx):
         assert_eq!(probe.data["met"], met);
         assert_eq!(probe.data["actionable"], !met);
     }
+    // A local settings change must not lose an inferred functional requirement.
+    let rebuilt = fx.core.version_rebuild(&fx.project, None, 2).await.unwrap();
+    assert!(rebuilt.result.checks.iter().any(|row| {
+        row.id == "fit_pairs"
+            && row.data["kind"] == "functional_probe"
+            && row.data["behavior"] == "drive"
+            && row.data["met"] == true
+    }));
+    assert_eq!(fx.requests().len(), 4);
 }
 
 #[tokio::test]

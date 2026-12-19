@@ -99,7 +99,7 @@ pub struct AgentLimits {
 impl Default for AgentLimits {
     fn default() -> Self {
         Self {
-            wall_seconds: 1800,
+            wall_seconds: crate::resources::run_seconds(),
             cancel_grace: Duration::from_secs(5),
             max_line_bytes: 48 * 1024 * 1024,
             max_protocol_errors: 8,

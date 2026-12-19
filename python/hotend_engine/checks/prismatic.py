@@ -53,7 +53,7 @@ def _matches(actual, reference):
             and not boolean_solids(actual, reference, common=False))
 
 
-def _opening(fixed, bounds, along):
+def _opening(fixed, bounds, along, include_blind):
     """An inner face normal points into the opening. A missing wall is an
     open side only if the entire residual solid matches the resulting channel.
     """
@@ -62,6 +62,7 @@ def _opening(fixed, bounds, along):
     low, high = list(bounds.low), list(bounds.high)
     walls = set()
     curved = False
+    opening_sign = None
     for face in fixed.faces():
         if face.geom_type == GeomType.CYLINDER:
             curved = True
@@ -76,15 +77,21 @@ def _opening(fixed, bounds, along):
         if abs(pos - bounds.low[i]) <= _EPS or abs(pos - bounds.high[i]) <= _EPS:
             continue
         side = ("-" if normal[i] > 0 else "+") + _AXES[i]
-        if i == along or side in walls or not bounds.low[i] < pos < bounds.high[i]:
+        if side in walls or not bounds.low[i] < pos < bounds.high[i]:
             return None
+        if i == along:
+            # A blind pocket has one interior end plane facing the mouth.
+            # Reject enclosed voids and slots with more than one end stop.
+            if not include_blind or opening_sign is not None:
+                return None
+            opening_sign = 1 if normal[i] > 0 else -1
         walls.add(side)
         (low if normal[i] > 0 else high)[i] = pos
 
     across = [i for i in range(3) if i != along]
     missing = {sign + _AXES[i] for i in across for sign in "-+"} - walls
     aperture = _Bounds(tuple(low), tuple(high))
-    if len(missing) > 1 or min(aperture.size) <= _EPS:
+    if len(missing) > 1 or (opening_sign and missing) or min(aperture.size) <= _EPS:
         return None
     if curved:
         journals = list(full_journals(fixed))
@@ -104,7 +111,7 @@ def _opening(fixed, bounds, along):
     residual = boolean_solids(stock, aperture.box(), common=False)
     if len(residual) != 1 or not _matches(fixed, residual[0]):
         return None
-    return aperture, next(iter(missing), None), "cylinder" if curved else "box"
+    return aperture, next(iter(missing), None), "cylinder" if curved else "box", opening_sign
 
 
 def _contact(bar, opening, across, overlap):
@@ -125,13 +132,15 @@ def _contact(bar, opening, across, overlap):
     return max(0., math.degrees(radians))
 
 
-def inspect_prismatic(moving, fixed, axis: str) -> dict | None:
+def inspect_prismatic(moving, fixed, axis: str, *, include_blind=False) -> dict | None:
     """World-axis slide or square drive evidence in mm and degrees.
 
     Each signed axial margin measures remaining travel before an end overhangs.
     Engagement is axial overlap. A negative side gap indicates interference.
     Missing walls have no gap. play_deg is symmetric about the bar centerline
     and omitted as evidence when a square drive cannot be confirmed.
+    With include_blind, also measure a closed rectangular pocket, its solid
+    floor, signed seating gap and insert flush offset (positive if proud).
     """
     if axis not in ("x", "y", "z"):
         return None
@@ -142,10 +151,10 @@ def inspect_prismatic(moving, fixed, axis: str) -> dict | None:
         if not _matches(moving, bar.box()):
             return None
         stock = _bounds(fixed)
-        section = _opening(fixed, stock, along)
+        section = _opening(fixed, stock, along, include_blind)
         if not section:
             return None
-        aperture, open_side, kind = section
+        aperture, open_side, kind, sign = section
         if any(min(bar.high[i], aperture.high[i]) - max(bar.low[i], aperture.low[i]) <= _EPS
                for i in across):
             return None
@@ -155,15 +164,23 @@ def inspect_prismatic(moving, fixed, axis: str) -> dict | None:
             gaps["+" + _AXES[i]] = aperture.high[i] - bar.high[i]
         if open_side:
             gaps[open_side] = None
-        axial = min(stock.high[along], bar.high[along]) - max(stock.low[along], bar.low[along])
+        axial = min(aperture.high[along], bar.high[along]) - max(aperture.low[along], bar.low[along])
+        margins = {"-" + axis: bar.low[along] - aperture.low[along],
+                   "+" + axis: aperture.high[along] - bar.high[along]}
+        pocket = {}
+        if sign is not None:
+            bottom, mouth = ("-", "+") if sign == 1 else ("+", "-")
+            depth = aperture.size[along]
+            pocket = {"kind": "blind", "opening_sign": sign,
+                      "seat_depth_mm": depth, "floor_mm": stock.size[along] - depth,
+                      "seat_gap_mm": margins[bottom + axis], "flush_mm": -margins[mouth + axis]}
         return {
             "axis": axis, "closed": open_side is None, "open_side": open_side, "stock": kind,
             "moving_center": bar.center, "moving_size": bar.size,
             "fixed_center": stock.center, "fixed_size": stock.size,
             "opening_center": aperture.center, "opening_size": aperture.size,
             "gaps_mm": gaps, "engagement_mm": max(0., axial),
-            "margins_mm": {"-" + axis: bar.low[along] - stock.low[along],
-                           "+" + axis: stock.high[along] - bar.high[along]},
+            "margins_mm": margins, **pocket,
             "play_deg": None if open_side else _contact(bar, aperture, across, axial),
         }
     except Exception:  # noqa: BLE001 - an unsuccessful kernel comparison cannot verify a profile

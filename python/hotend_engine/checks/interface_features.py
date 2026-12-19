@@ -14,11 +14,15 @@ _EPS = 1e-5
 
 
 @dataclass(frozen=True)
-class Journal:
+class RotationAxis:
     pin: str
     socket: str
     center: tuple[float, float, float]
     axis: str
+
+
+@dataclass(frozen=True)
+class Journal(RotationAxis):
     length: float
     radius: float
     gap: float

@@ -18,7 +18,9 @@ use crate::store::NewAudit;
 use crate::util::{is_valid_id, now_ms};
 
 /// The longest a review may take before it is stopped.
-pub(super) const REVIEW_WALL: Duration = Duration::from_secs(600);
+pub(super) fn review_wall() -> Duration {
+    Duration::from_secs(3600.max(crate::resources::geometry_seconds() + 600))
+}
 
 /// A review in progress, listed so that `run_cancel` and closing its project can stop it;
 /// unlisted when the review ends, on every path.

@@ -340,7 +340,7 @@ impl Modeler {
             // Keep the host's original bytes. Never copy the job's input back.
             let path = dir.join(SOURCE);
             std::fs::write(&path, &*source).map_err(|source| ModelingError::Io { path, source })?;
-            publication::stage_version(&job, dir, &code, &built_for, None, &[], &record)?;
+            publication::stage_version(&job, dir, &code, &built_for, None, &[], &record, None)?;
             Ok(())
         })
         .await?;

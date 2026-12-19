@@ -96,7 +96,18 @@ and can request a fresh STEP comparison. The retry cannot relax a declared
 target to make a failed first build pass.
 
 A clear request for torque transfer or free rotation can also trigger a check
-on a unique cylindrical joint even if the script omitted it. This advice is
+on a unique cylindrical, centered rectangular or regular polygonal joint
+even if the script omitted it. For example, a recognized hex shaft and socket
+let Hotend check both directions of play, including a stop between sampled
+angles. A recognized blind rectangular pocket also lets Hotend measure the
+floor, depth, seating gap and how far the insert is proud or recessed.
+
+On later edits the designer sees the declared positions, gaps and engagement
+targets. Changing a dimension linked to a fixed target calls for one coordinated
+edit of the slider, affected parts and checks. A successful edit still has to
+preserve the other protected dimensions.
+
+Automatic joint discovery is
 limited to small assemblies with one identifiable pair. A guessed 10° play
 limit cannot by itself trigger repair. Multiple possible axes, glue, friction,
 purchased hardware or ambiguous wording may mean Hotend has insufficient

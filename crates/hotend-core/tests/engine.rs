@@ -1153,3 +1153,37 @@ async fn a_hostile_views_job_gives_no_picture() {
     let rendered = render().await.unwrap();
     assert!(rendered[0].png.starts_with(b"\x89PNG\r\n\x1a\n"));
 }
+
+#[tokio::test]
+async fn a_cancelled_build_does_not_start_or_replenish_a_spare() {
+    let Some(bench) = bench("a_cancelled_build_does_not_start_or_replenish_a_spare").await else {
+        return;
+    };
+    let runner = JobRunner::new(
+        bench.data.clone(),
+        bench.runner.runtime().clone(),
+        Arc::clone(&bench.store),
+        JobConfig {
+            warm_engine: true,
+            spare_min_available_mb: 0,
+            ..JobConfig::default()
+        },
+    );
+    let (_sender, cancel) = tokio::sync::watch::channel(true);
+    let scope = JobScope {
+        cancel: Some(cancel),
+        ..JobScope::default()
+    };
+    let request = EngineRequest::Build(build_request(&[]));
+    // This would fail input validation if the runner staged before admission.
+    let invalid = vec![("../outside", JobFile::Bytes(Vec::new()))];
+    let result = runner.run(&scope, &request, invalid).await;
+    assert!(matches!(result, Err(JobError::Cancelled)));
+    assert!(runner.spare_launcher().is_none());
+    assert_eq!(bench.jobs_left(), 0);
+    let audit = bench.store.list_audit(None, 10).unwrap();
+    assert_eq!(audit.len(), 1);
+    assert_eq!(audit[0].outcome, "cancelled");
+    assert_eq!(audit[0].detail["wall_limit_s"], request.wall_seconds());
+    assert!(audit[0].detail["queue_ms"].is_u64());
+}

@@ -268,16 +268,6 @@ pub(crate) fn unseal(dir: &Path) {
     let _ = dir;
 }
 
-/// The memory the kernel says is available, in megabytes (`MemAvailable`).
-fn available_mb() -> Option<u64> {
-    let text = std::fs::read_to_string("/proc/meminfo").ok()?;
-    let line = text
-        .lines()
-        .find(|line| line.starts_with("MemAvailable:"))?;
-    let kb: u64 = line.split_whitespace().nth(1)?.parse().ok()?;
-    Some(kb / 1024)
-}
-
 /// The one spare of a job runner, and whether warm starts are possible at all.
 #[derive(Default)]
 pub(crate) struct SparePool {
@@ -339,7 +329,7 @@ impl SparePool {
                 return;
             }
         }
-        if available_mb().is_none_or(|mb| mb < min_available_mb) {
+        if crate::resources::available_mb().is_none_or(|mb| mb < min_available_mb) {
             return;
         }
         if let Ok(Some(spare)) = Spare::spawn(data, runtime, key, idle_seconds) {

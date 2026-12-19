@@ -190,7 +190,7 @@ function Line({
                 </Button>
               ) : null}
               {line.uncalibrated && fits === "stale" && !reading ? (
-                <Button variant="outline" size="sm" disabled={rebuilding || running || chatLocked !== null} onClick={rebuildCurrent} data-testid="rebuild-measured">
+                <Button variant="outline" size="sm" disabled={rebuilding || running || chatLocked !== null} onClick={() => void rebuildCurrent()} data-testid="rebuild-measured">
                   {S.proof.rebuildWithMeasurements}
                 </Button>
               ) : null}
@@ -304,6 +304,9 @@ function Group({
 /** What the core shows of the version (`print_rows`): its rows as they come, one status row
  *  each, in the strip's own layout, under the title of their kind. */
 function VerdictRows({ shown }: { shown: PrintRows | null | undefined }) {
+  const rebuild = useHotend((state) => state.rebuildCurrent);
+  const disabled = useHotend((state) => state.rebuild !== null || state.run?.status === "running" || chatLock(state) !== null);
+  const current = useHotend((state) => state.look === null);
   if (!shown || shown.rows.length === 0) return null;
   return (
     <div className="pb-2" data-testid="proof-verdict">
@@ -316,6 +319,11 @@ function VerdictRows({ shown }: { shown: PrintRows | null | undefined }) {
           <span className="min-w-0 flex-1">{row.text}</span>
         </p>
       ))}
+      {current && shown.rows.some((row) => row.key === "other_settings") ? (
+        <Button variant="outline" size="sm" disabled={disabled} onClick={() => void rebuild()} data-testid="recheck-settings">
+          {S.verdict.recheckSettings}
+        </Button>
+      ) : null}
     </div>
   );
 }

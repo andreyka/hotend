@@ -27,7 +27,7 @@ pub const MAX_PIXELS: u64 = 40_000_000;
 /// The JPEG quality of the sent forms.
 pub const QUALITY: u8 = 88;
 /// How long the engine may take to draw one picture again.
-const WALL_SECONDS: u64 = 60;
+const WALL_SECONDS: u64 = 180;
 /// The largest normal form and the largest fine form: the engine steps a form down in quality
 /// to fit, and no larger file is taken back. Both fit, as base64, under the smallest
 /// per-picture limit a provider documents: Anthropic's 10 MB of base64 per image

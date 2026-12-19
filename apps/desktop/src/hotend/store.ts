@@ -55,6 +55,7 @@ import {
   withStepAfter,
   type RunState,
 } from "./run";
+import { S } from "./strings";
 import { sizeChanges } from "./versions";
 
 /**
@@ -75,8 +76,10 @@ export type CardInfo = {
 /** Whether the window asks a report of this job now (PrintReport's `askedReport`). */
 const asksReport = (job: PrintJob) => job.asks_report === true && job.detail.printer_end != null;
 
-/** `again`: no size changed; the version is built again as it is (after a calibration). */
-export type Rebuild = { name: string; label: string; unit: string; value: number; since: number; again?: boolean };
+/** A settings rebuild has no slider, even on a design without any sizes. */
+export type Rebuild =
+  | { name: string; label: string; unit: string; value: number; since: number; again?: false }
+  | { name?: never; since: number; again: true };
 export type Refused = { name: string; label: string; unit: string; value: number; still: number; reason: string; rules?: DimensionRule[] };
 /** A rebuild that could not run at all: the computer's fault, not the size's. */
 export type RebuildError = { name: string; label: string; unit: string; value: number; still: number; error: ApiError };
@@ -240,8 +243,8 @@ export type HotendState = PreparationState & {
   undo(): Promise<void>;
   redoNext(): Promise<void>;
   setSize(name: string, value: number): void;
-  /** Builds the current version again as it is: with the printer's calibration of today. */
-  rebuildCurrent(): void;
+  /** Recheck the saved script with the current settings. True when the new version is open. */
+  rebuildCurrent(): Promise<boolean>;
   clearRefused(): void;
   clearNotApplied(): void;
 
@@ -753,7 +756,18 @@ export function createHotendStore(client: CoreClient): HotendStore {
       }
     };
 
-    const runSize = async (name: string, value: number, again = false) => {
+    const finishBuild = () => {
+      const waiting = Object.entries(get().queued);
+      const next = waiting[0];
+      if (next) {
+        set({ queued: Object.fromEntries(waiting.slice(1)) });
+        void runSize(next[0], next[1]);
+      } else {
+        set({ rebuild: null });
+      }
+    };
+
+    const runSize = async (name: string, value: number) => {
       const state = get();
       const detail = state.project;
       const current = currentOf(detail);
@@ -764,7 +778,7 @@ export function createHotendStore(client: CoreClient): HotendStore {
       const unit = spec?.unit ?? "mm";
       const still = versionOf(detail, current)?.params[name] ?? spec?.default ?? value;
       // A build that starts takes the last refusal with it: one message at a time.
-      set({ rebuild: { name, label, unit, value, since: Date.now(), again }, refused: null, rebuildError: null, notApplied: null });
+      set({ rebuild: { name, label, unit, value, since: Date.now() }, refused: null, rebuildError: null, notApplied: null });
       try {
         const report = await client.parameter_set(projectId, chatFor(projectId), name, value);
         if (!isOpen(projectId)) return;
@@ -791,16 +805,7 @@ export function createHotendStore(client: CoreClient): HotendStore {
           else set({ rebuildError: { name, label, unit, value, still, error } });
         }
       } finally {
-        if (isOpen(projectId)) {
-          const waiting = Object.entries(get().queued);
-          const next = waiting[0];
-          if (next) {
-            set({ queued: Object.fromEntries(waiting.slice(1)) });
-            void runSize(next[0], next[1]);
-          } else {
-            set({ rebuild: null });
-          }
-        }
+        if (isOpen(projectId)) finishBuild();
       }
     };
 
@@ -1217,17 +1222,31 @@ export function createHotendStore(client: CoreClient): HotendStore {
         void runSize(name, value);
       },
 
-      rebuildCurrent() {
+      async rebuildCurrent() {
         const state = get();
-        const current = currentOf(state.project);
-        const version = versionOf(state.project, current);
-        const specs = current === null ? undefined : state.results[current]?.param_specs;
-        // The core rebuilds a version when a size is set, to the value it has too.
-        const name = Object.keys(version?.params ?? {})[0] ?? Object.keys(specs ?? {})[0];
-        if (name === undefined || state.rebuild) return;
-        const value = version?.params[name] ?? specs?.[name]?.default;
-        if (value === undefined) return;
-        void runSize(name, value, true);
+        const { project, rebuild, run, confirming, reviewing } = state;
+        const current = currentOf(project);
+        if (!project || current === null || rebuild || run?.status === "running" || confirming || reviewing || chatLock(state)) return false;
+        const id = project.project.id;
+        const chat = project.chat.id;
+        const sameChat = () => isOpen(id) && chatFor(id) === chat;
+        set({ rebuild: { again: true, since: Date.now() }, refused: null, rebuildError: null, notApplied: null });
+        try {
+          const report = await client.version_rebuild(id, chat, current);
+          if (!sameChat()) return false;
+          if (!report.version) {
+            fail(new Error(report.result.error?.message ?? S.verdict.recheckFailed));
+            return false;
+          }
+          set({ look: null });
+          await refresh(id);
+          return sameChat() && currentOf(get().project) === report.version.number;
+        } catch (thrown) {
+          if (sameChat()) fail(thrown);
+          return false;
+        } finally {
+          if (sameChat()) finishBuild();
+        }
       },
 
       clearRefused() {

@@ -50,9 +50,17 @@ _MODEL = (
 )
 _CONFLICT = (
     "Hotend rejected the latest edit. The previous version remains current. Restore the "
-    "protected requirement and inputs identified by the gateway. Keep saved rules, slider "
-    "bounds and active values. Apply linked fixes together. Never ask the maker to "
-    "relax a rule to make your proposed edit work."
+    "protected requirement and inputs where the gateway flagged unintended changes. "
+    "Apply a maker correction only to the named inputs and linked targets in one edit. "
+    "Keep saved rules, slider bounds and unrelated active values. Never ask the maker "
+    "to relax a rule to make your proposed edit work."
+)
+_SLIDER = (
+    "set_parameter leaves numeric CONTRACT targets fixed. Check the current version "
+    "with list_features. Only if the maker requested changing a fixed size, update "
+    "its parameter, linked requirements and geometry together in one write. Keep the "
+    "same links, axes, tolerances and other dimensions. Recheck each mating part. "
+    "For unrelated edits preserve the original targets."
 )
 _FOLLOW_UP = (
     " Work only within the maker's request. Never weaken a check or invent a measurement. "
@@ -335,6 +343,11 @@ class RepairGate:
             return ("The same diagnostic remains after a changed edit. Try a different "
                     "construction or measure the failing feature. Preserve the checks. "
                     "If blocked, stop and report the saved state and unresolved issue.")
+        # Only the failed slider operation selects this guidance. Model output and
+        # quoted diagnostics cannot grant authority or trigger another model request.
+        if (name == "set_parameter" and self.failure in (_CHECK, _CONFLICT)
+                and not self._active and not self._disabled):
+            return _SLIDER
         return None
 
     def estimate_feedback(self, answer: str, tools: set[str]) -> str | None:

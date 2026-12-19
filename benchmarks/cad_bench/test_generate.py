@@ -30,8 +30,6 @@ class ReviewModeTests(unittest.TestCase):
         self.cli = Mock()
         self.evals = SimpleNamespace(
             Hotend=self.cli,
-            CHAT_TIMEOUT=1800,
-            REVIEW_TIMEOUT=900,
             USAGE_LINE=re.compile(r"usage (\d+) (\d+) (\d+) (\d+)"),
             _review_metadata=Mock(),
         )
@@ -90,7 +88,7 @@ class ReviewModeTests(unittest.TestCase):
         self.invoke(out)
         args = self.cli.return_value.run.call_args
         self.assertNotIn("--review-rounds", args.args)
-        self.assertEqual(args.kwargs["timeout"], self.evals.CHAT_TIMEOUT)
+        self.assertIsNone(args.kwargs["timeout"])
         self.evals._review_metadata.assert_not_called()
         self.assertIsNone(json.loads((out / "manifest.json").read_text())["rounds"])
         row = json.loads((out / "part0/metrics.json").read_text())
@@ -118,7 +116,7 @@ class ReviewModeTests(unittest.TestCase):
                 self.invoke(out, "--review-rounds", str(rounds))
                 args = self.cli.return_value.run.call_args
                 self.assertEqual(args.args[-2:], ("--review-rounds", str(rounds)))
-                self.assertEqual(args.kwargs["timeout"], 2700)
+                self.assertIsNone(args.kwargs["timeout"])
                 self.assertEqual(self.evals._review_metadata.call_args.args[-1], rounds)
                 self.assertEqual(
                     json.loads((out / "manifest.json").read_text())["rounds"], rounds

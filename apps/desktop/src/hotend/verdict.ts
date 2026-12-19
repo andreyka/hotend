@@ -124,9 +124,9 @@ export function designVerdict(input: VerdictInput): Verdict | null {
   if (busy) return busy;
   if (input.rebuild) {
     const slow = input.now - input.rebuild.since > 10_000;
-    const value = sized(input.rebuild.value, input.rebuild.unit);
-    // The news comes first: a sentence that runs out of room loses its end.
-    const sentence = input.rebuild.again ? S.verdict.rebuildingAgain : S.verdict.rebuilding(input.rebuild.label, value);
+    const sentence = input.rebuild.again
+      ? S.verdict.rebuildingAgain
+      : S.verdict.rebuilding(input.rebuild.label, sized(input.rebuild.value, input.rebuild.unit));
     return { icon: "busy", sentence: slow ? S.verdict.slow(sentence) : sentence };
   }
   const total = input.project?.versions.length ?? 0;

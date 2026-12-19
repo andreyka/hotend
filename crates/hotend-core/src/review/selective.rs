@@ -2,6 +2,7 @@
 //! correction to ONE witnessed miss on the immutable input version.
 use super::{CheckResult, EngineResult, Finding, quoted_to};
 use crate::engine::CheckStatus;
+use serde::Deserialize;
 use serde_json::Value;
 
 // Share the existing input budget with the maker's words and independent
@@ -42,7 +43,13 @@ fn checkable(c: &CheckResult) -> bool {
         return false;
     }
     if inferred(c) {
-        return d["actionable"] == true && d["parts"].as_array().is_some_and(|v| v.len() == 2);
+        return d["actionable"] == true
+            && working_axis(d).is_some()
+            && (d["behavior"] == "free_rotation"
+                || d["behavior"] == "drive"
+                    && d["measurement"]["max_play_deg"]
+                        .as_f64()
+                        .is_some_and(|v| v > 0.));
     }
     requirement(c)
         && d["target_sha256"].as_str().is_some_and(|s| !s.is_empty())
@@ -204,48 +211,97 @@ pub(crate) fn select(
     })
 }
 
-fn same_pair(a: &Value, b: &Value) -> bool {
-    match (a.as_array(), b.as_array()) {
-        (Some(a), Some(b)) if a.len() == 2 && b.len() == 2 && a[0] != a[1] => {
-            a.iter().all(|p| p.is_string() && b.contains(p))
-        }
-        _ => false,
+/// The line and physical roles matter even if a correction replaces a
+/// cylindrical journal with a keyed or rectangular shaft.
+#[derive(Deserialize)]
+struct WorkingAxis<'a> {
+    pin: &'a str,
+    socket: &'a str,
+    axis: &'a str,
+    center: [f64; 3],
+}
+
+impl WorkingAxis<'_> {
+    fn same_as(&self, next: &Self) -> bool {
+        self.pin == next.pin
+            && self.socket == next.socket
+            && self.axis == next.axis
+            // The midpoint can move along the axis as engagement changes.
+            && ["x", "y", "z"].iter().enumerate().all(|(i, name)| {
+                self.axis == *name || (self.center[i] - next.center[i]).abs() <= 0.0001
+            })
+    }
+
+    fn instruction(&self) -> String {
+        let [x, y, z] = self.center;
+        format!(
+            "Keep the joint between shaft {} and socket {} on the same {} axis through ({x}, {y}, {z}) mm. ",
+            quoted_to(self.pin, 64),
+            quoted_to(self.socket, 64),
+            self.axis
+        )
     }
 }
 
-fn same_journal(a: &Value, b: &Value) -> bool {
-    let (Some(ax), Some(left), Some(right)) = (
-        a["axis"].as_str(),
-        a["center"].as_array(),
-        b["center"].as_array(),
-    ) else {
-        return false;
+/// A declaration alone (including an explicit origin) cannot replace the
+/// observed working line. Require a single measurement on the named pair.
+fn working_axis(data: &Value) -> Option<WorkingAxis<'_>> {
+    let measurement = if data["kind"] == "functional_probe" {
+        &data["measurement"]
+    } else {
+        data
     };
-    matches!(ax, "x" | "y" | "z")
-        && a["pin"].is_string()
-        && a["socket"].is_string()
-        && a["pin"] == b["pin"]
-        && a["socket"] == b["socket"]
-        && left.len() == 3
-        && right.len() == 3
-        && a["axis"] == b["axis"]
-        && ["x", "y", "z"].iter().enumerate().all(|(i, name)| {
-            *name == ax
-                || left[i]
-                    .as_f64()
-                    .zip(right[i].as_f64())
-                    .is_some_and(|(a, b)| (a - b).abs() <= 0.0001)
-        })
+    let observed = match (&measurement["journal"], &measurement["rotation_axis"]) {
+        (joint @ Value::Object(_), Value::Null) | (Value::Null, joint @ Value::Object(_)) => joint,
+        _ => return None,
+    };
+    let line = WorkingAxis::deserialize(observed).ok()?;
+    let names = data["parts"].as_array()?;
+    (matches!(line.axis, "x" | "y" | "z")
+        && line.axis == measurement["axis"]
+        && names.len() == 2
+        && line.pin != line.socket
+        && [line.pin, line.socket]
+            .into_iter()
+            .all(|role| !role.is_empty() && names.iter().any(|name| name == role)))
+    .then_some(line)
+}
+
+/// A guessed requirement may stay a warning whether it fails or becomes
+/// impossible to test. Keep its actual measurement across automatic repairs.
+/// For an interface the target hash alone does not locate an inferred axis.
+fn retains_measurement(old: &CheckResult, row: &CheckResult) -> bool {
+    let (a, b) = (&old.data, &row.data);
+    if !requirement(old) || !a["met"].is_boolean() {
+        return true;
+    }
+    b["met"].is_boolean()
+        && b["could_not_run"] != true
+        && b["not_checkable"] != true
+        && matches!(row.status, CheckStatus::Pass | CheckStatus::Warn)
+        && (a["requirement_kind"] != "interface"
+            || working_axis(a)
+                .is_none_or(|axis| working_axis(b).is_some_and(|now| axis.same_as(&now))))
+}
+
+/// A correction must keep every measured requirement independently of
+/// which discrepancy was chosen. Read-only intermediate trials can still fail.
+pub(crate) fn lost_measurement(before: &EngineResult, after: &EngineResult) -> bool {
+    before.checks.iter().any(|old| {
+        requirement(old)
+            && old.data["met"].is_boolean()
+            && !after.checks.iter().any(|new| same_requirement(old, new))
+    })
 }
 
 fn proof_index(old: &CheckResult, after: &EngineResult) -> Option<usize> {
     let a = &old.data;
     let previous = &a["measurement"];
+    let axis = working_axis(a)?;
     after.checks.iter().position(|row| {
         let b = &row.data;
         if b["met"] != true
             || b["could_not_run"] == true
-            || !same_pair(&a["parts"], &b["parts"])
             || a["behavior"] != b["behavior"]
             || b["not_checkable"] == true
             || !matches!(row.status, CheckStatus::Pass | CheckStatus::Warn)
@@ -259,9 +315,7 @@ fn proof_index(old: &CheckResult, after: &EngineResult) -> Option<usize> {
         } else {
             return false;
         };
-        previous["axis"].is_string()
-            && previous["axis"] == fresh["axis"]
-            && same_journal(&previous["journal"], &fresh["journal"])
+        working_axis(b).is_some_and(|now| axis.same_as(&now))
             && (a["behavior"] == "free_rotation"
                 || (a["behavior"] == "drive"
                     && previous["max_play_deg"]
@@ -277,7 +331,7 @@ pub(crate) fn lost_probe(before: &EngineResult, after: &EngineResult) -> bool {
     before.checks.iter().any(|c| {
         inferred(c)
             && c.data["met"] == true
-            && c.data["measurement"]["journal"].is_object()
+            && working_axis(&c.data).is_some()
             && proof_index(c, after).is_none()
     })
 }
@@ -287,9 +341,12 @@ impl Target {
         let Some(check) = tests(before).nth(self.slot) else {
             return String::new();
         };
+        let joint = working_axis(&check.data)
+            .map(|line| line.instruction())
+            .unwrap_or_default();
         format!(
             "\nHotend selected test:{} on version {}. Original measurement {}. \
-            Use plan_design or compare_designs for read-only alternatives. Repair only this \
+            {joint}Use plan_design or compare_designs for read-only alternatives. Repair only this \
             discrepancy if the maker's intent supports it. Preserve every measured target and \
             prior pass. Only one corrected version may be saved. If uncertain, leave it unchanged.\n",
             self.slot + 1,
@@ -352,6 +409,9 @@ impl Target {
 fn same_requirement(old: &CheckResult, row: &CheckResult) -> bool {
     let (a, b) = (&old.data, &row.data);
     requirement(row)
+        && retains_measurement(old, row)
+        && old.part == row.part
+        && a["requirement_kind"] == b["requirement_kind"]
         && a["requirement"] == b["requirement"]
         && a["target_sha256"] == b["target_sha256"]
         && a["parts"] == b["parts"]
@@ -423,7 +483,13 @@ mod unit {
         assert!(target.improved(&bad, &ok));
         assert!(!target.improved(&bad, &bad));
         assert!(!target.improved(&bad, &build(Value::Null)));
-        for key in ["requirement", "target_sha256", "parts", "provenance"] {
+        for key in [
+            "requirement",
+            "requirement_kind",
+            "target_sha256",
+            "parts",
+            "provenance",
+        ] {
             let mut changed = ok.clone();
             changed.checks[0].data[key] = json!("new");
             assert!(!target.improved(&bad, &changed));
@@ -472,6 +538,74 @@ mod unit {
         assert!(!text.contains(&excluded));
         assert!(select(1, &many, &[finding("contradiction", &excluded)]).is_none());
         assert_eq!(unresolved(&many).count(), 128);
+    }
+
+    #[test]
+    fn retest_follows_the_observed_axis_across_changes_of_shaft_profile() {
+        let mut square = probe(false);
+        let data = &mut square.checks[0].data["measurement"];
+        data["rotation_axis"] = data["journal"].take();
+        let issue = finding("contradiction", "test:1");
+        let (target, _) = select(3, &square, std::slice::from_ref(&issue)).expect("square shaft");
+        let instruction = target.instruction(&square);
+        assert!(instruction.contains("shaft \"pin\" and socket \"gear\""));
+        assert!(instruction.contains("x axis through (1, 2, 3) mm"));
+        let keyed = probe(true);
+        assert!(target.improved(&square, &keyed));
+        let mut fixed = square.clone();
+        fixed.checks[0].data["met"] = json!(true);
+        fixed.checks[0].data["actionable"] = json!(false);
+        // An axial change in engagement keeps the line of rotation.
+        fixed.checks[0].data["measurement"]["rotation_axis"]["center"][0] = json!(8);
+        assert!(target.improved(&square, &fixed));
+        assert!(!lost_probe(&fixed, &keyed));
+        let mut moved = fixed.clone();
+        moved.checks[0].data["measurement"]["rotation_axis"]["center"][1] = json!(8);
+        assert!(!target.improved(&square, &moved));
+        assert!(lost_probe(&fixed, &moved));
+        for (key, value) in [
+            ("pin", json!("other")),
+            ("socket", json!("pin")),
+            ("axis", json!("y")),
+            ("center", json!([null, 2, 3])),
+        ] {
+            let mut broken = square.clone();
+            broken.checks[0].data["measurement"]["rotation_axis"][key] = value;
+            assert!(select(3, &broken, std::slice::from_ref(&issue)).is_none());
+        }
+    }
+
+    #[test]
+    fn failed_extent_probes_can_guide_a_study_but_cannot_be_accepted_as_repairs() {
+        let mut low = build(json!(false));
+        low.checks[0].status = CheckStatus::Fail;
+        let mut high = low.clone();
+        high.checks[0].data["actual"] = json!(11);
+        assert!(crate::review_cycle::lost_evidence(&low, &high, true).is_none());
+        assert!(crate::review_cycle::regression(&low, &high).is_some());
+    }
+
+    #[test]
+    fn a_repair_must_keep_the_actual_joint_and_other_measured_requirements() {
+        let mut old = build(json!(false));
+        let mut drive = old.checks[0].clone();
+        drive.part = None;
+        drive.data = json!({"kind":"requirement","requirement_kind":"interface",
+            "requirement":"coupling","parts":["gear","pin"],"behavior":"drive",
+            "target_sha256":"unchanged","met":true,"axis":"z","max_play_deg":4,
+            "rotation_axis":{"axis":"z","pin":"pin","socket":"gear","center":[1,2,3]}});
+        old.checks.push(drive);
+        let mut repaired = old.clone();
+        repaired.checks[0].data["met"] = json!(true);
+        assert!(crate::review_cycle::regression(&old, &repaired).is_none());
+        let mut moved = repaired.clone();
+        moved.checks[1].data["rotation_axis"]["center"] = json!([10, 2, 3]);
+        assert!(crate::review_cycle::regression(&old, &moved).is_some());
+        let mut hidden = old.clone();
+        hidden.checks[0].data["met"] = Value::Null;
+        hidden.checks[0].data["not_checkable"] = json!(true);
+        assert!(crate::review_cycle::regression(&old, &hidden).is_some());
+        assert!(crate::review_cycle::regression(&hidden, &repaired).is_none());
     }
 
     #[test]

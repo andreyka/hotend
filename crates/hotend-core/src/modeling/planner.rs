@@ -244,7 +244,7 @@ impl Modeler {
                 saved_parameters: saved.clone(),
                 params: hint.clone(),
                 limits: EngineLimits {
-                    wall_seconds: 15,
+                    wall_seconds: 90,
                     ..Default::default()
                 },
             });

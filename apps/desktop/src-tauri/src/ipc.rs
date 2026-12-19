@@ -177,6 +177,8 @@ shell_commands! {
     fn measure_run(project_id: String, chat_id: String, queries: Vec<Value>) -> Vec<Value>;
     /// Builds a model script and stores it as the chat's next version if it built.
     fn model_build(project_id: String, chat_id: String, code: String, params: Wire<BTreeMap<String, f64>, BTreeMap<String, w::Num>>, note: String) -> Wire<BuildReport, w::BuildReport>;
+    /// Rebuild the specified current version for the latest settings, keeping its sizes.
+    fn version_rebuild(project_id: String, chat_id: String, version: u32) -> Wire<BuildReport, w::BuildReport>;
     /// Rebuilds the chat's current version with one size changed. A refused value is a
     /// report without a version.
     fn parameter_set(project_id: String, chat_id: String, name: String, value: Wire<f64, w::Num>) -> Wire<BuildReport, w::BuildReport>;

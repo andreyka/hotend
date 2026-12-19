@@ -56,9 +56,6 @@ PROVIDERS = ("anthropic", "openai", "google", "openrouter", "ollama")
 
 #: Model requests one message may use. Three messages per brief bound a brief at 72.
 MAX_TURNS = 24
-#: Seconds one `hotend chat` may take; the core ends a run after 30 minutes itself.
-CHAT_TIMEOUT = 1900
-REVIEW_TIMEOUT = 45 * 60
 SCRIPTED_DEFAULT = "builtin:cable_box_print_demo"
 PROFILE = "demo-0.20mm"
 PLATE_TYPE = "textured-pei"
@@ -1210,7 +1207,7 @@ class Hotend:
         self.data_dir = data_dir
         self.probe: str | None = None
 
-    def run(self, *args: str, timeout: float = 300) -> subprocess.CompletedProcess[str]:
+    def run(self, *args: str, timeout: float | None = 300) -> subprocess.CompletedProcess[str]:
         try:
             return subprocess.run(
                 [str(self.binary), "--data-dir", str(self.data_dir), *args],
@@ -1261,8 +1258,10 @@ class Hotend:
         before = {entry["id"] for entry in self._audit(project)}
         rounds = int(mode[mode.index("--review-rounds") + 1]) if "--review-rounds" in mode else None
         start_ns = time.monotonic_ns()
+        # Let the core finish or cancel its sandboxed jobs and record usage.
+        # A second subprocess clock could kill it mid-revision or mid-audit.
         done = self.run("chat", project, text, *mode, "--max-turns", str(MAX_TURNS),
-                        timeout=CHAT_TIMEOUT + (REVIEW_TIMEOUT if rounds is not None else 0))
+                        timeout=None)
         elapsed_ms = (time.monotonic_ns() - start_ns) // 1_000_000
         usage = USAGE_LINE.search(done.stderr)
         numbers = [int(group) for group in usage.groups()] if usage else [0, 0, 0, 0]

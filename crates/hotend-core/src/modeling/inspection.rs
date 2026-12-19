@@ -23,6 +23,24 @@ impl Modeler {
             .await
     }
 
+    /// Recover the original automatic fit probe without reinterpreting the maker's message.
+    /// Recheck it against fresh geometry instead of copying the old outcome.
+    pub(super) fn saved_interface_intent(
+        &self,
+        project_id: &str,
+        version: u32,
+    ) -> Result<Option<String>, ModelingError> {
+        Ok(self
+            .version_detail(project_id, version)?
+            .result
+            .checks
+            .iter()
+            .find(|c| c.id == "fit_pairs" && c.data["kind"] == "functional_probe")
+            .and_then(|c| c.data["behavior"].as_str())
+            .filter(|s| matches!(*s, "drive" | "free_rotation"))
+            .map(str::to_owned))
+    }
+
     pub(crate) async fn check_version(
         &self,
         scope: &JobScope,
@@ -31,17 +49,7 @@ impl Modeler {
         sample_ranges: bool,
     ) -> Result<EngineResult, ModelingError> {
         let code = self.read_code(&current)?;
-        // Reproduce any automatic advisory on this revision without retaining
-        // or reclassifying the maker's prose.
-        let interface_intent = self
-            .version_detail(&current.project_id, current.number)?
-            .result
-            .checks
-            .iter()
-            .find(|c| c.id == "fit_pairs" && c.data["kind"] == "functional_probe")
-            .and_then(|c| c.data["behavior"].as_str())
-            .filter(|s| matches!(*s, "drive" | "free_rotation"))
-            .map(str::to_owned);
+        let interface_intent = self.saved_interface_intent(&current.project_id, current.number)?;
         let min_wall = crate::profiles::wall_limit(&self.settings()?);
         let (context, mut files) = self.script_context(&current.project_id).await?;
         files.push(("model.py", JobFile::Bytes(code.into_bytes())));
@@ -96,10 +104,8 @@ impl Modeler {
         let min_wall = crate::profiles::wall_limit(&self.settings()?);
         let (context, mut files) = self.script_context(&current.project_id).await?;
         files.push(("model.py", JobFile::Bytes(code.into_bytes())));
-        let limits = EngineLimits {
-            wall_seconds: SWEEP_WALL_SECONDS,
-            ..EngineLimits::default()
-        };
+        let mut limits = EngineLimits::default();
+        limits.wall_seconds = limits.wall_seconds.max(SWEEP_WALL_SECONDS);
         let request = EngineRequest::Sweep(crate::engine::SweepRequest {
             model_path: "model.py".to_owned(),
             params: current.params,

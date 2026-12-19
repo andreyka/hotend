@@ -10,7 +10,7 @@ from .engagement import overlap_volume, shaft_engagement
 from .interface_features import aligned, journals, profile_play, rotation_features
 from .intersect import OVERLAP_TOLERANCE_MM3, boolean_solids
 from .joint_profiles import assess, inspect_joint
-from .stock_motion import rectangular_pair, rectangular_turn, turned_stop
+from .stock_motion import stock_axes, stock_axis, stock_pair, stock_turn, turned_stop
 
 
 def _drive(env, first, second, center, axis, limit, journal, data):
@@ -121,10 +121,10 @@ def interface(env, req):
     except Exception:  # noqa: BLE001 - failure of optional recognition is not proof
         profile = None
     if not profile and req.behavior in ("drive", "free_rotation"):
-        profile = rectangular_pair(a, b, req.axis)
+        profile = stock_pair(a, b, req.axis)
         if not profile and req.origin is not None and any(
-                rectangular_pair(a, b, other) for other in "xyz" if other != req.axis):
-            return None, "requested axis misses the rectangular shaft", data
+                stock_pair(a, b, other) for other in "xyz" if other != req.axis):
+            return None, "requested axis misses the observed shaft", data
     within, note = assess(profile, req, data)
     if within is False:
         return False, f"{moving} relative to {fixed}: {note}", data
@@ -153,11 +153,15 @@ def _exercise(env, shapes, req, data, profile):
         if overlap_volume(boolean_solids(a, b, common=True)) > OVERLAP_TOLERANCE_MM3:
             return False, "the retaining pair overlaps before extraction"
         return turned_stop(profile, req.travel_mm)
-    if profile and profile["profile"] == "prismatic" and req.behavior in ("drive", "free_rotation"):
-        ruling = rectangular_turn(a, b, profile, req, data)
+    if profile and req.behavior in ("drive", "free_rotation") and profile["profile"] in (
+            "prismatic", "polygonal"):
+        line = stock_axis(profile, req.between)
+        if line is not None:
+            data["rotation_axis"] = asdict(line)
+        ruling = stock_turn(a, b, profile, req, data)
         if ruling is not None:
             return ruling
-        center = profile["moving_center"]
+        center = line.center if line is not None else profile["moving_center"]
 
     if req.behavior in ("drive", "free_rotation"):
         # A transverse tipping test can falsely certify a free journal as a drive.
@@ -239,8 +243,12 @@ def screen_intent(env):
         return note("No unique pair selected. Check the interface on the actual mating parts "
                     "or state what external component provides it.")
     try:
-        candidates = [j for names in combinations(shapes, 2)
-                      for j in journals(shapes, names)]
+        candidates = []
+        for names in combinations(shapes, 2):
+            candidates.extend(journals(shapes, names))
+            candidates.extend(stock_axes(shapes, names))
+            if len(candidates) > 1:
+                break
         if len(candidates) != 1:
             return note("No unique axis for this functional check. Identify the working pair "
                         "and origin or report that the joint is unverified.")
@@ -261,6 +269,7 @@ def screen_intent(env):
         # free-spinning profile or witnessed collision merits one repair opportunity.
         profile = report.get("drive_profile", {})
         proved = (behavior == "free_rotation" or profile.get("profile") == "round"
+                  or profile.get("can_spin") is True
                   or (profile.get("profile") == "D" and "play_positive_deg" not in profile))
         data.update(met=met, measurement=report, actionable=met is False and proved)
         # Optional STEP replay has a six-interface bound and a shared ID

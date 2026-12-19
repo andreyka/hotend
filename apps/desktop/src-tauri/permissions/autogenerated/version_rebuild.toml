@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-version-rebuild"
+description = "Enables the version_rebuild command without any pre-configured scope."
+commands.allow = ["version_rebuild"]
+
+[[permission]]
+identifier = "deny-version-rebuild"
+description = "Denies the version_rebuild command without any pre-configured scope."
+commands.deny = ["version_rebuild"]

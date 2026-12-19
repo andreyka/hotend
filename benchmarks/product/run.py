@@ -87,7 +87,7 @@ TURNS = [
 
 def run(args: list[str], cwd: Path) -> str:
     process = subprocess.run(args, cwd=cwd, text=True, stdout=subprocess.PIPE,
-                             stderr=subprocess.STDOUT, timeout=1800, check=False)
+                             stderr=subprocess.STDOUT, check=False)
     if process.returncode:
         sys.stderr.write(process.stdout[-12000:])
         raise SystemExit(process.returncode)

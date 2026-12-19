@@ -75,6 +75,7 @@ mod report_pictures_flow_tests;
 pub mod research;
 #[cfg(test)]
 mod research_flow_tests;
+mod resources;
 pub mod review;
 pub mod review_cycle;
 #[cfg(test)]

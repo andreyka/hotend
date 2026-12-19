@@ -15,7 +15,7 @@ import {
 import { currentOf } from "./chats";
 
 type Actions = {
-  enterPrepare(materialId: string): Promise<void>;
+  enterPrepare(materialId: string, printerId?: string): Promise<void>;
   layOut(change: { copies?: Record<string, number>; orientations?: Record<string, string> }): Promise<void>;
   setPlate(plate: number): void;
   setQuality(profile: string): void;
@@ -106,6 +106,7 @@ export function createPreparationController(
   let sliceGeneration = 0;
   let readGeneration = 0;
   let preparingMaterial: string | null = null;
+  let preparingPrinter: string | undefined;
 
   function invalidate() {
     layoutGeneration++;
@@ -172,21 +173,40 @@ export function createPreparationController(
     });
   }
 
-  async function prepare(material: string | null, change?: Parameters<Actions["layOut"]>[0]) {
+  async function prepare(material: string | null, printer?: string, change?: Parameters<Actions["layOut"]>[0]) {
     const dest = target();
     const stored = get().preparation;
     if (!dest || (change && !stored)) return;
-    if (!change && get().preparing && (preparingMaterial === null || preparingMaterial === material)) return;
-    if (!change && stored?.version === dest.version && stored.material_id === material && !get().preparing) return;
+    const wantedMaterial = material ?? stored?.material_id ?? null;
+    const wantedPrinter = change ? stored?.printer_id : printer;
+    const matches = (layout: Preparation) =>
+      layout.material_id === wantedMaterial && (wantedPrinter === undefined || layout.printer_id === wantedPrinter);
+    if (get().preparing && preparingMaterial === wantedMaterial && preparingPrinter === wantedPrinter) return;
+    if (!change && stored?.version === dest.version && matches(stored) && !get().preparing) return;
     if (change && (stored?.version !== dest.version || get().preparing)) return;
 
     invalidate();
-    preparingMaterial = material;
+    preparingMaterial = wantedMaterial;
+    preparingPrinter = wantedPrinter;
+    // If the new printer refuses the layout, the old plate must not remain actionable.
+    if (!change && stored && !matches(stored)) showLayout(null, null, false);
     const generation = layoutGeneration;
     const selection = sliceGeneration;
     const current = () => generation === layoutGeneration && dest.current();
     const { project, version } = dest;
     set({ preparing: true, prepareError: null, slicing: false, sliceError: null });
+    const accept = (layout: Preparation) => {
+      if (!current()) return false;
+      if (matches(layout)) return true;
+      // Settings may have changed in another client while the layout was being built.
+      showLayout(null, null, false);
+      set({ prepareError: {
+        kind: "internal",
+        message: "The returned layout uses a different printer or material.",
+        next_step: "Check the printer and material in Settings, then prepare again.",
+      } });
+      return false;
+    };
     try {
       if (change && stored) {
         const options = {
@@ -194,19 +214,21 @@ export function createPreparationController(
           orientations: { ...stored.options.orientations, ...change.orientations },
         };
         const layout = await client.prepare_run(project, version, options);
-        if (!current()) return;
+        if (!accept(layout)) return;
         showLayout(layout, null, false);
         set({ plate: Math.min(get().plate, Math.max(1, layout.plates.length)) });
       } else {
         let layout = await client.preparation_get(project, version);
         if (!current()) return;
-        if (!layout || layout.material_id !== material) {
-          layout = await client.prepare_run(project, version, stored?.options ?? { copies: {}, orientations: {} });
-          if (!current()) return;
+        if (!layout || !matches(layout)) {
+          layout = await client.prepare_run(project, version, stored?.options ?? layout?.options ?? { copies: {}, orientations: {} });
+          if (!accept(layout)) return;
         }
         const slice = await client.slice_get(project, version);
         if (!current()) return;
-        showLayout(layout, slice, !stored && selection === sliceGeneration);
+        const compatible = slice?.record.job.printer_id === layout.printer_id &&
+          slice?.record.job.material?.id === layout.material_id;
+        showLayout(layout, compatible ? slice : null, !stored && selection === sliceGeneration);
       }
       await readRows(project, version, current);
     } catch (error) {
@@ -276,8 +298,8 @@ export function createPreparationController(
   }
 
   const actions: Actions = {
-    enterPrepare: (material) => prepare(material),
-    layOut: (change) => prepare(null, change),
+    enterPrepare: (material, printer) => prepare(material, printer),
+    layOut: (change) => prepare(null, undefined, change),
     setPlate(plate) {
       if (plate === get().plate) return;
       sliceGeneration++;

@@ -30,6 +30,16 @@ class RunnerTests(unittest.TestCase):
             str(self.out / "new"),
         ]
 
+    def test_parallelism_respects_host_and_requested_ceiling(self):
+        self.assertEqual(run.parallelism(8, 32, 32 << 30), 3)
+        self.assertEqual(run.parallelism(8, 5, 128 << 30), 2)
+        self.assertEqual(run.parallelism(8, 1, 0), 1)
+        self.assertEqual(run.parallelism(2, 32, 128 << 30), 2)
+        with patch.object(subprocess, "check_output", side_effect=OSError) as info:
+            self.assertEqual(run.worker_count(1), 1)
+            info.assert_not_called()
+            self.assertEqual(run.worker_count(8), 1)
+
     def test_no_implicit_inference_even_with_key(self):
         with (
             patch.dict(os.environ, OPENAI_API_KEY="test-only"),

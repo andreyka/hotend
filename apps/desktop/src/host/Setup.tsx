@@ -17,7 +17,8 @@ import { useCore, useHost, useHostStore } from "./core-context";
 import { failedRequired } from "./health";
 import { PrinterLanFields, ResearchChoice } from "./pending-sections";
 import { reviewerOf, reviewReceiver } from "./reviewer";
-import { AiSection, Card, firstModel, healthCounts, HealthRows, MaterialSelect, PlateSelect, PrinterIntro, Row } from "./sections";
+import { AiSection, Card, firstModel, healthCounts, HealthRows, MaterialSelect, NozzleSelect, PlateSelect, PrinterIntro, Row } from "./sections";
+import { printTarget } from "./print-target";
 import { H } from "./strings";
 
 export function Setup() {
@@ -25,6 +26,7 @@ export function Setup() {
   const client = useCore();
   const store = useHostStore();
   const settings = useHost((state) => state.settings);
+  const target = printTarget(settings?.printer_id);
   const doctor = useHost((state) => state.doctor);
   const doctorBusy = useHost((state) => state.doctorBusy);
   const openExample = useHotend((state) => state.openExample);
@@ -109,15 +111,22 @@ export function Setup() {
           <Row label={H.printer.material}>
             <MaterialSelect />
           </Row>
-          <Row label={H.printer.plate} top>
-            <div className="space-y-1.5">
-              <PlateSelect />
-              <p className="t-caption max-w-[60ch] text-app-text-2">{H.setup.plateNote}</p>
-            </div>
-          </Row>
-          <div className="border-t border-app-line pt-3">
-            <PrinterLanFields firstStart onUnsaved={setPrinterUnsaved} />
-          </div>
+          {target.sliceOnly ? null : (
+            <>
+              <Row label={H.printer.plate} top>
+                <div className="space-y-1.5">
+                  <PlateSelect />
+                  <p className="t-caption max-w-[60ch] text-app-text-2">{H.setup.plateNote}</p>
+                </div>
+              </Row>
+              <Row label={H.printer.nozzle} top>
+                <NozzleSelect />
+              </Row>
+              <div className="border-t border-app-line pt-3">
+                <PrinterLanFields firstStart onUnsaved={setPrinterUnsaved} />
+              </div>
+            </>
+          )}
         </Card>
 
         <Card

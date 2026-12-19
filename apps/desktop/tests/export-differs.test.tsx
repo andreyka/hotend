@@ -73,7 +73,7 @@ describe("the export window", () => {
 
   it("defaults to STEP alone and still submits all explicitly chosen formats for verification", async () => {
     const export_run = vi.fn<CoreClient["export_run"]>().mockResolvedValue([
-      { format: "step", path: "/exports/cable-box.step", sha256: "abc", bytes: 100, part: null },
+      { format: "step", path: "/exports/model-2.step", sha256: "abc", bytes: 100, part: null },
     ]);
     await open("fail", DIFFERS, {
       data: { formats: { step: "pass", threemf: "fail" } },
@@ -81,11 +81,12 @@ describe("the export window", () => {
     });
     expect(screen.getByTestId("export-step-status").textContent).toContain(S.proof.viewing.failed);
     expect(screen.getByTestId("export-differs").textContent).toBe(DIFFERS);
+    expect(screen.getByText(S.project.exportNames)).toBeTruthy();
     const checked = () => screen.getAllByRole("checkbox").map((box) => box.getAttribute("aria-checked"));
     expect(checked()).toEqual(["true", "false", "false"]);
     await act(async () => { fireEvent.click(screen.getByTestId("export-go")); });
     expect(export_run).toHaveBeenCalledWith(PROJECT, NUMBER, ["step"], null, "/exports");
-    expect(screen.getByTestId("exported-files").textContent).toBe("cable-box.step");
+    expect(screen.getByTestId("exported-files").textContent).toBe("model-2.step");
     fireEvent.click(screen.getByRole("checkbox", { name: /3MF/ }));
     await act(async () => { fireEvent.click(screen.getByTestId("export-go")); });
     expect(export_run).toHaveBeenLastCalledWith(PROJECT, NUMBER, ["step", "3mf"], null, "/exports");

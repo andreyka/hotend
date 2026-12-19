@@ -6,11 +6,62 @@ use super::{
     MAX_GEOMETRY_BYTES, MAX_INDEX_BYTES, Modeler, ModelingError, Printability, TEST_PIECES_BREP,
     TEST_PIECES_INDEX, VERDICT_FILE, expect_path, sha256_hex, summary_text, turn, verdict_text,
 };
-use crate::engine::Artifacts;
+use crate::engine::{Artifacts, CheckResult, CheckSeverity, CheckStatus};
 use crate::store::{NewAudit, NewVersion, VersionStatus};
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
 use std::path::Path;
+
+/// An advisory for ordinary edits. An identical native solid can mean a
+/// disconnected slider, rounding or a parameter used only for a fit check.
+pub(super) struct DimensionChange {
+    prior: std::path::PathBuf,
+    name: String,
+    before: f64,
+    after: f64,
+}
+
+impl DimensionChange {
+    fn of(modeler: &Modeler, project: &str, parent: u32, result: &EngineResult) -> Option<Self> {
+        let previous = modeler.store.version(project, parent).ok()?;
+        let mut changed = result.params.iter().filter_map(|(name, &value)| {
+            let old = *previous.params.get(name)?;
+            (value != old).then_some((name, old, value))
+        });
+        let (name, before, after) = changed.next()?;
+        if changed.next().is_some() || result.param_specs.get(name)?.unit != "mm" {
+            return None;
+        }
+        Some(Self {
+            prior: modeler.data.version_dir(project, parent).ok()?,
+            name: name.clone(),
+            before,
+            after,
+        })
+    }
+
+    fn same_file(&self, path: &str, max: u64, digest: &str) -> bool {
+        crate::import::resolve_inside(&self.prior, path, max)
+            .ok()
+            .and_then(|p| crate::import::sha256_file(&p).ok())
+            .is_some_and(|old| old == digest)
+    }
+
+    fn warning(self) -> CheckResult {
+        CheckResult {
+            id: "parameter_effect".into(),
+            status: CheckStatus::Warn,
+            severity: CheckSeverity::Warning,
+            message: format!(
+                "Changing {} from {} to {} mm left the saved geometry unchanged. Check whether this size is rounded or only used for a check.",
+                self.name, self.before, self.after
+            ),
+            part: None,
+            data: json!({"parameter": self.name, "before_mm": self.before, "after_mm": self.after,
+                "geometry_unchanged": true}),
+        }
+    }
+}
 
 pub(super) struct Publication<'a> {
     pub scope: &'a JobScope,
@@ -54,6 +105,9 @@ impl Modeler {
         if let Some(changes) = corrections.filter(|c| !c.is_empty()) {
             design_record["maker_corrections"] = json!(changes);
         }
+        let change = parent
+            .filter(|_| origin == "set_parameter")
+            .and_then(|n| DimensionChange::of(self, project_id, n, &job.result));
         let kept_verdict = printability.clone();
         let staged = stage_checked(scope, &versions, move |dir| {
             stage_version(
@@ -64,6 +118,7 @@ impl Modeler {
                 Some(&kept_verdict),
                 &requested_views,
                 &design_record,
+                change,
             )
         })
         .await;
@@ -174,6 +229,7 @@ pub(super) async fn stage_checked<T: Send + 'static>(
 /// The reported views must equal the requested views (`requested_views`, the build's
 /// `outputs.views`): a sandboxed job never puts a file nobody asked for into a version.
 /// No view is copied: a version keeps none, and pictures are rendered on request.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn stage_version(
     job: &FinishedJob,
     staging: &Path,
@@ -182,6 +238,7 @@ pub(super) fn stage_version(
     printability: Option<&Printability>,
     requested_views: &[String],
     design_record: &Value,
+    mut change: Option<DimensionChange>,
 ) -> Result<EngineResult, ModelingError> {
     let reported_views: BTreeSet<&str> = job
         .result
@@ -232,7 +289,12 @@ pub(super) fn stage_version(
         ),
     ] {
         if expect_path(slot.as_ref(), path, required)? {
-            job.copy_artifact(path, &staging.join(path), max)?;
+            let (_, digest) = job.copy_artifact(path, &staging.join(path), max)?;
+            // Use the digest of the bytes we actually keep. Both the body and
+            // the part index must agree. Unreadable inputs prove nothing.
+            if matches!(path, "model.brep" | "model.parts.json") {
+                change = change.filter(|c| c.same_file(path, max, &digest));
+            }
         }
     }
     // Both test piece files or neither.
@@ -251,6 +313,9 @@ pub(super) fn stage_version(
 
     let mut result = job.result.clone();
     result.artifacts = stored;
+    if let Some(change) = change {
+        result.checks.push(change.warning());
+    }
     let write = |name: &str, bytes: Vec<u8>| {
         let path = staging.join(name);
         std::fs::write(&path, bytes).map_err(io(&path))

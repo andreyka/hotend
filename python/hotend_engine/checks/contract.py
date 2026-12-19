@@ -547,7 +547,9 @@ def _wall_min(env: CheckEnv, requirement) -> tuple[bool | None, str, dict]:
     text = result.message[0].lower() + result.message[1:].rstrip(".")
     if result.status == SKIPPED:
         return None, text.removeprefix("skipped: "), data
-    return result.status != FAIL, text, data
+    # A tiny thin patch only warns for printability. It still violates a minimum
+    # thickness requirement. The contract handles guessed targets separately.
+    return result.status == PASS, text, data
 
 
 def _matching_fits(env: CheckEnv, requirement):

@@ -121,7 +121,7 @@ def trial(task):
                     [root / "offline-core", "--ignored", "--exact",
                      "review_pilot::conversation", "--nocapture"],
                     cwd=source / "crates/hotend-core", env=env,
-                    stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT, timeout=270, check=False,
+                    stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT, check=False,
                 )
         finally:
             server.shutdown()

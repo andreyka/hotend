@@ -34,6 +34,7 @@ mod export;
 pub(crate) mod features;
 pub(crate) mod fit_evidence;
 mod inspection;
+mod legacy_wall;
 mod plan;
 pub(crate) mod planner;
 mod plates;
@@ -81,8 +82,8 @@ const MAX_PNG_BYTES: u64 = 16 * 1024 * 1024;
 const MAX_CALIBRATION_BYTES: u64 = 1024 * 1024;
 /// Wall-clock limit of a `sweep` job, and the time after which it starts no further setting
 /// (those left are reported as not run).
-pub(crate) const SWEEP_WALL_SECONDS: u64 = 240;
-const SWEEP_BUDGET_SECONDS: f64 = 180.0;
+pub(crate) const SWEEP_WALL_SECONDS: u64 = 30 * 60;
+const SWEEP_BUDGET_SECONDS: f64 = 600.0;
 /// How long a verdict's reading of the installed slicer profiles may take before it counts
 /// as failed (the reader's own sandbox limit is shorter).
 const SETTINGS_READ_SECONDS: u64 = 120;
@@ -194,7 +195,7 @@ impl BuiltFor {
     /// The warning of a print of the version in `dir` sliced for `printer_id` and
     /// `material_id` of `material_family` with a nozzle `nozzle_mm` wide, with the
     /// printer's calibration table at `calibration` as it is now, when the version was built
-    /// for something else. `None` when they agree or the version does not say. The same
+    /// for something else or the build context is missing. The same
     /// sentence as the preparation's; a warning, never a block.
     pub(crate) fn print_warning(
         dir: &Path,
@@ -205,26 +206,55 @@ impl BuiltFor {
         nozzle_mm: Option<f64>,
         calibration: &Path,
     ) -> Option<String> {
-        let built = Self::read(dir)?;
+        let Some(built) = Self::read(dir) else {
+            return Some(format!(
+                "Version {number} has no readable build settings. Rebuild it before relying on its fits or material checks."
+            ));
+        };
         let table = std::fs::symlink_metadata(calibration)
             .ok()
             .filter(|metadata| metadata.is_file() && metadata.len() <= MAX_CALIBRATION_BYTES)
             .and_then(|_| std::fs::read(calibration).ok())
             .map(|bytes| sha256_hex(&bytes));
+        let differs = built.differences(
+            printer_id,
+            material_id,
+            material_family,
+            nozzle_mm,
+            table.as_deref(),
+        );
+        (!differs.is_empty()).then(|| {
+            format!(
+                "Version {number} was built and checked for {}. Its fits and checks do not \
+                 hold for what the settings say now: build it again before you print it.",
+                differs.join(" and ")
+            )
+        })
+    }
+
+    /// One comparison for preparation, print review and reusing print outcomes.
+    fn differences(
+        &self,
+        printer_id: &str,
+        material_id: &str,
+        material_family: Option<&str>,
+        nozzle_mm: Option<f64>,
+        calibration: Option<&str>,
+    ) -> Vec<String> {
         let mut differs = Vec::new();
-        if built.printer_id != printer_id {
+        if self.printer_id != printer_id {
             differs.push(format!(
                 "the printer `{}` (now `{printer_id}`)",
-                built.printer_id
+                self.printer_id
             ));
         }
-        if built.material_id != material_id {
+        if self.material_id != material_id {
             differs.push(format!(
                 "the material `{}` (now `{material_id}`)",
-                built.material_id
+                self.material_id
             ));
         } else if let (Some(family), Some(material_family)) = (
-            built.material_family.as_deref(),
+            self.material_family.as_deref(),
             material_family.filter(|family| !family.is_empty()),
         ) && family != material_family
         {
@@ -232,7 +262,7 @@ impl BuiltFor {
                 "the material `{material_id}` as {family} (now {material_family})"
             ));
         }
-        let built_mm = built
+        let built_mm = self
             .nozzle_mm
             .unwrap_or(crate::profiles::DEFAULT_NOZZLE_DIAMETER);
         if let Some(now_mm) = nozzle_mm
@@ -244,16 +274,10 @@ impl BuiltFor {
                 crate::brief::num(now_mm)
             ));
         }
-        if differs.is_empty() && built.calibration_sha256 != table {
+        if differs.is_empty() && self.calibration_sha256.as_deref() != calibration {
             differs.push("an earlier calibration of this printer".to_owned());
         }
-        (!differs.is_empty()).then(|| {
-            format!(
-                "Version {number} was built and checked for {}. Its fits and checks do not \
-                 hold for what the settings say now: build it again before you print it.",
-                differs.join(" and ")
-            )
-        })
+        differs
     }
 
     /// What the version in `dir` was built for, if it says.
@@ -586,7 +610,7 @@ impl Modeler {
         project_id: &str,
         number: u32,
     ) -> Result<VersionDetail, ModelingError> {
-        let version = self.store.version(project_id, number)?;
+        let mut version = self.store.version(project_id, number)?;
         let dir = self.data.version_dir(project_id, number)?;
         let path = dir.join("result.json");
         let io = |source| ModelingError::Io {
@@ -598,6 +622,7 @@ impl Modeler {
         // (crate::stored); the engine's result in a job is read strictly (crate::jobs).
         let mut result: EngineResult = crate::stored::from_slice("a version's result.json", &bytes)
             .map_err(|e| io(std::io::Error::other(e)))?;
+        legacy_wall::correct(&mut version, &mut result);
         crate::purpose::resolve_from_store(&mut result, &self.store, project_id);
         let printability = read_verdict(&dir);
         let (open, proven) = self.guesses_of(project_id, number, &result);
@@ -683,16 +708,25 @@ impl Modeler {
     ) -> Option<crate::outcomes::ProofContext> {
         let built = BuiltFor::read(&self.data.version_dir(project_id, number).ok()?)?;
         let settings = self.settings().ok()?;
-        // Proven only for the printer and material the settings name now, and only when the
-        // version was built for them.
-        let basis = PlanBasis::new(&settings, Value::Null, 0);
-        if basis.printer_id != built.printer_id || basis.material_id != built.material_id {
+        // Reusing print evidence needs the same nozzle, family and calibration too.
+        let now = BuiltFor::of(&settings, &self.calibration_file(&settings.printer_id));
+        let nozzle_mm = now.nozzle_mm?;
+        if !built
+            .differences(
+                &now.printer_id,
+                &now.material_id,
+                now.material_family.as_deref(),
+                now.nozzle_mm,
+                now.calibration_sha256.as_deref(),
+            )
+            .is_empty()
+        {
             return None;
         }
         Some(crate::outcomes::ProofContext {
             printer_id: built.printer_id,
             material_id: built.material_id,
-            nozzle_mm: basis.nozzle_diameter_mm,
+            nozzle_mm,
             calibration_sha256: built.calibration_sha256,
         })
     }
@@ -922,6 +956,14 @@ impl Modeler {
         // The worker parses the next script before applying compatible slider values.
         // The current chat's parent is chosen under the same lock as the build.
         let saved_parameters = self.saved_parameters(project_id, parent.filter(|_| require_use))?;
+        let interface_intent = match edit.and_then(|e| e.design.interface_intent) {
+            Some(intent) => Some(intent.to_owned()),
+            None if matches!(origin, "rebuild" | "set_parameter") => self.saved_interface_intent(
+                project_id,
+                parent.ok_or(ModelingError::NoCurrentVersion)?,
+            )?,
+            None => None,
+        };
         let request = EngineRequest::Build(BuildRequest {
             model_path: "model.py".to_owned(),
             params,
@@ -932,9 +974,7 @@ impl Modeler {
             checks: CheckOptions {
                 require_use,
                 min_wall: crate::profiles::wall_limit(&settings),
-                interface_intent: edit
-                    .and_then(|e| e.design.interface_intent)
-                    .map(str::to_owned),
+                interface_intent,
                 ..CheckOptions::product()
             },
             orient: Some(BuildOrient {
@@ -1195,6 +1235,34 @@ impl Modeler {
         })
     }
 
+    /// Re-run the saved script and exact parameter values under today's settings.
+    /// The base is checked again under the project lock, before running the worker.
+    pub(crate) async fn rebuild(
+        &self,
+        scope: &JobScope,
+        project_id: &str,
+        chat_id: &str,
+        version: u32,
+    ) -> Result<BuildReport, ModelingError> {
+        let current = self.current_version(project_id, chat_id)?;
+        let base = features::Base::slider(version);
+        base.verify(Some(current.number))?;
+        let code = self.read_code(&current)?;
+        self.build_version_as(
+            scope,
+            project_id,
+            chat_id,
+            &code,
+            current.params,
+            "rebuild",
+            "Rechecked with current print settings",
+            false,
+            None,
+            Some(base),
+        )
+        .await
+    }
+
     /// Rebuilds the current version of chat `chat_id` with one parameter changed, as the
     /// chat's new version.
     pub async fn set_parameter(
@@ -1308,8 +1376,8 @@ impl Modeler {
     }
 
     /// Exports a version (the active chat's current one when `version` is `None`) into
-    /// `destination`, an existing folder the user chose. Imported projects number
-    /// collisions to preserve the original. Other projects replace the old export.
+    /// `destination`, an existing folder the user chose. A name already taken
+    /// gets a numbered sibling. The returned paths identify the new files.
     pub async fn export(
         &self,
         scope: &JobScope,
@@ -1339,13 +1407,6 @@ impl Modeler {
             )));
         }
         let number = self.version_or_active(project_id, version)?;
-        // We deliberately do not store the selected file's path. Even if the
-        // user later moves or renames it, an export must never overwrite it.
-        let existing = if self.store.step_seed_hash(project_id)?.is_some() {
-            export::Existing::Keep
-        } else {
-            export::Existing::Replace
-        };
         let request = EngineRequest::Export(ExportRequest {
             formats: formats.clone(),
             parts: parts.clone(),
@@ -1355,7 +1416,7 @@ impl Modeler {
         let job = self.jobs.run(scope, &request, files).await?;
         let destination = destination.to_path_buf();
         tokio::task::spawn_blocking(move || {
-            export_files(&job, &destination, &formats, parts.as_deref(), existing)
+            export_files(&job, &destination, &formats, parts.as_deref())
         })
         .await
         .map_err(|e| ModelingError::Invalid(format!("the export was interrupted: {e}")))?
@@ -1430,7 +1491,6 @@ fn export_files(
     destination: &Path,
     formats: &[ExportFormat],
     selected: Option<&[String]>,
-    existing: export::Existing,
 ) -> Result<Vec<ExportedFile>, JobError> {
     let artifacts = &job.result.artifacts;
     export::validate(&job.result, formats, selected)?;
@@ -1462,14 +1522,8 @@ fn export_files(
         ));
     }
     // The worker is gone. Check every copied file against its readback before
-    // replacing anything in the folder, even when exporting several formats.
-    let staging = tempfile::Builder::new()
-        .prefix(".hotend-export-")
-        .tempdir_in(destination)
-        .map_err(|source| JobError::Io {
-            path: destination.to_owned(),
-            source,
-        })?;
+    // publishing any of the requested formats into the chosen folder.
+    let staging = export::staging(destination)?;
     let mut written = Vec::new();
     for (index, (format, part, source, name)) in wanted.into_iter().enumerate() {
         let staged = staging.path().join(index.to_string());
@@ -1483,7 +1537,7 @@ fn export_files(
             sha256,
         });
     }
-    export::install(staging, &mut written, existing)?;
+    export::install(staging, &mut written)?;
     Ok(written)
 }
 
@@ -1620,7 +1674,7 @@ mod built_for_tests {
         );
         assert_eq!(warning(Some(0.4)), None);
         assert_eq!(warning(None), None);
-        // A version with no record at all stays silent.
+        // Without build metadata the review cannot certify this configuration.
         let bare = tempfile::tempdir().unwrap();
         assert_eq!(
             BuiltFor::print_warning(
@@ -1631,8 +1685,11 @@ mod built_for_tests {
                 Some("PLA"),
                 Some(0.6),
                 &calibration,
-            ),
-            None
+            )
+            .as_deref(),
+            Some(
+                "Version 2 has no readable build settings. Rebuild it before relying on its fits or material checks."
+            )
         );
     }
 

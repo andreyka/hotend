@@ -37,8 +37,9 @@ import { handoffFolderOf, windowsForm, withHandoffFolder } from "@/hotend/handof
 
 import { useCore, useHost, useHostStore, usePending } from "./core-context";
 import { PrinterLanSection, ResearchSection } from "./pending-sections";
-import { AiSection, EffortRow, firstModel, healthCounts, HealthRows, MaterialSelect, PlateSelect, Row, SpoolSelect } from "./sections";
+import { AiSection, EffortRow, firstModel, healthCounts, HealthRows, MaterialSelect, NozzleSelect, PlateSelect, PrinterIntro, Row, SpoolSelect } from "./sections";
 import { pictureConsents } from "./store";
+import { printTarget } from "./print-target";
 import { H } from "./strings";
 import { useTheme, type ThemeChoice } from "./theme";
 
@@ -568,6 +569,7 @@ function HandOffFolder() {
 }
 
 export function Printer() {
+  const target = printTarget(useHost((state) => state.settings?.printer_id));
   const printer = useHotend((state) => state.printers?.[0] ?? null);
   const lan = useHotend((state) => state.printerLan);
   const real = lan?.linked ? liveState(lan) : null;
@@ -575,6 +577,19 @@ export function Printer() {
   useEffect(() => {
     void loadPrinters();
   }, [loadPrinters]);
+  if (target.sliceOnly) {
+    return (
+      <div data-testid="settings-printer">
+        <Title>{H.sections.printer}</Title>
+        <div className={cn(CARD, "space-y-2")}>
+          <PrinterIntro />
+        </div>
+        <Sub>{H.printer.material}</Sub>
+        <MaterialSelect />
+        <p className="t-caption pt-1.5 text-app-text-2">{H.printer.materialNote}</p>
+      </div>
+    );
+  }
   return (
     <div data-testid="settings-printer">
       <Title>{H.sections.printer}</Title>
@@ -615,6 +630,9 @@ export function Printer() {
       </div>
 
       <Plate />
+
+      <Sub>{H.printer.nozzle}</Sub>
+      <NozzleSelect />
 
       <Sub>{H.printer.spool}</Sub>
       <SpoolSelect report={lan?.linked && lan.latest?.connected ? lan.latest : null} />
@@ -688,6 +706,8 @@ export function Printer() {
 
 function Slicer() {
   const client = useCore();
+  const current = useHost((state) => state.settings?.printer_id);
+  const [switching, setSwitching] = useState<{ slicer: SlicerInstallation; path: string | null; target: string } | null>(null);
   const refresh = useHost((state) => state.refresh);
   const [slicers, setSlicers] = useState<SlicerInstallation[] | null>(null);
   const [error, setError] = useState<ApiError | null>(null);
@@ -703,12 +723,32 @@ function Slicer() {
     void read();
   }, [read]);
 
-  const choose = async (slicer: SlicerInstallation) => {
+  // A slicer choice also changes the printer if the current one is incompatible.
+  // A file picker alone must never consent to that change.
+  const choose = async (slicer: SlicerInstallation, action: "file" | "switch" | "confirm") => {
     setError(null);
+    setBusy(slicer.kind);
     try {
-      const path = await client.file_pick(H.slicer.chooseTitle(slicer.name));
-      if (path === null) return;
-      setBusy(slicer.kind);
+      const target = slicer.printers[0];
+      if (!current || !target) return;
+      let path: string | null = null;
+      if (action === "confirm") {
+        if (switching?.slicer !== slicer) return;
+        path = switching.path;
+      } else {
+        if (action === "file") {
+          path = await client.file_pick(H.slicer.chooseTitle(slicer.name));
+          if (path === null) return;
+        }
+        // Another window or the CLI may have changed the profile since Settings opened.
+        const stored = await client.settings_get();
+        if (!slicer.printers.includes(stored.printer_id)) {
+          if (current !== stored.printer_id) await refresh();
+          setSwitching({ slicer, path, target });
+          return;
+        }
+      }
+      setSwitching(null);
       await client.slicer_choose(slicer.kind, path);
       await Promise.all([refresh(), read()]);
     } catch (thrown) {
@@ -724,22 +764,42 @@ function Slicer() {
     <div data-testid="settings-slicer">
       <Title>{H.sections.slicer}</Title>
       <p className="t-ui max-w-[68ch] pb-4 text-app-text-2">{H.slicer.intro}</p>
+      {current ? <p className="t-ui-strong pb-3">{H.slicer.current(printTarget(current).name)}</p> : null}
       {none ? <p className="t-ui pb-3">{H.slicer.none}</p> : null}
       <ul className="space-y-3">
         {slicers?.map((slicer) => (
-          <li key={slicer.kind} className={cn(CARD, "space-y-1")} data-testid={`slicer-${slicer.kind}`}>
+          <li key={`${slicer.kind}:${slicer.path}`} className={cn(CARD, "space-y-1")} data-testid={`slicer-${slicer.kind}`}>
             <div className="flex flex-wrap items-center justify-between gap-2">
               <p className="t-ui-strong flex min-w-0 flex-wrap items-center gap-2">
                 {slicer.stand_in ? H.slicer.standInFor(slicer.kind) : slicer.name}
                 {slicer.stand_in ? <SimTag>{H.slicer.standIn}</SimTag> : null}
               </p>
-              <Button variant="outline" size="sm" disabled={busy !== null} onClick={() => void choose(slicer)}>
-                {busy === slicer.kind ? <Spinner /> : null}
-                {H.slicer.choose}
-              </Button>
+              <div className="flex flex-wrap items-center gap-2">
+                {current && slicer.usable && slicer.printers[0] && !slicer.printers.includes(current) ? (
+                  <Button variant="outline" size="sm" disabled={!!busy || !!switching} onClick={() => void choose(slicer, "switch")}>
+                    {H.slicer.switch(printTarget(slicer.printers[0]).short)}
+                  </Button>
+                ) : null}
+                <Button variant="outline" size="sm" disabled={!current || !slicer.printers.length || !!busy || !!switching} onClick={() => void choose(slicer, "file")}>
+                  {busy === slicer.kind ? <Spinner /> : null}
+                  {H.slicer.choose}
+                </Button>
+              </div>
             </div>
+            <p className="t-caption text-app-text-2">{H.slicer.printers(slicer.printers.map((id) => printTarget(id).name).join(", "))}</p>
+            {slicer.printers.some((id) => printTarget(id).sliceOnly) ? <p className="t-ui text-app-text-2">{H.printer.sliceNote}</p> : null}
+            {switching?.slicer === slicer ? (
+              <div className="space-y-2 rounded-control border border-app-line p-3" role="group" aria-label={H.slicer.switch(printTarget(switching.target).name)}>
+                <p className="t-ui">{H.slicer.confirmSwitch(printTarget(current).name, printTarget(switching.target).name)}</p>
+                {switching.path ? <PathText path={switching.path} /> : null}
+                <div className="flex gap-2">
+                  <Button size="sm" disabled={!!busy} onClick={() => void choose(slicer, "confirm")}>{H.slicer.switch(printTarget(switching.target).name)}</Button>
+                  <Button size="sm" variant="outline" onClick={() => setSwitching(null)}>{H.slicer.cancel}</Button>
+                </div>
+              </div>
+            ) : null}
             <p className="t-ui flex items-center gap-2">
-              <StatusIcon kind={slicer.verdict === "ok" ? "ok" : slicer.verdict === "warn" ? "note" : slicer.path === null ? "skipped" : "problem"} />
+              <StatusIcon kind={slicer.path === null ? "skipped" : !slicer.usable ? "problem" : slicer.stand_in || slicer.verdict === "warn" ? "note" : "ok"} />
               {slicer.path === null
                 ? H.slicer.notFound
                 : slicer.stand_in
@@ -899,13 +959,12 @@ function CalibrationSection() {
     try {
       const active = withFits.find((project) => project.id === chosen)?.active_chat ?? chosen;
       const detail = await client.project_get(chosen, active);
-      const current = detail.versions.find((version) => version.number === detail.project.current_version);
-      const [name, value] = Object.entries(current?.params ?? {})[0] ?? [];
-      if (name === undefined || value === undefined) {
+      const current = detail.chat.current_version;
+      if (current === null) {
         setRebuilt("refused");
         return;
       }
-      const report = await client.parameter_set(chosen, detail.chat.id, name, value);
+      const report = await client.version_rebuild(chosen, detail.chat.id, current);
       setRebuilt(report.version ? { version: report.version.number } : "refused");
       void loadProjects();
     } catch {

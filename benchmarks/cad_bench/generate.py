@@ -109,7 +109,7 @@ def run(task, args):
         "--max-turns",
         "24",
         *review_args,
-        timeout=evals.CHAT_TIMEOUT + (evals.REVIEW_TIMEOUT if review_args else 0),
+        timeout=None,  # Hotend enforces the run, review and worker deadlines.
     )
     (folder / "private.stderr").write_text(result.stderr)
     row = dict(

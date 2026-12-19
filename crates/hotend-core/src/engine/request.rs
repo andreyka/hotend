@@ -339,7 +339,7 @@ pub struct EngineLimits {
 impl Default for EngineLimits {
     fn default() -> Self {
         Self {
-            wall_seconds: 120,
+            wall_seconds: crate::resources::geometry_seconds(),
             max_triangles: 2_000_000,
         }
     }
@@ -710,7 +710,7 @@ mod tests {
                             "stl": false, "threemf": false, "view_size": [768, 768]},
                 "checks": {"enabled": true, "min_wall": 0.8, "verify_determinism": false,
                            "sample_ranges": false},
-                "limits": {"wall_seconds": 120, "max_triangles": 2000000}
+                "limits": {"wall_seconds": request.wall_seconds(), "max_triangles": 2000000}
             })
         );
     }

@@ -9,7 +9,9 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Popover, PopoverClose, PopoverContent, PopoverTitle, PopoverTrigger } from "@/components/ui/popover";
 import { Progress } from "@/components/ui/progress";
 import { Spinner } from "@/components/ui/spinner";
-import { useCore } from "@/host/core-context";
+import { useCore, useHost } from "@/host/core-context";
+import { printTarget } from "@/host/print-target";
+import { H } from "@/host/strings";
 import { toApiError, type ApiError, type ExportedFile, type ExportFormat, type Project } from "@/lib/core";
 import { cn } from "@/lib/utils";
 
@@ -190,6 +192,7 @@ function ExportOptions({ project, version, trigger, align = "start", stepOnly, f
           </p>
         ) : null}
         {justStep ? <p className="t-caption text-app-text-2">{S.project.stepRecheck}</p> : null}
+        <p className="t-caption text-app-text-2">{S.project.exportNames}</p>
         <Button variant="outline" size="sm" disabled={busy || reading || formats.length === 0} onClick={() => void run()} data-testid="export-go">
           {busy || reading ? <Spinner /> : <FileDown strokeWidth={1.5} />}
           {busy ? S.project.exporting : justStep ? S.project.exportStepGo : S.project.exportGo}
@@ -272,8 +275,17 @@ export function PrinterChip() {
   const projects = useHotend((state) => state.projects);
   const open = useHotend((state) => state.project?.project ?? null);
   const lan = useHotend((state) => state.printerLan);
-  if (!printer) return null;
+  const target = printTarget(useHost((state) => state.settings?.printer_id));
   const job = Object.values(live)[0] ?? null;
+  if (target.sliceOnly && !job) {
+    return (
+      <Button variant="ghost" size="sm" onClick={() => void navigate("/settings/slicer")} title={H.printer.sliceNote}>
+        <Printer className="size-[18px] text-app-text-2" strokeWidth={1.5} aria-hidden />
+        {target.short} · {H.printer.sliceOnly}
+      </Button>
+    );
+  }
+  if (!printer) return null;
   // A linked printer is shown as itself: its own state, no Simulated tag. A simulated print
   // keeps its own words wherever it runs.
   const real = lan?.linked ? liveState(lan) : null;

@@ -21,6 +21,7 @@
     "allow-version-mesh",
     "allow-version-revert",
     "allow-model-build",
+    "allow-version-rebuild",
     "allow-parameter-set",
     "allow-export-run",
     "allow-snapshots-list",

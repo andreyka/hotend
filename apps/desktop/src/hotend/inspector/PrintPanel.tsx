@@ -29,7 +29,7 @@ import { cn } from "@/lib/utils";
 import { AmsList, Swatch } from "../Ams";
 import { ErrorCard, PathText, SectionLabel, SimTag, StatusIcon, type StatusKind } from "../bits";
 import { CameraOffer, CameraStrip } from "../camera";
-import { currentOf } from "../chats";
+import { chatLock, currentOf } from "../chats";
 import { useHotend, useVerdictInput } from "../context";
 import { duration, plainLine, sentence, weightExact } from "../format";
 import { handoffDetail, handoffOf } from "../handoff";
@@ -811,6 +811,9 @@ function DesignReviewSection({ review }: { review: PrintReview }) {
 }
 
 function ReviewPanel() {
+  const navigate = useNavigate();
+  const rebuildCurrent = useHotend((state) => state.rebuildCurrent);
+  const busy = useHotend((state) => state.rebuild !== null || state.run?.status === "running" || chatLock(state) !== null);
   const review = useHotend((state) => state.review);
   const pictureActions = usePictureActions();
   const reviewing = useHotend((state) => state.reviewing);
@@ -842,6 +845,7 @@ function ReviewPanel() {
       </section>
     );
   }
+  const outdated = review.warnings.some((w) => w.code === "built_for_other");
   const needsFolder = delivery === "export_to_folder" && folder === null;
   const locked = needsFolder ? S.print.folder.needFolder : null;
   return (
@@ -873,10 +877,28 @@ function ReviewPanel() {
           </div>
         ) : null}
         <ReviewFacts review={review} standIn={standIn} />
+        {current === review.job.version && outdated ? (
+          <Button
+            data-testid="rebuild-settings"
+            variant="outline"
+            size="sm"
+            disabled={busy || confirming || reviewing}
+            onClick={() => {
+              void rebuildCurrent().then((built) => {
+                if (built) void navigate(`/hotend/p/${review.job.project_id}/design`);
+              });
+            }}
+          >
+            {S.verdict.recheckSettings}
+          </Button>
+        ) : null}
       </section>
       <hr className="border-app-line" />
       <SendTo standIn={standIn} />
-      {/* What the part does not do is said once more where the print is started. */}
+      {/* A saved failure is useful context, even if today's material might resolve it. */}
+      {outdated && proof.unmet.length > 0 ? (
+        <p className="t-ui-strong" data-testid="previous-settings">{S.print.previousSettings}</p>
+      ) : null}
       {proof.unmet.map((line) => (
         <p key={line.key} className="t-ui flex gap-2 text-app-text" data-testid="review-unmet">
           <StatusIcon kind="problem" label={S.proof.status.problem} className="mt-px" />
@@ -924,7 +946,7 @@ function ReviewPanel() {
         <Tooltip label={locked} wrap side="top">
           <Button
             className="w-full"
-            disabled={reviewing || confirming || locked !== null}
+            disabled={busy || reviewing || confirming || locked !== null}
             onClick={() => void confirmPrint()}
             data-testid="start-print"
           >

@@ -158,7 +158,7 @@ class CheckOptions(_Strict):
 
 
 class Limits(_Open):
-    wall_seconds: float = 120
+    wall_seconds: float = 900
     max_triangles: int = Field(default=2_000_000, gt=0)
     # The most triangles one reference file may hold (all its objects together).
     max_reference_triangles: int = Field(default=2_000_000, gt=0, le=8_000_000)
@@ -549,7 +549,7 @@ class SweepRequest(_Request):
     context: Context = Context()
     min_wall: float = Field(default=0.8, gt=0)
     # No further setting is started after this many seconds of building.
-    budget_seconds: float = Field(default=150.0, gt=0, le=600)
+    budget_seconds: float = Field(default=600.0, gt=0, le=600)
     limits: Limits = Limits()
 
     @model_validator(mode="after")

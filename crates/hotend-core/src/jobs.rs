@@ -161,6 +161,7 @@ struct RunFacts {
     peak_tree_rss_kb: Option<u64>,
     peak_process_rss_kb: Option<u64>,
     wall_seconds: u64,
+    queued: Duration,
     /// The job ran on a spare engine, which had waited this long for it.
     warm: Option<Duration>,
 }
@@ -278,6 +279,10 @@ pub struct JobScope {
 }
 
 impl JobScope {
+    fn is_cancelled(&self) -> bool {
+        self.cancel.as_ref().is_some_and(|watch| *watch.borrow())
+    }
+
     /// Resolves once the scope is cancelled; never for a scope that cannot be.
     async fn cancelled(&self) {
         if let Some(mut cancel) = self.cancel.clone()
@@ -286,6 +291,20 @@ impl JobScope {
             return;
         }
         std::future::pending().await
+    }
+}
+
+/// Admit work before copying large inputs or starting a spare's clock. A
+/// queued request can always be cancelled, even if a slot just opened.
+async fn admit<'a>(
+    slots: &'a Semaphore,
+    scope: &JobScope,
+    permits: u32,
+) -> Result<tokio::sync::SemaphorePermit<'a>, JobError> {
+    tokio::select! {
+        biased;
+        () = scope.cancelled() => Err(JobError::Cancelled),
+        result = slots.acquire_many(permits) => result.map_err(|_| JobError::Cancelled),
     }
 }
 
@@ -485,7 +504,7 @@ impl Default for JobConfig {
             memory_mb: 4096,
             grace_seconds: 10,
             max_log_bytes: 32 * 1024,
-            max_concurrent: 2,
+            max_concurrent: crate::resources::slots(),
             read_back: false,
             warm_engine: cfg!(debug_assertions)
                 && std::env::var_os(WARM_ENGINE_TEST_ENV).is_some_and(|value| value == "1"),
@@ -621,7 +640,7 @@ impl JobRunner {
     fn spare_wall_seconds() -> u64 {
         crate::engine::EngineLimits::default()
             .wall_seconds
-            .clamp(1, 3600)
+            .clamp(1, crate::resources::MAX_SECONDS)
     }
 
     /// Discards the spare engine, if any: a project closed. Nothing is recorded.
@@ -755,8 +774,13 @@ impl JobRunner {
         let builds_warm = self.config.warm_engine && matches!(request, EngineRequest::Build(_));
         let spare = (builds_warm && restart_of.is_none())
             .then(|| {
-                self.spares
-                    .take(&self.spare_key(request.wall_seconds().clamp(1, 3600)))
+                self.spares.take(
+                    &self.spare_key(
+                        request
+                            .wall_seconds()
+                            .clamp(1, crate::resources::MAX_SECONDS),
+                    ),
+                )
             })
             .flatten();
         let id = spare.as_ref().map_or_else(new_id, |spare| spare.id.clone());
@@ -788,7 +812,7 @@ impl JobRunner {
             )
             .await;
         let duration = started.elapsed();
-        if builds_warm {
+        if builds_warm && !matches!(outcome, Err(JobError::Cancelled)) && !scope.is_cancelled() {
             // One spare for the next build: after the first build, and after each that used
             // one. Started now, so its imports overlap with what follows this build.
             self.spares.replenish(
@@ -799,6 +823,8 @@ impl JobRunner {
                 self.config.spare_min_available_mb,
             );
         }
+        audit.detail()["queue_ms"] = json!(facts.queued.as_millis() as u64);
+        audit.detail()["wall_limit_s"] = json!(facts.wall_seconds);
         if let Some(waited) = facts.warm {
             audit.detail()["warm"] = json!({"waited_ms": waited.as_millis() as u64});
         }
@@ -931,26 +957,39 @@ impl JobRunner {
             let path = path.to_path_buf();
             move |source| JobError::Io { path, source }
         };
-        // A spare engine gets its go while its folder is still empty, with a slot of its
-        // own. If the go fails the spare is gone, and the job starts cold below.
-        let mut warm_slot = None;
-        let mut warm = None;
-        if let Some(spare) = spare {
-            let slot = tokio::select! {
-                slot = self.slots.acquire() => slot,
-                () = scope.cancelled() => return Err(JobError::Cancelled),
-            };
-            if let Ok(slot) = slot
-                && let Some(started) = spare.start().await
-            {
-                warm_slot = Some(slot);
-                warm = Some(started);
-            }
-        }
-        if warm.is_none() {
+        let wall_seconds = request
+            .wall_seconds()
+            .clamp(1, crate::resources::MAX_SECONDS);
+        facts.wall_seconds = wall_seconds;
+        // Recheck capacity for long-lived windows. Taking both permits as a
+        // unit avoids deadlock and lets a queued large job keep its FIFO place.
+        let permits = if self.config.max_concurrent == 2 && crate::resources::slots() == 1 {
+            2
+        } else {
+            1
+        };
+        let queued = Instant::now();
+        let slot = admit(&self.slots, scope, permits).await;
+        facts.queued = queued.elapsed();
+        let _slot = slot?;
+        // A spare may have expired while queued. Fall back to a cold worker
+        // without giving up the slot or charging another wait.
+        let warm = match spare {
+            Some(spare) => spare.start().await,
+            None => None,
+        };
+        if let Some(started) = warm {
+            // Own the launcher before any cancellation or input error can
+            // return. The spare no longer owns it after the handshake.
+            facts.warm = Some(started.waited);
+            guard.attach(started.child);
+        } else {
             std::fs::create_dir(dir).map_err(io(dir))?;
         }
         for &(name, ref file) in files {
+            if scope.is_cancelled() {
+                return Err(JobError::Cancelled);
+            }
             let plain = Path::new(name).file_name().is_some_and(|f| f == name);
             if !plain || name == RESTART_FILE {
                 return Err(JobError::Io {
@@ -990,25 +1029,13 @@ impl JobRunner {
         let request_path = dir.join("request.json");
         std::fs::write(&request_path, request_json.to_string()).map_err(io(&request_path))?;
 
-        let _slot = match warm_slot {
-            Some(slot) => slot,
-            None => {
-                let slot = tokio::select! {
-                    slot = self.slots.acquire() => slot,
-                    () = scope.cancelled() => return Err(JobError::Cancelled),
-                };
-                slot.map_err(|_| JobError::Io {
-                    path: dir.to_path_buf(),
-                    source: std::io::Error::other("the job runner is shut down"),
-                })?
-            }
-        };
-        let wall_seconds = request.wall_seconds().clamp(1, 3600);
-        facts.wall_seconds = wall_seconds;
-        let child = if let Some(started) = warm {
+        // Cancellation may have arrived during a large copy. Do not let
+        // the worker start running the model after the user pressed Stop.
+        if scope.is_cancelled() {
+            return Err(JobError::Cancelled);
+        }
+        let child = if let Some(child) = guard.child() {
             // The spare's folder now holds the job; its worker starts on this line.
-            facts.warm = Some(started.waited);
-            let child = guard.attach(started.child);
             if let Err(error) = crate::spare::write_go_line(child).await {
                 // The worker went away between the go and its line. Reported as a crash, so
                 // the existing restart runs the job once more, and a restart never takes a
@@ -1052,8 +1079,9 @@ impl JobRunner {
 
         let limit = Duration::from_secs(wall_seconds + self.config.grace_seconds);
         let waited = tokio::select! {
-            waited = tokio::time::timeout(limit, child.wait()) => Some(waited),
+            biased;
             () = scope.cancelled() => None,
+            waited = tokio::time::timeout(limit, child.wait()) => Some(waited),
         };
         (facts.peak_tree_rss_kb, facts.peak_process_rss_kb) = memory.finish();
         if let Some(Ok(Ok(status))) = &waited {
@@ -1483,6 +1511,36 @@ mod tests {
     #![allow(clippy::unwrap_used, clippy::expect_used)]
     use super::*;
 
+    #[tokio::test]
+    async fn queued_work_is_cancellable_and_releases_every_permit() {
+        let slots = Semaphore::new(2);
+        let first = slots.acquire().await.unwrap();
+        let (cancel, receiver) = watch::channel(false);
+        let scope = JobScope {
+            cancel: Some(receiver),
+            ..JobScope::default()
+        };
+        let waiting = admit(&slots, &scope, 2);
+        tokio::pin!(waiting);
+        tokio::select! {
+            biased;
+            _ = &mut waiting => panic!("started while another job still ran"),
+            () = tokio::task::yield_now() => (),
+        }
+        cancel.send(true).unwrap();
+        assert!(matches!(waiting.await, Err(JobError::Cancelled)));
+        drop(first);
+        assert_eq!(slots.available_permits(), 2);
+        assert!(matches!(
+            admit(&slots, &scope, 1).await,
+            Err(JobError::Cancelled)
+        ));
+        let next = admit(&slots, &JobScope::default(), 2).await.unwrap();
+        assert_eq!(slots.available_permits(), 0);
+        drop(next);
+        assert_eq!(slots.available_permits(), 2);
+    }
+
     #[test]
     fn only_off_turns_the_spare_engine_of_a_long_lived_core_off() {
         use std::ffi::OsStr;
@@ -1507,8 +1565,8 @@ mod tests {
         let dir = Path::new("/job");
         let build = crate::engine::EngineLimits::default().wall_seconds;
         let sweep = crate::modeling::SWEEP_WALL_SECONDS;
-        assert_eq!((build, sweep), (120, 240));
-        for (wall, cpu) in [(build, 480), (sweep, 960)] {
+        assert_eq!(sweep, 1800);
+        for (wall, cpu) in [(build, build * 4), (sweep, 7200), (4, 16), (21_600, 86_400)] {
             let policy = engine_policy(dir, wall, 4096, &[]);
             assert_eq!(policy.limits.wall_seconds, wall);
             assert_eq!(policy.limits.cpus, 4);
@@ -1535,7 +1593,7 @@ mod tests {
         };
         let spare = engine_policy(dir, key.wall_seconds, key.memory_mb, &key.read_only);
         assert_eq!(spare, engine_policy(dir, build, 4096, &[]));
-        assert_eq!(spare.limits.cpu_seconds, 480);
+        assert_eq!(spare.limits.cpu_seconds, build * 4);
         assert_eq!(engine_cpu_seconds(240, 0), 480);
         assert_eq!(engine_cpu_seconds(u64::MAX, 4), u64::MAX);
     }

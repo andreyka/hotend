@@ -150,6 +150,21 @@ describe("the print verdict in the Proof", () => {
     expect(screen.getByTestId("verdict-slice_other_settings").textContent).toContain(SLICE_OTHER.text);
   });
 
+  it("rechecks the precise saved version without editing a slider and leaves it intact on refusal", async () => {
+    const version_rebuild = vi.fn().mockResolvedValue({ version: null, result: { error: { message: "Recheck failed" } } });
+    const parameter_set = vi.fn();
+    const store = await open(() => verdict([OTHER]), { version_rebuild, parameter_set });
+    await act(async () => {
+      screen.getByTestId("recheck-settings").click();
+      await settled();
+    });
+    expect(version_rebuild).toHaveBeenCalledExactlyOnceWith(PROJECT, PROJECT, 2);
+    expect(parameter_set).not.toHaveBeenCalled();
+    expect(store.getState().rebuild).toBeNull();
+    expect(store.getState().error?.message).toBe("Recheck failed");
+    expect(store.getState().project?.chat.current_version).toBe(2);
+  });
+
   it("shows nothing for a version without rows", async () => {
     await open(() => null);
     expect(screen.queryByTestId("proof-verdict")).toBeNull();

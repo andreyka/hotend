@@ -30,7 +30,7 @@ def build(source, data, param=None, value=None):
     cmd = [CLI, "--data-dir", str(data), "build", str(source)]
     if param:
         cmd.extend(["--param", f"{param}={value}"])
-    proc = subprocess.run(cmd, capture_output=True, timeout=150, text=True, check=False)
+    proc = subprocess.run(cmd, capture_output=True, text=True, check=False)
     assert proc.returncode == 0, (proc.stdout, proc.stderr)
     folder, = data.glob("projects/*/versions/1")
     row = json.loads((folder / "result.json").read_text())

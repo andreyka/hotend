@@ -182,11 +182,14 @@ How the core (`hotend-core`) keeps this:
   `Preparation.warnings` ("Version N was built and checked for the material ..." or "... for
   a 0.4 mm nozzle (now 0.6 mm) ... build it again before you print it"). A `built_for.json`
   without `nozzle_mm` was written when every build told the engine 0.4 mm, so it counts as
-  built for 0.4 mm; a version with no `built_for.json` is not compared. The
-  slice and the print review carry that warning with them. `prepare` refuses copies or
+  built for 0.4 mm. Missing or unreadable build settings produce a warning.
+  The slice and print review carry that warning with them. `prepare` refuses copies or
   orientations for a part the version does not have, and a nozzle the printer does not have
   (`invalid_input`). A layout in which nothing fits is stored like any other: `plates` is
   empty, `unplaced` says why, `status` is `check_error`.
+- On a `set_parameter` build, changing one millimetre control with identical
+  saved BREP and part index bytes adds a nonblocking `parameter_effect` warning.
+  No warning is inferred from equal volume or bounding boxes alone.
 - A print preparation is stored as `versions/<n>/prepare/prepare.json`: `Preparation
   {project_id, version, printer_id, material_id, options: {copies, orientations, test_piece},
   status,
@@ -411,6 +414,16 @@ reads `<job-dir>/request.json`, writes artefacts into the job folder and writes
 malformed `result.json` as a crash. Stdout and stderr are logs only; the worker captures the model
 script's own prints into `result.json` (`stdout`, truncated to 16 kB; `stdout_truncated` says so).
 
+**Admission and time limits.** Each core queues geometry before staging input
+files or starting a worker. A stopped run can withdraw a queued job. The
+default runner admits one job on fewer than eight logical CPUs or below
+10 GiB available memory, otherwise up to two. It checks capacity again
+before admitting work on a two-slot runner. Linux includes finite cgroup v2
+memory limits in its headroom estimate for workers and spares. The job audit
+records `queue_ms` and `wall_limit_s`. Queue time counts toward the outer
+run deadline only. See [long-running jobs](MESSAGE_LIMITS.md#long-running-jobs)
+for defaults and the optional local `HOTEND_GEOMETRY_SECONDS` override.
+
 **Warm start.** In the window and in `hotend chat` (unless `HOTEND_SPARE_ENGINE=off`; never in
 a one-shot command), a spare worker is
 started before its build is known: `hotend-sandbox run ... --start-fd <fd> --idle-seconds 180 --
@@ -511,7 +524,7 @@ the op that was asked for, or whose `protocol` is not 0, is malformed. With
   "outputs": {"step": true, "brep": true, "mesh": true, "views": ["iso", "front", "top", "right"],
               "stl": false, "threemf": false},
   "checks": {"enabled": true, "min_wall": 0.8, "verify_determinism": false},
-  "limits": {"wall_seconds": 120, "max_triangles": 2000000}
+  "limits": {"wall_seconds": 900, "max_triangles": 2000000}
 }
 ```
 
@@ -805,7 +818,7 @@ by a build with `outputs.brep`) from the job folder; the core copies the two fil
   No slider can change. See [design planning](DESIGN_PLANNING.md).
 - `sweep`: `{"op": "sweep", "model_path": "model.py", "params": {...the current version's
   values}, "settings": [{"wall": 1.2}, {"wall": 1.6}], "context": {...}, "min_wall": 0.8,
-  "budget_seconds": 180}` builds the script at each setting (1 to 16, each naming 1 to 8
+  "budget_seconds": 600}` builds the script at each setting (1 to 16, each naming 1 to 8
   parameters over `params`) and stores nothing: no geometry, mesh or view is written. The
   worker parses `PARAMS` and refuses (`model_error`, `ParameterError`) a setting that names an
   unknown parameter or a value outside its declared range before any script code runs; then
@@ -1444,7 +1457,12 @@ The engine reads `CONTRACT` from the script and validates it before the script r
   `{"id":"coupling","kind":"interface","between":["shaft","knob"],"behavior":"drive","axis":"z","max_play_deg":5,"provenance":"guessed"}`.
   Set `axis` to `x`, `y` or `z` (default `z`). Rotating tests accept a point
   `origin` on that line. Without it the worker needs a unique matching pair of
-  cylindrical walls. Optional `min_engagement_mm` on a drive or free rotation
+  cylindrical walls or a supported centered rectangular or regular polygonal
+  shaft and socket. On supported polygonal pairs the worker computes angular
+  stops in both directions and checks interference on the assembled solids.
+  A blind rectangular pocket can supply seat depth, floor thickness and flush
+  offset. Unsupported sections remain unresolved.
+  Optional `min_engagement_mm` on a drive or free rotation
   requires at least that much axial overlap on a single matching pin and bore
   in the assembled pose. It must be positive. `engagement_mm` reports a span
   only for two continuous cylindrical wall patches, each wider than half a turn.
@@ -1538,7 +1556,12 @@ The engine reads `CONTRACT` from the script and validates it before the script r
   clearance. Independently check support, retention and fit. Keep assumed positions
   marked guessed. The worker cannot confirm a feature the maker did not locate.
 - `outer_max`: the bounding box is no larger than the size, axis by axis (`data.actual`).
-- `wall_min`: the `min_wall` measurement with the requirement's value.
+- `wall_min` uses the `min_wall` measurement at the requirement's threshold.
+  A detected shortfall remains unmet even where the printer check only warns
+  about a small area. A guessed target remains advisory. Skipped measurements
+  stay unresolved. When loading a legacy result, the core corrects contradictory
+  positive wall evidence in memory for version details and print eligibility.
+  The stored result and historical version list retain the original record.
 - `fit`: a card of the named kind joins the two parts, one of its pairs has the named fit class,
   and that card's pairs and joint passed `fit_pairs` (`data.cards`). For `peg_hole` only
   the radial pair determines the class. Axial relief at the bottom of a blind hole
@@ -2705,7 +2728,7 @@ Core -> agent requests
 - `agent.run` `{"run_id", "project_id", "provider": {"kind": "anthropic|openai|google|openrouter|ollama",
   "model": "...", "base_url": "..."}, "egress_token": "<64 hex>", "history": [...provider-native
   messages...], "user_message": {"text": "...", "attachments": []}, "tools": [{"name",
-  "description", "input_schema"}], "budget": {"max_turns": 24, "max_output_tokens": 32000, "wall_seconds": 1800}, "export_target"?: "...", "brief"?: "..."}`
+  "description", "input_schema"}], "budget": {"max_turns": 24, "max_output_tokens": 32000, "wall_seconds": 7200}, "export_target"?: "...", "brief"?: "..."}`
   -> result `{"history": [...], "stop_reason": "done|budget|cancelled|error", "usage": {...}}`,
   optionally with `"error": "<text for the user>"`. `history` must be a JSON array; the core
   stores it without reading it (unless `stop_reason` is `error`, which leaves the stored history
@@ -2798,7 +2821,7 @@ Rules of the channel
   `denied`, `invalid_request`, `no_credential`, `secret_store_error`, `upstream_error`,
   `setup_error`), -32001 too many requests in flight.
 - A line over 48 MB, eight protocol violations, the process exiting before it answered
-  `agent.run`, the wall-clock limit (30 minutes) or 20 refusals end the run with a typed error
+  `agent.run`, the wall-clock limit (normally two hours) or 20 refusals end the run with a typed error
   (`RunEvent` `failed`), the child is killed and the stored history is unchanged. A refusal is a
   tool call answered with `unknown_tool`, `arguments_too_large`, `invalid_arguments` or
   `rate_limited`, or a model request answered with `not_authorised`, `cap_exceeded`, `denied` or
@@ -4108,8 +4131,12 @@ as long as a connection may last, and `--job-read-only`; every other limit stays
 `--memory-mb` limits both the address space of each process and the resident memory of the whole
 tree. `--max-processes` counts tasks, so threads count; a tree that reaches it is killed (exit
 123). `--cpu-seconds` is per process, summed over its threads. The core gives an engine job
-CPU seconds equal to its wall-clock limit times its CPUs (`jobs::engine_cpu_seconds`): 120 × 4 =
-480 for a build, 240 × 4 = 960 for a sweep, the same for a spare engine, so that the kernel's
+CPU seconds equal to its wall-clock limit times its CPUs (`jobs::engine_cpu_seconds`).
+The application supplies explicit limits over the launcher defaults above.
+A 900-second build receives 3600 CPU seconds and an 1800-second build or sweep
+receives 7200. Warm and cold builds have the same allowance. The application
+also grants a full slice 3600 wall seconds and 14400 CPU seconds.
+The engine's matched allowances ensure the kernel's
 CPU-time limit never fires before the wall clock a sweep's own budget and deadline are built
 around. A job that ends at its CPU-time limit exits 123 with the line `CPU time limit of N s
 reached by one process; the process tree was killed`, judged by the kernel's accounting, never
@@ -4445,7 +4472,7 @@ snake_case strings or tagged objects as noted. The types are exported from the c
 | `projects_list` | | `Vec<Project {id, name, created_at_ms, updated_at_ms, current_version, active_chat}>`, most recently changed first; `current_version` is the active chat's |
 | `project_create` | `name` | `Project` |
 | `project_split_for_print` | `project_id`, `version` | Creates a separate `Project` with origin `print_variant` for a single solid held only by printer size. Stores the source digest, master project and version in `design.json`. Verifies flat cut faces, recomposition and exported files without queuing a print. |
-| `project_import_step` | | Native file picker. Returns `Project` with original version 1, or null on cancellation. No path supplied by the webview. Self-contained .step or .stp, 64 MiB maximum. Imported projects export to numbered names on collision. |
+| `project_import_step` | | Native file picker. Returns `Project` with original version 1, or null on cancellation. No path supplied by the webview. Self-contained .step or .stp, 64 MiB maximum. |
 | `project_get` | `project_id`, `chat_id: Option` (default: the active chat) | `ProjectDetail {project, versions, transcript, chats, chat, line}`: every version of the project, the chats (`Chat {id, project_id, name, start_version, current_version, archived, auto_name, created_at_ms, updated_at_ms}`, last changed first), and the chat's transcript and line (version numbers, oldest first); a transcript line is `{id, run_id, role, text, at_ms, remembered}` (section 1). Showing a chat never makes it the active one |
 | `chat_create` | `project_id`, `from_version`, `name: Option` | `Chat`: a chat from that version, with an empty conversation and that version current; it becomes the active chat. Without a name Hotend names it "From version N", then after its first message. Refused while a run goes in the project (`chat_busy`, or `busy` in the same chat) |
 | `chat_rename` | `project_id`, `chat_id`, `name` | `Chat`; Hotend no longer names it. Allowed while a run goes |
@@ -4458,10 +4485,11 @@ snake_case strings or tagged objects as noted. The types are exported from the c
 | `questions_list` | `project_id`, `version: Option<u32>` (default: the current one) | `Vec<Question {requirement, text}>`: what the contract asks the user (section 4.1) |
 | `measure_run` | `project_id`, `chat_id: Option`, `queries: Vec<JSON object>` (section 3.2 `measure`) | `Vec<JSON object>`, one answer per query, in order |
 | `model_build` | `project_id`, `chat_id: Option`, `code`, `params`, `note` | `BuildReport {version: Option<Version>, result, printability, verdict_rows, print_rows}`; the same path as the `write_model_code` tool. `printability`, `verdict_rows` and `print_rows` (below) are absent when the model script failed |
+| `version_rebuild` | `project_id`, `chat_id: Option`, `version` | `BuildReport`. Rebuilds the specified current version from its saved code and exact parameter values under the current settings. Rejects a changed base. Creates a separate version with origin `rebuild`, with no slice. |
 | `parameter_set` | `project_id`, `chat_id: Option`, `name`, `value` | `BuildReport`; a refused value is a report without a version. A guessed size outside its declared range is refused with `result.error.message` "<label> goes from <min> to <max> <unit>. That range is Hotend's own choice for a guess: ask Hotend to widen it." (`hotend_core::guesses::range_refusal`); every other refusal keeps the engine's message, and the assistant's `set_parameter` always does |
 | `checks_run` | `project_id`, `chat_id: Option`, `checks: Option<Vec<String>>`, `sample_ranges` | the engine result of a check-only build of the chat's current version |
 | `views_render` | `project_id`, `chat_id: Option`, `views`, `section: Option<Section>`, `size` | `Vec<RenderedView {name, png}>` of the chat's current version; as JSON `png` is base64 |
-| `export_run` | `project_id`, `version: Option<u32>`, `formats`, `parts: Option<Vec<String>>`, `destination` folder | `Vec<ExportedFile {format, part, path, bytes, sha256}>` |
+| `export_run` | `project_id`, `version: Option<u32>`, `formats`, `parts: Option<Vec<String>>`, `destination` folder | `Vec<ExportedFile {format, part, path, bytes, sha256}>`. Every project keeps existing files. Each occupied name gets a numbered alternative such as `model-2.step`. Use the returned paths. |
 | `snapshot_create` | `project_id`, `name`, `version: Option<u32>` (default: the current one), `note` | `Snapshot {id, project_id, name, version, note, created_at_ms, printed_job_id, printed_sha256}` (below, "Snapshots"); refused (`invalid_input`) for a name taken in the project or not one plain line of 1 to 80 characters, a note over 500, (`not_found`) for a version the project does not have, (`no_model`) without a current version |
 | `snapshots_list` | `project_id` | `Vec<Snapshot>`, oldest first |
 | `snapshot_delete` | `project_id`, `name` | `Snapshot` as it was: the name is removed, its version and every file stay |
@@ -4473,7 +4501,7 @@ snake_case strings or tagged objects as noted. The types are exported from the c
 | `slice_get` | `project_id`, `version: Option<u32>` | `Option<SliceOutcome>`: the newest slice of the version as it is laid out now |
 | `slicers_list` | | `Vec<SlicerInstallation>` (section 6): every slicer kind of the build, installed or not, with the printers it serves |
 | `slicer_choose` | `kind`, `executable: Option<path>` | `Settings`: stores the program for that kind (when given) and, when the printer in the settings is sliced by another slicer, switches to the first printer this one serves (`prusa-slicer` -> `prusa-mk4s`) |
-| `gauge_export` | `project_id: Option`, `version: Option` (only with a project; default: the active chat's current one), `cards: Option<Vec<CardRef {card, args}>>`, `nozzle_id: Option`, `destination` folder | `GaugeExport {gauges, plates, unplaced, warnings, files: [{plate, kind: "3mf" \| "view", path}]}`: the gauge plate of the given cards, or of the cards the project's current version uses |
+| `gauge_export` | `project_id: Option`, `version: Option` (only with a project; default: the active chat's current one), `cards: Option<Vec<CardRef {card, args}>>`, `nozzle_id: Option`, `destination` folder | `GaugeExport {gauges, plates, unplaced, warnings, files: [{plate, kind: "3mf" \| "view", path}]}`: the gauge plate of the given cards, or of the cards the project's current version uses. Existing plates and previews are preserved. The returned paths include any added numbers. |
 | `calibration_get` | | `Calibration {printer_id, table: Option<JSON>}` (section 4.2) for the printer in the settings |
 | `calibration_record` | `readings: Vec<GaugeReading {feature: "hole" \| "peg", drawn, measured}>`, `nozzle_id: Option` | `CalibrationUpdate {printer_id, material_id, nozzle_id, measured_at, changes, entry_provenance, table}`; `measured_at` is the core's clock (RFC 3339, UTC), never the caller's |
 | `baseline_list` | | `Vec<ProvenBaseline {printer_id, plate_type, material_id, printed_on, source, values, recorded_at_ms}>`: the usable proven baselines of the data folder (below, "Proven baselines") |
@@ -4986,6 +5014,7 @@ choosing a project, asking at the terminal and printing. Most commands take `--p
 | `project new\|list\|show [--chat <chat>]` | `project_create`, `projects_list`, `project_get` + `print_jobs`; `show` names the chat it shows, and its JSON adds `chats`, `chat` and `line` |
 | `chats list [--all]`, `chats new [--from n] [--name text]`, `chats use <chat>`, `chats rename <chat> <name>`, `chats archive <chat> [--bring-back]` | `project_get` (its `chats`; the active one marked, archived ones with `--all`), `chat_create` (default: from the active chat's current version), `chat_use`, `chat_rename`, `chat_archive`. A chat is named by id, by name or by the start of its id (8 characters at least) |
 | `build <model.py> [--param name=value]` | `model_build` |
+| `rebuild [--json]` | `version_rebuild` |
 | `param set <name> <value>` | `parameter_set` |
 | `versions`, `revert <n>` | `versions_list` (the table's `from` column is each version's `parent`), `version_revert` |
 | `snapshot create <name> [--version n] [--note text]`, `snapshot list`, `snapshot export <name> --to <dir>`, `snapshot restore <name>`, `snapshot delete <name>` | `snapshot_create`, `snapshots_list`, `snapshot_export` (`--to` must exist; it is passed as its canonical path), `snapshot_restore`, `snapshot_delete`; a name is matched without regard to ASCII case |
@@ -5135,7 +5164,11 @@ into the core and has no entry (section 8).
    CLI review and the confirmation dialog write it as the line "Plate previews: drawn by
    Hotend" among the facts, the window as its "Plate previews" fact, and the slice section
    as a quiet line instead of a tag; the slice record keeps the warning of that code. Besides the linter's warnings, `warnings` carries `built_for_other`
-   (the version was built for another printer, material, nozzle size or calibration) and
+   (the version was built for another printer, material, nozzle size or calibration,
+   or its build settings cannot be read). With this warning, print review shows
+   context-dependent requirement rows as `stale` and open. Direct measurements
+   of the saved solid remain visible. Fit classes, historical print proofs and
+   the previous design review are withheld until settings agree. The review also carries
    `nozzle_size_assumed` (the slice record's `job.nozzle_size_set` is not `true`: the
    person did not set the fitted nozzle's size, so the size the job is checked for is an
    assumption; a record older than that field counts as not set), `outside_holder` (the
@@ -5382,7 +5415,7 @@ gate, and stop no print.
   were dropped, usage). A review that could not run or was stopped keeps nothing but its
   start. No store version changes.
 - A review is stopped, its request to the provider ended and its agent process gone: after
-  600 seconds (cancelled, then killed after the grace period), on `run_cancel(run_id)`, on
+  its review deadline (normally an hour, then cancelled and killed after the grace period), on `run_cancel(run_id)`, on
   `project_closed` of its project, and when its caller drops the call (the window closed;
   the agent's sandbox also dies with the shell). The call then answers that the review was
   stopped, or took too long.
@@ -5433,7 +5466,11 @@ A message without a cycle returns `not_started`. Scripted chat cannot enable rev
   can guide the next probe, but cannot qualify as a solution. A correction
   must resolve the selected measurement and keep the previous targets, parts,
   protected values and successful checks. A corrected inferred joint must
-  demonstrate the same behavior on the same joint and support STEP replay.
+  demonstrate the same behavior on the same shaft and socket and support STEP replay.
+  The observed working axis must also match. The center may move along that
+  line as engagement changes. A measured requirement cannot become inconclusive
+  in a saved correction. A failed read-only sizing probe can still inform the
+  next trial.
   `unchanged` means no correction was saved. After a successful recheck the
   summary says `verified_correction` and identifies remaining concerns without
   calling the reviewer again. Inferred targets stay editable by the maker.
@@ -5472,7 +5509,7 @@ A message without a cycle returns `not_started`. Scripted chat cannot enable rev
   `round_limit`, `worse`, `stopped`, `closed`, `changed` (the maker changed the design
   meanwhile), `review_failed`, `fix_failed`, `fix_budget` (turn budget exhausted), `fix_cut` (the designer's answer ended at its
   length limit, in a script or in its last words; half a script is never a version),
-  `time_limit` (45 minutes), `day_limit` (60 reviews,
+  `time_limit` (normally two hours), `day_limit` (60 reviews,
   45 answers of the designer). The chat keeps the summary under the role `review_note`, which no
   model is sent: the sentence, how many reviews, doubts and answers, what is still in doubt about
   the version the chat has, the doubts the designer answered in a version no review looked at
@@ -5714,7 +5751,7 @@ section 8 with these differences:
 | `print_project_review` | a `folder` destination needs a picked folder; refused with `busy` while a confirmation dialog is open |
 | `print_project_confirm` | arguments `project_export_id` and `ProjectDestination` only, answer `{confirmed: bool, project: EditableProject}`. Like `print_confirm` it reviews the project itself, shows the native dialog (title "Save this project and open it in Bambu Studio?", "Save this project for Bambu Studio?" with the stand-in opener, or "Save this Bambu Studio project?" for a folder), puts the `review_text` below the heading "What Hotend checked of this project. This is what you confirm:", and calls `print_project_deliver` only on the confirming button, with the dialog's body. There is no `print_project_deliver` command |
 | `message_send` | `project_id`, `chat_id`, `text`, `answers` (`null`, or a report's id for its fix proposal) -> answers `{run_id, chat_id}` only; the run's events arrive on the event stream |
-| the commands of a chat | `chat_id` is required (`chatId` on the wire) for `project_get`, `message_send`, `parameter_set`, `model_build`, `version_revert`, `snapshot_restore`, `measure_run`, `checks_run` and `views_render`, and `version` for `slice_run`, `slice_get`, `prepare_run`, `export_run`, `questions_list`, `snapshot_create`, `print_project_make`, `print_propose`, and `gauge_export` when it names a project (`gauge_export` refuses a version without a project, and a project without a version). A call without them is refused before anything runs (`invalid_input`) |
+| the commands of a chat | `chat_id` is required (`chatId` on the wire) for `project_get`, `message_send`, `parameter_set`, `version_rebuild`, `model_build`, `version_revert`, `snapshot_restore`, `measure_run`, `checks_run` and `views_render`, and `version` for `slice_run`, `slice_get`, `prepare_run`, `export_run`, `questions_list`, `snapshot_create`, `print_project_make`, `print_propose`, and `gauge_export` when it names a project (`gauge_export` refuses a version without a project, and a project without a version). A call without them is refused before anything runs (`invalid_input`) |
 | `chat_create`, `chat_rename`, `chat_archive` | as in section 8: New chat, Rename, and Archive or Bring back in the chat list; New chat from a version off the chat's line on the versions rail and in the snapshots |
 | `doctor_report` | also answers when the core could not be opened |
 | `folder_pick`, `file_pick` | `title` -> the path picked in the system's dialog, or `null`. The only source of paths the shell accepts, each for what it was picked as (a folder to write into, the hand-off folder, or a slicer program). A folder picked under exactly "Choose the Bambu Connect hand-off folder" (`grants::HANDOFF_TITLE`, the window's `H.handoff.pickTitle`) is granted as the hand-off folder and as nothing else, so it is not a folder for an export either; a folder picked under exactly "Save snapshot files" (`grants::SNAPSHOT_TITLE`) is granted as the snapshot export folder and as nothing else; a folder picked under any other title is a folder to write into and never the hand-off or snapshot folder. The dialog shows `title` only when it is one of the interface's own picker titles (`grants.rs`: `FOLDER_TITLES`, and "Choose the <slicer> program" for a known slicer); any other text is replaced by "Choose a folder" or "Choose a slicer program" |

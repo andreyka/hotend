@@ -603,6 +603,55 @@ pub fn review_of(
     )
 }
 
+/// A slice can use a different material from the saved design. Retain direct
+/// measurements on the saved solid. Other requirements need a fresh build,
+/// including unknown future kinds. Never change the historical version or
+/// apply a previous print's verdict to the new setup.
+pub(crate) fn stale_review(result: &EngineResult) -> (Option<String>, Option<UseTable>) {
+    let Some(mut brief) = result.use_brief.as_deref().cloned() else {
+        return (None, None);
+    };
+    brief.family = None;
+    brief.material = None;
+    brief.built = None;
+    brief.frame_fastening = None;
+    for need in &mut brief.needs {
+        need.state = "not_checked".into();
+        need.by = None;
+    }
+    for row in &mut brief.characteristics {
+        let Some(proof) = row.proof.as_ref().filter(|p| p.kind == "requirement") else {
+            continue;
+        };
+        let geometry_only = proof.reference.as_deref().is_some_and(|id| {
+            result.checks.iter().any(|c| {
+                c.id == "contract"
+                    && c.data["requirement"] == id
+                    && c.data["provenance"] == "measured"
+                    && matches!(
+                        c.data["requirement_kind"].as_str(),
+                        Some(
+                            "dimension"
+                                | "position"
+                                | "offset"
+                                | "outer_max"
+                                | "wall_min"
+                                | "through_bore"
+                                | "cavity_min"
+                                | "cylinder_min"
+                                | "keepout_box"
+                        )
+                    )
+            })
+        });
+        if !geometry_only {
+            row.state = "stale".into();
+            row.next = Some("rebuild for the current settings".into());
+        }
+    }
+    (Some(use_line(&brief)), use_table(&brief, &[], &[]))
+}
+
 /// The heading of the use table in the print review.
 pub const USE_TABLE_HEADING: &str = "What it must do";
 /// The heading of the caveats the model left open or handles by a characteristic.
@@ -643,7 +692,7 @@ pub struct UseTable {
 pub struct UseTableRow {
     /// The characteristic's id, one plain line.
     pub id: String,
-    /// One of the engine's characteristic states, `proven_by_print` or `not_met_by_print`.
+    /// An engine characteristic state, a print verdict, or `stale` after a settings change.
     pub state: String,
     /// Whether it is open: neither checked, measured nor proven by a print.
     pub open: bool,
@@ -694,7 +743,7 @@ impl UseTable {
 pub fn state_rank(state: &str) -> u8 {
     match state {
         "not_met" | "not_met_by_print" => 0,
-        "question" | "not_declared" => 1,
+        "question" | "not_declared" | "stale" => 1,
         "to_test" => 2,
         "to_measure" => 3,
         "on_guess" => 4,
@@ -709,6 +758,7 @@ pub fn state_rank(state: &str) -> u8 {
 /// was checked on the model.
 fn table_state_words(state: &str, day: Option<&str>) -> String {
     match state {
+        "stale" => "out of date for this print".to_owned(),
         "checked" => "checked on the model".to_owned(),
         "on_guess" => "checked on the model, rests on a guess".to_owned(),
         "not_met" => "NOT met on the model".to_owned(),

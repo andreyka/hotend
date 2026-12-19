@@ -270,7 +270,7 @@ impl Modeler {
         let request = EngineRequest::Features(FeaturesRequest {
             edits,
             limits: EngineLimits {
-                wall_seconds: 15,
+                wall_seconds: 90,
                 ..Default::default()
             },
         });

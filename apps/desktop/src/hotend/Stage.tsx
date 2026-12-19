@@ -13,6 +13,8 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { Segmented } from "@/components/ui/segmented";
 import { Slider } from "@/components/ui/slider";
 import { Tooltip } from "@/components/ui/tooltip";
+import { useHost } from "@/host/core-context";
+import { printTarget } from "@/host/print-target";
 import { useTheme } from "@/host/theme";
 import { cn } from "@/lib/utils";
 
@@ -31,9 +33,6 @@ import { VerdictBar } from "./VerdictBar";
 import { namedParts, parseMesh, type MeshDocument } from "./viewport/mesh";
 import { designScene, plateScene, type SceneDocument } from "./viewport/scene";
 import { canShow3d, Viewport, type Clip, type Picked, type StandardView, type ViewMark, type ViewportHandle } from "./viewport/Viewport";
-
-/** The bed the main nozzle of the X2D reaches, until a layout says its own size. */
-const PLATE: readonly [number, number] = [256, 256];
 
 const VIEWS: { direction: StandardView; label: string; key: string }[] = [
   { direction: "iso", label: S.stage.viewNames.iso, key: "1" },
@@ -106,14 +105,17 @@ export function Stage({
   const printed = stage === "print" ? printedVersion(printJob, current) : current;
   const onStage = stage === "design" ? (look ?? current) : printed;
   const ofJob = stage === "print" && printJob !== null && printJob.version !== current;
-  const preparation = ofJob ? (jobPreparation?.version === printJob.version ? jobPreparation : null) : ownPreparation;
-  const plateIndex =
-    stage === "print" && printJob !== null
-      ? // The plate the job's own slice is of, as the core recorded it.
-        (slicedPlate([slice, jobSlice].find((one) => one?.summary.sha256 === printJob.slice_sha256) ?? null) ??
-        jobPlates[printJob.id] ??
-        (ofJob ? 1 : ownPlate))
-      : ownPlate;
+  const activePrinter = useHost((state) => state.settings?.printer_id);
+  // A job keeps its own printer and plate after a switch, even on the same model version.
+  // Only X2D jobs can reach Print if their original slice is no longer available.
+  const historical = stage === "print" && printJob !== null;
+  const printedSlice = historical ? [slice, jobSlice].find((one) => one?.summary.sha256 === printJob.slice_sha256) : null;
+  const target = printTarget(historical ? printedSlice?.record.job.printer_id : activePrinter);
+  const layout = printedSlice?.preparation ?? (ofJob ? (jobPreparation?.version === printJob.version ? jobPreparation : null) : ownPreparation);
+  const preparation = layout?.printer_id && layout.printer_id !== target.id ? null : layout;
+  const plateIndex = historical
+    ? (slicedPlate(printedSlice ?? null) ?? jobPlates[printJob.id] ?? (ofJob ? 1 : ownPlate))
+    : ownPlate;
   const meshText = onStage === null ? undefined : meshes[onStage];
   const result = onStage === null ? undefined : results[onStage];
   const problems = result?.status === "check_error";
@@ -131,11 +133,11 @@ export function Stage({
 
   const plate = preparation?.plates.find((candidate) => candidate.index === plateIndex) ?? preparation?.plates[0] ?? null;
   const scene = useMemo<SceneDocument | null>(() => {
-    if (onStage === null) return plateScene(null, PLATE, []);
+    if (onStage === null) return plateScene(null, target.size, []);
     if (!asPlate) return mesh ? designScene(mesh) : null;
     if (!mesh) return null;
-    return plateScene(mesh, plate?.size ?? PLATE, plate?.items ?? []);
-  }, [onStage, asPlate, mesh, plate]);
+    return plateScene(mesh, plate?.size ?? target.size, plate?.items ?? []);
+  }, [onStage, asPlate, mesh, plate, target]);
 
   // The old part stays on the stage until its replacement is ready.
   const [lastScene, setLastScene] = useState<SceneDocument | null>(scene);
@@ -297,7 +299,7 @@ export function Stage({
       : onStage === null || partNames.length + (asPlate ? 1 : 0) === 0
         ? S.stage.view3dEmpty(project.name)
         : S.stage.view3d(project.name, (result?.parts ?? []).map((part) => partWords(part.name)).join(" and "), overall?.size ?? "");
-  const plateSize = plate?.size ?? PLATE;
+  const plateSize = plate?.size ?? target.size;
   // A run that was stopped before it built anything: the verdict offers to send it again.
   const stoppedEmpty = verdict?.primary?.action.do === "send-again";
   const picked = ui.picked;
@@ -588,7 +590,13 @@ export function Stage({
           </div>
         ) : null}
         {onStage === null ? (
-          <p className="t-caption flex h-6 items-center rounded-tag border border-app-line bg-app-raised px-2 text-app-text-2">{linked ? S.stage.plateLinked("Bambu Lab X2D", PLATE[0], PLATE[1]) : S.stage.plate("Bambu Lab X2D", PLATE[0], PLATE[1])}</p>
+          <p className="t-caption flex h-6 items-center rounded-tag border border-app-line bg-app-raised px-2 text-app-text-2">
+            {target.sliceOnly
+              ? S.stage.plateSlice(target.short, target.size[0], target.size[1])
+              : linked
+                ? S.stage.plateLinked(target.name, target.size[0], target.size[1])
+                : S.stage.plate(target.name, target.size[0], target.size[1])}
+          </p>
         ) : asPlate ? (
           // One chip, one line. What the picture is drawn from is said; that there is no
           // camera is a detail for whoever asks (the tooltip).
@@ -599,9 +607,11 @@ export function Stage({
           >
             {printing
               ? S.stage.printCaption(plateSize[0], plateSize[1])
-              : linked
-                ? S.stage.plateShortLinked(plateSize[0], plateSize[1])
-                : S.stage.plateShort(plateSize[0], plateSize[1])}
+              : target.sliceOnly
+                ? S.stage.plateSlice(target.short, plateSize[0], plateSize[1])
+                : linked
+                  ? S.stage.plateShortLinked(plateSize[0], plateSize[1])
+                  : S.stage.plateShort(plateSize[0], plateSize[1])}
           </p>
         ) : overall ? (
           <Flash

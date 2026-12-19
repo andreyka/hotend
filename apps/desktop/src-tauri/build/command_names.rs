@@ -20,6 +20,7 @@ const COMMAND_NAMES: &[&str] = &[
     "questions_list",
     "measure_run",
     "model_build",
+    "version_rebuild",
     "parameter_set",
     "checks_run",
     "views_render",

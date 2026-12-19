@@ -170,6 +170,17 @@ const sliced = {
 const lan = (change: Partial<PrinterLanView> = {}): PrinterLanView => ({ linked: true, link: null, latest: null, ...change });
 
 describe("the live state of a linked printer", () => {
+  it("shows the active MK4S target instead of claiming an X2D handoff", async () => {
+    await open(
+      { settings_get: vi.fn().mockResolvedValue({ printer_id: "prusa-mk4s", provider: null }) },
+      <PrinterChip />,
+      { printers: [printer], printerLan: lan({ linked: true }) },
+    );
+    expect(screen.getByRole("button", { name: /MK4S.*Slice only/ })).toBeTruthy();
+    expect(screen.queryByText(S.chip.name)).toBeNull();
+    expect(S.stage.plateSlice("MK4S", 250, 210)).toBe("Plate 250 × 210 mm · MK4S · Slice only");
+  });
+
   it("says how the connection goes, then what the printer reports, its words quoted and clipped", () => {
     expect(liveState(lan()).line).toBe(S.chip.connecting);
     expect(liveState(lan({ link: { state: "not_connected", reason: "the printer cannot be reached", retry_in_s: 20 } })).line).toBe(
@@ -366,6 +377,30 @@ describe("the Settings printer card", () => {
     await open({}, <SettingsPrinter />, { printers: [printer], printerLan: null });
     expect(screen.queryByTestId("settings-printer-real")).toBeNull();
     expect(screen.getByText(H.printer.real)).toBeTruthy();
+  });
+});
+
+describe("a changed print setup", () => {
+  it("offers a local rebuild of the reviewed version without confirming a print", async () => {
+    const version_rebuild = vi.fn().mockResolvedValue({ version: null, result: { error: { message: "Keep original" } } });
+    const print_confirm = vi.fn();
+    const warnings = [{ severity: "warning", code: "built_for_other", line: 0, message: "Rebuild for PLA.", excerpt: "" }];
+    await open({ version_rebuild, print_confirm }, <PrintPanel />, {
+      ...sliced,
+      review: { ...sliced.review, warnings } as unknown as PrintReview,
+    });
+    await act(async () => {
+      screen.getByTestId("rebuild-settings").click();
+      await settled();
+    });
+    expect(version_rebuild).toHaveBeenCalledExactlyOnceWith(PROJECT, PROJECT, 2);
+    expect(print_confirm).not.toHaveBeenCalled();
+  });
+
+  it("omits the settings rebuild prompt for a matching setup", async () => {
+    await open({}, <PrintPanel />, sliced);
+    expect(screen.getByTestId("review")).toBeTruthy();
+    expect(screen.queryByTestId("rebuild-settings")).toBeNull();
   });
 });
 

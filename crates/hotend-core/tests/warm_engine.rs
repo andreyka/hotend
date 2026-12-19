@@ -624,8 +624,10 @@ async fn a_spare_holds_no_secret_and_nothing_of_a_project() {
     // cold worker gets.
     let runtime = common::sandboxed_python(test).await.unwrap();
     let mut policy = hotend_sandbox::Policy::new(hotend_sandbox::Profile::Engine, &dir);
+    let wall_seconds = hotend_core::engine::EngineLimits::default().wall_seconds;
     policy.limits = hotend_sandbox::Limits {
-        wall_seconds: 120,
+        wall_seconds,
+        cpu_seconds: wall_seconds * policy.limits.cpus,
         memory_mb: hotend_core::JobConfig::default().memory_mb,
         ..hotend_sandbox::Profile::Engine.default_limits()
     };

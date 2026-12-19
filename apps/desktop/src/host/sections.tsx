@@ -18,6 +18,7 @@ import { ApiErrorCard, OutsideLink, SimTag, StatusIcon, type StatusKind } from "
 import { useCore, useHost, useHostStore } from "./core-context";
 import providerData from "./data/providers.json";
 import { healthRows, keysInFile, noKeychain, type HealthStatus } from "./health";
+import { printTarget } from "./print-target";
 import { H } from "./strings";
 
 const KINDS: ProviderKind[] = ["anthropic", "openai", "google", "openrouter", "ollama"];
@@ -447,26 +448,54 @@ export function MaterialSelect() {
   );
 }
 
+/** Keep an assumed nozzle distinct from the same size confirmed by the user. */
+export function NozzleSelect() {
+  const nozzle = useHost((state) => state.settings?.nozzle_diameter_mm ?? null);
+  const change = useHost((state) => state.change);
+  return (
+    <div className="space-y-1.5">
+      <Select
+        label={H.printer.nozzle}
+        value={nozzle === null ? "assumed" : String(nozzle)}
+        className="w-[240px]"
+        options={[
+          { value: "assumed", label: H.printer.nozzleAssumed },
+          ...[0.2, 0.4, 0.6, 0.8].map((size) => ({ value: String(size), label: `${size} mm` })),
+        ]}
+        onChange={(id) => {
+          const size = id === "assumed" ? null : Number(id);
+          if (size !== nozzle) void change({ nozzle_diameter_mm: size });
+        }}
+      />
+      <p className="t-caption max-w-[60ch] text-app-text-2">{H.printer.nozzleNote}</p>
+    </div>
+  );
+}
+
 /** The build plate on the printer. Nothing is chosen until the person chooses. */
 export function PlateSelect() {
   const plate = useHost((state) => state.settings?.plate_type ?? null);
   const change = useHost((state) => state.change);
   const known = H.plates.some((entry) => entry.id === plate);
+  const petg = useHost((state) => state.settings?.material?.family === "PETG");
   return (
-    <Select
-      label={H.printer.plate}
-      value={plate ?? ""}
-      className="w-[240px]"
-      options={[
-        ...(plate === null ? [{ value: "", label: H.printer.plateNone }] : []),
-        // A plate set elsewhere (the command line) that this list does not name.
-        ...(plate !== null && !known ? [{ value: plate, label: plate }] : []),
-        ...H.plates.map((entry) => ({ value: entry.id, label: entry.label })),
-      ]}
-      onChange={(id) => {
-        if (id !== "" && id !== plate) void change({ plate_type: id });
-      }}
-    />
+    <div className="space-y-1.5">
+      <Select
+        label={H.printer.plate}
+        value={plate ?? ""}
+        className="w-[240px]"
+        options={[
+          ...(plate === null ? [{ value: "", label: H.printer.plateNone }] : []),
+          // A plate set elsewhere (the command line) that this list does not name.
+          ...(plate !== null && !known ? [{ value: plate, label: plate }] : []),
+          ...H.plates.map((entry) => ({ value: entry.id, label: entry.label })),
+        ]}
+        onChange={(id) => {
+          if (id !== "" && id !== plate) void change({ plate_type: id });
+        }}
+      />
+      {petg ? <p className="t-caption max-w-[60ch] text-app-text-2">{H.printer.petgNote}</p> : null}
+    </div>
   );
 }
 
@@ -528,6 +557,16 @@ export function SpoolSelect({ report = null }: { report?: LanPrinterStatus | nul
 }
 
 export function PrinterIntro({ linked = false }: { linked?: boolean }) {
+  const target = printTarget(useHost((state) => state.settings?.printer_id));
+  if (target.sliceOnly) {
+    return (
+      <>
+        <p className="t-heading">{target.name} · {H.printer.sliceOnly}</p>
+        <p className="t-ui text-app-text-2">{H.printer.sliceNote}</p>
+        <Link to="/settings/slicer" className="t-ui text-app-accent">{H.printer.change}</Link>
+      </>
+    );
+  }
   return (
     <>
       <div className="flex items-center justify-between gap-3">

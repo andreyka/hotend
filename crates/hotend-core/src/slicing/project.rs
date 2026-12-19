@@ -2,7 +2,7 @@
 
 use serde_json::Value;
 
-use super::{MAX_SLICE_BYTES, STAND_IN_WARNING, SliceFailure, SlicersInUse, Slicing, printable};
+use super::{MAX_SLICE_BYTES, STAND_IN_WARNING, SliceFailure, SlicersInUse, Slicing};
 use crate::import;
 use crate::modeling::ModelingError;
 use crate::slicer::{PlacedPiece, ProjectExportSummary, SliceError, SliceRequest};
@@ -39,12 +39,7 @@ impl Slicing {
         plate: Option<u32>,
     ) -> Result<ProjectPlan, SliceFailure> {
         let backend = self.slice_backend()?;
-        let version = self
-            .modeler
-            .store()
-            .version(project_id, number)
-            .map_err(ModelingError::from)?;
-        printable(&version)?;
+        let version = self.printable_version(project_id, number)?.version;
         let settings = self.modeler.settings().map_err(ModelingError::from)?;
         let plate = plate.unwrap_or(1);
         let failed = |code: &str, message: String| {

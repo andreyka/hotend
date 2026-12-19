@@ -64,6 +64,61 @@ describe("preparation belongs to the selected model and slice request", () => {
     expect(currentSlice(store.getState())?.summary.sha256).toBe("new");
   });
 
+  it("re-lays out when only the printer changes and discards a stale slice", async () => {
+    const options = { copies: { lid: 2 }, orientations: { box: "+z" } };
+    const old = { ...layout(), printer_id: "bambu-x2d", options };
+    const next = { ...layout(8), printer_id: "prusa-mk4s", options };
+    const saved = outcome();
+    saved.record.job.printer_id = old.printer_id;
+    saved.record.job.material = { id: "pla", family: "PLA" };
+    const run = vi.fn().mockResolvedValue(next);
+    const store = await open({
+      preparation_get: async () => old,
+      slice_get: async () => saved,
+      prepare_run: run,
+    });
+    await store.getState().enterPrepare("pla", old.printer_id);
+    expect(run).not.toHaveBeenCalled();
+    expect(currentSlice(store.getState())).not.toBeNull();
+    await store.getState().enterPrepare("pla", next.printer_id);
+    expect(run).toHaveBeenCalledWith(PROJECT, 2, options);
+    expect(store.getState().preparation).toEqual(next);
+    expect(currentSlice(store.getState())).toBeNull();
+    expect(store.getState().sliceStale).toBe(true);
+  });
+
+  it("does not offer the old bed when the new printer refuses preparation", async () => {
+    const store = await open({
+      preparation_get: async () => ({ ...layout(), printer_id: "bambu-x2d" }),
+      prepare_run: vi.fn().mockRejectedValue(new Error("cannot lay out")),
+    });
+    await store.getState().enterPrepare("pla", "prusa-mk4s");
+    expect(store.getState().preparation).toBeNull();
+    expect(store.getState().prepareError).not.toBeNull();
+    expect(store.getState().preparing).toBe(false);
+  });
+
+  it("ignores a late preparation for the previous printer and refuses a reply for a third target", async () => {
+    const lookup = pending<Preparation>();
+    const original = { ...layout(), printer_id: "bambu-x2d" };
+    const wrong = { ...layout(8), printer_id: "bambu-x2d", material_id: "petg" };
+    const run = vi.fn().mockResolvedValue(wrong);
+    const store = await open({
+      preparation_get: vi.fn().mockResolvedValueOnce(original).mockReturnValueOnce(lookup.promise)
+        .mockResolvedValueOnce(original).mockResolvedValueOnce(original),
+      prepare_run: run,
+    });
+    const previous = store.getState().enterPrepare("pla", "prusa-mk4s");
+    await store.getState().enterPrepare("pla", "bambu-x2d");
+    lookup.resolve({ ...layout(5), printer_id: "prusa-mk4s" });
+    await previous;
+    expect(store.getState().preparation).toEqual(original);
+    expect(run).not.toHaveBeenCalled();
+    await store.getState().enterPrepare("pla", "prusa-mk4s");
+    expect(store.getState().preparation).toBeNull();
+    expect(store.getState().prepareError?.message).toContain("different printer or material");
+  });
+
   it("ignores a previous material lookup before it can start a build", async () => {
     const lookup = pending<Preparation>();
     const run = vi.fn();

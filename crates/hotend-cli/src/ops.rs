@@ -38,6 +38,32 @@ fn pair<T: std::str::FromStr>(text: &str, what: &str) -> Result<(String, T), Cli
         .ok_or_else(|| CliError::setup(format!("`{text}` is not {what}")))
 }
 
+pub async fn rebuild(
+    project: ProjectArg,
+    chat: crate::ChatArg,
+    json: bool,
+    data_dir: Option<PathBuf>,
+) -> Result<(), CliError> {
+    let core = open(data_dir).await?;
+    let project = app::find_project(&core, project.project.as_deref()).await?;
+    let chat = app::chat_option(&core, &project.id, chat.chat.as_deref()).await?;
+    let before = chat
+        .as_ref()
+        .map_or(project.current_version, |c| c.current_version);
+    let version = before.ok_or_else(|| CliError::setup("There is no saved design to rebuild."))?;
+    let outcome = core
+        .version_rebuild(
+            &project.id,
+            Some(
+                chat.as_ref()
+                    .map_or(project.active_chat.as_str(), |c| c.id.as_str()),
+            ),
+            version,
+        )
+        .await?;
+    show_build(&outcome, before, json)
+}
+
 pub async fn param(command: ParamCommand, data_dir: Option<PathBuf>) -> Result<(), CliError> {
     let ParamCommand::Set {
         name,
@@ -60,10 +86,18 @@ pub async fn param(command: ParamCommand, data_dir: Option<PathBuf>) -> Result<(
             value,
         )
         .await?;
+    show_build(&outcome, before, json)
+}
+
+fn show_build(
+    outcome: &hotend_core::modeling::BuildReport,
+    before: Option<u32>,
+    json: bool,
+) -> Result<(), CliError> {
     if json {
-        print_json(&outcome)?;
+        print_json(outcome)?;
     } else {
-        print!("{}", render::clean(&report::build_report(&outcome, before)));
+        print!("{}", render::clean(&report::build_report(outcome, before)));
     }
     if outcome.version.is_some() && outcome.result.status == EngineStatus::Ok {
         Ok(())

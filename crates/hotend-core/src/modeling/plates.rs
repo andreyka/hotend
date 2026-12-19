@@ -21,7 +21,7 @@ use serde_json::{Value, json};
 use super::plan::{self, PlanBasis, PlanNotice, PlatePlan};
 use super::{
     MAX_CALIBRATION_BYTES, MAX_GEOMETRY_BYTES, MAX_PNG_BYTES, Modeler, ModelingError, PNG_MAGIC,
-    expect_path,
+    expect_path, export,
 };
 use crate::engine::{
     Anchor, CalibrateRequest, CalibrationChange, CardRef, CheckResult, EngineRequest, EngineStatus,
@@ -250,7 +250,7 @@ fn check_destination(destination: &Path) -> Result<(), ModelingError> {
 }
 
 impl Modeler {
-    fn calibration_file(&self, printer_id: &str) -> PathBuf {
+    pub(super) fn calibration_file(&self, printer_id: &str) -> PathBuf {
         self.data
             .root()
             .join("calibration")
@@ -342,7 +342,7 @@ impl Modeler {
 
     /// A warning when the version was built, and so had its fits resolved and its checks
     /// run, for another printer, material or calibration than the settings name now.
-    /// `None` when they agree, or when the version does not say what it was built for.
+    /// `None` when the version was built for these settings.
     fn built_for_other(
         &self,
         project_id: &str,
@@ -831,17 +831,34 @@ impl Modeler {
         }
         let destination = destination.to_path_buf();
         let export = tokio::task::spawn_blocking(move || {
-            let files = stage_plates(&job, &job.result.plates, &destination, |plate, kind| {
-                let index = plate.index;
-                match kind {
-                    PlateFile::ThreeMf => Some(PathBuf::from(format!("gauge-plate-{index}.3mf"))),
-                    PlateFile::View(view) => {
-                        Some(PathBuf::from(format!("gauge-plate-{index}-{view}.png")))
+            let staging = export::staging(&destination)?;
+            let mut files =
+                stage_plates(&job, &job.result.plates, staging.path(), |plate, kind| {
+                    let index = plate.index;
+                    match kind {
+                        PlateFile::ThreeMf => {
+                            Some(PathBuf::from(format!("gauge-plate-{index}.3mf")))
+                        }
+                        PlateFile::View(view) => {
+                            Some(PathBuf::from(format!("gauge-plate-{index}-{view}.png")))
+                        }
+                        // A gauge request asks for none; none is copied.
+                        PlateFile::Thumbnail(_) => None,
                     }
-                    // A gauge request asks for none; none is copied.
-                    PlateFile::Thumbnail(_) => None,
-                }
-            })?;
+                })?;
+            let mut entries = Vec::with_capacity(files.len());
+            for file in &mut files {
+                let name = file
+                    .path
+                    .file_name()
+                    .ok_or_else(|| JobError::MalformedResult {
+                        reason: "missing gauge file name".into(),
+                    })?;
+                let target = destination.join(name);
+                let staged = std::mem::replace(&mut file.path, target);
+                entries.push((staged, &mut file.path));
+            }
+            export::install_group(entries, staging)?;
             Ok::<_, JobError>(GaugeExport {
                 gauges: job.result.gauges.clone(),
                 plates: job.result.plates.clone(),
@@ -1022,17 +1039,8 @@ fn stage_plates(
             return Ok(());
         };
         let path = root.join(relative);
-        if let Ok(metadata) = std::fs::symlink_metadata(&path) {
-            let removed = if metadata.is_dir() {
-                Err(std::io::Error::other("the destination is a folder"))
-            } else {
-                std::fs::remove_file(&path)
-            };
-            removed.map_err(|source| JobError::Io {
-                path: path.clone(),
-                source,
-            })?;
-        }
+        // Both prepared layouts and gauges stage into fresh private folders.
+        // The exclusive copy must fail on a duplicated output name.
         job.copy_artifact(source, &path, max)?;
         if !matches!(kind, PlateFile::ThreeMf) {
             let head = std::fs::read(&path).map_err(|source| JobError::Io {

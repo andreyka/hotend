@@ -28,7 +28,12 @@ use crate::review::{self, EarlierRound, Finding};
 use crate::settings::Settings;
 
 /// The longest a cycle may take before it ends with what there is.
-pub const CYCLE_WALL: Duration = Duration::from_secs(45 * 60);
+pub const CYCLE_WALL: Duration = Duration::from_secs(2 * 3600);
+
+pub(crate) fn cycle_wall() -> Duration {
+    CYCLE_WALL.max(Duration::from_secs(crate::resources::run_seconds()))
+}
+
 /// How long a stopped cycle waits for the designer's run to end and for the files of its version
 /// to be read back. A run gets 5 seconds to stop by itself before its agent is ended, so a run
 /// that takes longer hangs, and the cycle goes on without it.
@@ -241,7 +246,7 @@ impl End {
             Self::FixBudget => "The designer ran out of turns during a correction. Check the remaining doubts before continuing.".to_owned(),
             Self::TimeLimit => format!(
                 "The reviewer stopped after {} minutes, the most a review may take.",
-                CYCLE_WALL.as_secs() / 60
+                cycle_wall().as_secs() / 60
             ),
             Self::DayLimit(why) => why.clone(),
         }
@@ -426,6 +431,14 @@ pub(crate) fn regression(before: &EngineResult, after: &EngineResult) -> Option<
         return lost(
             "fit_pairs",
             "The correction lost support for previously observed motion.",
+        );
+    }
+    // Keep this check out of lost_evidence. The read-only planner uses
+    // successive failed measurements to estimate the next slider setting.
+    if review::selective::lost_measurement(before, after) {
+        return lost(
+            "contract",
+            "The correction lost a previous measurement or moved the working joint.",
         );
     }
     lost_evidence(before, after, true).or_else(|| parameter_regression(before, after))

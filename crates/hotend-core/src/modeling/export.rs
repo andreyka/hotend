@@ -78,11 +78,6 @@ pub(super) fn verify_copy(
     Ok(())
 }
 
-pub(super) enum Existing {
-    Keep,
-    Replace,
-}
-
 /// Try the actual publication each time, so a file or link appearing between
 /// name selection and publication is never overwritten. Only Hotend-generated
 /// ASCII basenames are numbered. The destination folder can have any name.
@@ -113,55 +108,50 @@ fn install_new(staged: &Path, requested: &Path) -> std::io::Result<PathBuf> {
     ))
 }
 
-/// Rename within the same filesystem. When replacing, keep each old entry
-/// (including a symlink, never its target) until the last rename succeeds.
-/// Preserve backups and name their location if the filesystem refuses a rollback.
-pub(super) fn install(
+pub(super) fn staging(destination: &Path) -> Result<TempDir, JobError> {
+    tempfile::Builder::new()
+        .prefix(".hotend-export-")
+        .tempdir_in(destination)
+        .map_err(|source| JobError::Io {
+            path: destination.to_owned(),
+            source,
+        })
+}
+
+pub(super) fn install(staging: TempDir, files: &mut [ExportedFile]) -> Result<(), JobError> {
+    let entries = files
+        .iter_mut()
+        .enumerate()
+        .map(|(index, file)| (staging.path().join(index.to_string()), &mut file.path));
+    install_group(entries.collect(), staging)
+}
+
+/// Each entry pairs a private staged file with its requested output path.
+/// Report the actual names and roll back only files claimed by this export.
+pub(super) fn install_group(
+    mut entries: Vec<(PathBuf, &mut PathBuf)>,
     staging: TempDir,
-    files: &mut [ExportedFile],
-    existing: Existing,
 ) -> Result<(), JobError> {
-    let mut backups = Vec::new();
-    for (index, file) in files.iter_mut().enumerate() {
-        let path = file.path.clone();
-        let staged = staging.path().join(index.to_string());
-        let result = match existing {
-            Existing::Keep => install_new(&staged, &path).map(|saved| file.path = saved),
-            Existing::Replace => (|| {
-                match fs::symlink_metadata(&path) {
-                    Ok(meta) if meta.is_file() || meta.is_symlink() => {
-                        let backup = staging.path().join(format!("old-{index}"));
-                        fs::rename(&path, &backup)?;
-                        backups.push((backup, path.clone()));
-                    }
-                    Ok(_) => {
-                        return Err(std::io::Error::other(
-                            "the export destination is not a file",
-                        ));
-                    }
-                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-                    Err(error) => return Err(error),
+    for index in 0..entries.len() {
+        let (staged, path) = &mut entries[index];
+        match install_new(staged, path) {
+            Ok(saved) => **path = saved,
+            Err(source) => {
+                let path = path.to_path_buf();
+                let mut restored = true;
+                for (staged, saved) in entries[..index].iter().rev() {
+                    restored &= fs::rename(saved, staged).is_ok();
                 }
-                fs::rename(staged, &path)
-            })(),
-        };
-        if let Err(source) = result {
-            let mut restored = true;
-            for (i, old) in files[..index].iter().enumerate().rev() {
-                restored &= fs::rename(&old.path, staging.path().join(i.to_string())).is_ok();
+                if !restored {
+                    return Err(JobError::Io {
+                        path: staging.keep(),
+                        source: std::io::Error::other(format!(
+                            "export failed ({source}), recovery files kept here"
+                        )),
+                    });
+                }
+                return Err(JobError::Io { path, source });
             }
-            for (saved, original) in backups.into_iter().rev() {
-                restored &= fs::rename(saved, original).is_ok();
-            }
-            if !restored {
-                return Err(JobError::Io {
-                    path: staging.keep(),
-                    source: std::io::Error::other(format!(
-                        "export failed ({source}), recovery files kept here"
-                    )),
-                });
-            }
-            return Err(JobError::Io { path, source });
         }
     }
     Ok(())
@@ -183,7 +173,7 @@ mod tests {
     }
 
     #[test]
-    fn imported_exports_keep_originals_and_report_the_actual_names() {
+    fn exports_keep_originals_and_report_the_actual_names() {
         let dest = tempfile::tempdir().unwrap();
         let stage = tempfile::tempdir_in(dest.path()).unwrap();
         let mut files = [
@@ -199,7 +189,7 @@ mod tests {
         for i in 0..3 {
             fs::write(stage.path().join(i.to_string()), format!("new {i}")).unwrap();
         }
-        install(stage, &mut files, Existing::Keep).unwrap();
+        install(stage, &mut files).unwrap();
         assert_eq!(files[0].path, dest.path().join("model-3.step"));
         assert_eq!(files[1].path, dest.path().join("lid-2.stl"));
         assert_eq!(files[2].path, dest.path().join("model.3mf"));
@@ -219,7 +209,7 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
-    fn imported_export_rollback_keeps_links_and_removes_numbered_siblings() {
+    fn export_rollback_keeps_links_and_removes_numbered_siblings() {
         let dest = tempfile::tempdir().unwrap();
         let stage = tempfile::tempdir_in(dest.path()).unwrap();
         let mut files = [
@@ -231,7 +221,7 @@ mod tests {
         std::os::unix::fs::symlink(&other, &files[0].path).unwrap();
         fs::write(stage.path().join("0"), "edited").unwrap();
         // Missing second staged artifact fails after the first publication.
-        assert!(install(stage, &mut files, Existing::Keep).is_err());
+        assert!(install(stage, &mut files).is_err());
         assert_eq!(files[0].path, dest.path().join("model-2.step"));
         assert!(!files[0].path.exists());
         assert!(dest.path().join("model.step").is_symlink());
@@ -240,7 +230,7 @@ mod tests {
     }
 
     #[test]
-    fn failure_on_last_file_restores_prior_files_and_removes_new_entries() {
+    fn failure_on_last_file_preserves_prior_files_and_removes_only_new_entries() {
         let dest = tempfile::tempdir().unwrap();
         let stage = tempfile::tempdir_in(dest.path()).unwrap();
         let mut files = [
@@ -250,11 +240,16 @@ mod tests {
         ];
         fs::write(&files[0].path, "old step").unwrap();
         fs::write(&files[2].path, "old mesh").unwrap();
-        // Force a late I/O failure after the old mesh has already moved.
+        // The missing mesh fails after two new files have been published.
         fs::write(stage.path().join("0"), "new step").unwrap();
         fs::write(stage.path().join("1"), "new lid").unwrap();
-        assert!(install(stage, &mut files, Existing::Replace).is_err());
-        assert_eq!(fs::read(&files[0].path).unwrap(), b"old step");
+        assert!(install(stage, &mut files).is_err());
+        assert_eq!(
+            fs::read(dest.path().join("model.step")).unwrap(),
+            b"old step"
+        );
+        assert_eq!(files[0].path, dest.path().join("model-2.step"));
+        assert!(!files[0].path.exists());
         assert!(!files[1].path.exists());
         assert_eq!(fs::read(&files[2].path).unwrap(), b"old mesh");
         assert_eq!(fs::read_dir(dest.path()).unwrap().count(), 2);
@@ -262,7 +257,7 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
-    fn a_symlink_is_replaced_without_writing_through_it() {
+    fn a_symlink_and_its_target_survive_a_successful_export() {
         let dest = tempfile::tempdir().unwrap();
         let stage = tempfile::tempdir_in(dest.path()).unwrap();
         let mut files = [file(dest.path(), "model.step")];
@@ -270,10 +265,40 @@ mod tests {
         fs::write(&other, "old").unwrap();
         std::os::unix::fs::symlink(&other, &files[0].path).unwrap();
         fs::write(stage.path().join("0"), "new").unwrap();
-        install(stage, &mut files, Existing::Replace).unwrap();
+        install(stage, &mut files).unwrap();
+        assert_eq!(files[0].path, dest.path().join("model-2.step"));
+        assert_eq!(
+            fs::read_link(dest.path().join("model.step")).unwrap(),
+            other
+        );
         assert_eq!(fs::read(&other).unwrap(), b"old");
         assert_eq!(fs::read(&files[0].path).unwrap(), b"new");
         assert!(!files[0].path.is_symlink());
+    }
+
+    #[test]
+    fn concurrent_exports_claim_different_names_without_replacing_each_other() {
+        let dest = tempfile::tempdir().unwrap();
+        let start = std::sync::Barrier::new(2);
+        let publish = |content: &str| {
+            let stage = tempfile::tempdir_in(dest.path()).unwrap();
+            fs::write(stage.path().join("0"), content).unwrap();
+            let mut files = [file(dest.path(), "model.step")];
+            start.wait();
+            install(stage, &mut files).unwrap();
+            let [saved] = files;
+            saved.path
+        };
+        let (first, second) = std::thread::scope(|scope| {
+            let a = scope.spawn(|| publish("first"));
+            let b = scope.spawn(|| publish("second"));
+            (a.join().unwrap(), b.join().unwrap())
+        });
+        assert_ne!(first, second);
+        assert_eq!(fs::read(first).unwrap(), b"first");
+        assert_eq!(fs::read(second).unwrap(), b"second");
+        assert!(dest.path().join("model.step").is_file());
+        assert!(dest.path().join("model-2.step").is_file());
     }
 
     #[test]

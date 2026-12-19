@@ -4,7 +4,7 @@ import json
 from types import SimpleNamespace
 
 import pytest
-from build123d import Box, Cylinder, Pos
+from build123d import Box, Cylinder, Pos, Rot, export_step, import_step
 from pydantic import ValidationError
 
 from hotend_engine.checks.contract import target_sha256
@@ -134,3 +134,59 @@ def test_submicron_interference_over_a_large_area_still_blocks_drive():
     parts = pair(Box(35, 35, 100), Box(50, 50, 80) - Box(34.9999992, 34.9999992, 90))
     ok, _, data = measure(parts, "drive", max_play_deg=5, profile_limits={"side_gap": [0, 0.4]})
     assert ok is False and data["overlap_mm3"] > 0.001
+
+
+@pytest.mark.parametrize("sign", [-1, 1])
+@pytest.mark.parametrize("round_stock", [True, False])
+def test_blind_rectangular_seat_measures_recess_and_all_walls_after_step(tmp_path, sign, round_stock):
+    # Offset insert in a 4 mm deep recess, leaving a 0.2 mm adhesive gap.
+    stock = Cylinder(12, 12) if round_stock else Box(24, 22, 12)
+    mount = Pos(10, -25, 30) * Rot(Y=90)
+    holder = mount * (stock - Pos(1, 2, 5 * sign) * Box(8.6, 4.4, 6))
+    item = mount * Pos(1.1, 2, 3.95 * sign) * Box(8, 4, 3.5)
+    assert export_step(holder, tmp_path / "housing.step")
+    parts = pair(item, import_step(tmp_path / "housing.step"))
+    row, = run_queries(parts, ({"kind": "joint_profile", "axis": "x",
+                                "moving": "item", "fixed": "holder"},))
+    assert row["ok"] and row["bore_type"] == "blind" and row["opening_sign"] == sign
+    assert row["floor_mm"] == pytest.approx(8)
+    assert row["seat_depth_mm"] == pytest.approx(4)
+    assert row["seat_gap_mm"] == pytest.approx(0.2)
+    assert row["flush_mm"] == pytest.approx(-0.3)
+    assert row["engagement_mm"] == pytest.approx(3.5)
+    options = {"axis": "x", "seat_at": [10 + sign * 2, -23, 29], "gap_mm": 0.2}
+    limits = {"floor": [8, 8], "seat_depth": [4, 4], "flush": [-0.31, -0.29],
+              "side_gap": [0.2, 0.4], "engagement": [3.5, 4]}
+    ok, reason, data = measure(parts, "seat", profile_limits=limits, **options)
+    assert ok is True, reason
+    assert data["profile_mm"]["side_gap"] == pytest.approx([0.2, 0.4])
+    for name, bounds in [("floor", [9, 10]), ("flush", [-0.1, 0.1]), ("side_gap", [0.2, 0.3])]:
+        ok, reason, _ = measure(parts, "seat", profile_limits=limits | {name: bounds}, **options)
+        assert ok is False and name in reason
+
+
+def test_blind_rectangular_seat_does_not_count_protrusion_as_engagement():
+    stock = Box(24, 20, 8)
+    holder = stock - Pos(0, 0, 4) * Box(8, 6, 6)
+    parts = pair(Pos(0, 0, 3) * Box(7, 5, 4), holder)
+    options = {"seat_at": [0, 0, 1], "gap_mm": 0,
+               "profile_limits": {"engagement": [3, 3], "flush": [1, 1]}}
+    assert measure(parts, "seat", **options)[0] is True
+    # A good depth and flush offset cannot establish contact at another point.
+    assert measure(parts, "seat", **(options | {"seat_at": [6, 0, 1]}))[0] is False
+    # A small hole, enclosed void or side opening invalidates the stock proof.
+    for changed in (holder - Pos(3, 0, 0) * Cylinder(0.2, 12),
+                    holder - Pos(0, 0, -1) * Box(1, 1, 1),
+                    holder - Pos(8, 0, 4) * Box(12, 6, 6)):
+        met, _, _ = measure(pair(parts[0].shape, changed), "seat", **options)
+        assert met is None
+
+
+def test_uncertain_floor_and_corner_contacts_do_not_certify_a_drive_or_free_rotation():
+    pocket = Box(18, 18, 10) - Pos(0, 0, 5) * Box(5.2, 5.2, 10)
+    partly_embedded = Pos(0, 0, 4 - 0.00001) * Box(5, 5, 8)
+    almost_tangent = (2 ** 0.5) * 5 - 0.0000005
+    through = Box(18, 18, 10) - Box(almost_tangent, almost_tangent, 12)
+    for parts in (pair(partly_embedded, pocket), pair(Box(5, 5, 12), through)):
+        assert measure(parts, "drive", max_play_deg=10)[0] is None
+        assert measure(parts, "free_rotation")[0] is None

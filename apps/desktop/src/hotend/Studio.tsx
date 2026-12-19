@@ -138,6 +138,7 @@ export function Studio() {
   const runText = useHotend((state) => state.run?.text.length ?? 0);
   const sliceKey = useHotend((state) => `${state.slice?.summary.sha256 ?? ""}:${String(state.sliceStale)}:${state.quality}`);
   const materialId = useHost((state) => state.settings?.material.id ?? null);
+  const printerId = useHost((state) => state.settings?.printer_id);
   const layout = useShownLayout();
   const scroll = useStudioUi((state) => state.scroll);
   const still = useReducedMotion() === true;
@@ -217,9 +218,9 @@ export function Studio() {
   // Entering Prepare lays the pieces out; entering Print asks for the review.
   useEffect(() => {
     if (!loaded || current === null || !hasResult) return;
-    if (stage === "prepare" && problems === 0 && materialId !== null && !running) void store.getState().enterPrepare(materialId);
+    if (stage === "prepare" && problems === 0 && materialId !== null && !running) void store.getState().enterPrepare(materialId, printerId);
     if (stage === "print") void store.getState().enterPrint();
-  }, [loaded, current, hasResult, stage, problems, materialId, running, sliceKey, store]);
+  }, [loaded, current, hasResult, stage, problems, materialId, printerId, running, sliceKey, store]);
 
   // "Show me" belongs to one version on one stage: another version, an older one or
   // another stage gets every part back.

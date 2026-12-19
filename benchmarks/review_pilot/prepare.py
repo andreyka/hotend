@@ -55,8 +55,12 @@ def stage(out):
                     "assert all(pathlib.Path(m.__file__).is_relative_to(sys.argv[1]) "
                     "for m in (hotend_agent,hotend_engine,hotend_fit))"), str(frozen)],
                    check=True)
+    # The snapshot adds a test module and preserves the original source
+    # timestamps. A shared target directory can supply a newer binary from
+    # a different checkout with the same crate name. Isolate each candidate.
     with (out / "build.jsonl").open("wb") as log:
         subprocess.run(["cargo", "test", "--offline", "--locked", "-p", "hotend-core",
+                        "--target-dir", str(out / "target"),
                         "--lib", "--no-run", "--message-format=json"], cwd=frozen,
                        check=True, stdout=log)
     with (out / "build.jsonl").open() as log:

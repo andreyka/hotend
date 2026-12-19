@@ -174,7 +174,7 @@ impl Core {
             crate::modeling::DesignTurn::for_correction(scope.intent, scope.target)
         };
         scope.intent = design.interface_intent;
-        let context = self.turn_context(&chat, provider.kind, history.is_empty(), text)?;
+        let context = self.turn_context(&chat, provider.kind, history.is_empty(), text, &design)?;
         let grant = inner
             .egress
             .begin_run_with_effort(

@@ -57,6 +57,8 @@ export const commands = {
 	measure_run: (projectId: string, chatId: string, queries: Value[], options?: InvokeOptions) => __TAURI_INVOKE<Value[]>("measure_run", { projectId, chatId, queries }, options),
 	/**  Builds a model script and stores it as the chat's next version if it built. */
 	model_build: (projectId: string, chatId: string, code: string, params: { [key in string]: number }, note: string, options?: InvokeOptions) => __TAURI_INVOKE<BuildReport>("model_build", { projectId, chatId, code, params, note }, options),
+	/**  Rebuild the specified current version for the latest settings, keeping its sizes. */
+	version_rebuild: (projectId: string, chatId: string, version: number, options?: InvokeOptions) => __TAURI_INVOKE<BuildReport>("version_rebuild", { projectId, chatId, version }, options),
 	/**
 	 *  Rebuilds the chat's current version with one size changed. A refused value is a
 	 *  report without a version.

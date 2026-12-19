@@ -1204,7 +1204,7 @@ def test_opt_in_review_is_forwarded_and_separately_metered(
         stdout, stderr = "", ""
         if command[3] == "chat":
             chats.append(command)
-            assert kwargs["timeout"] >= 1900 + 2700
+            assert kwargs["timeout"] is None
             assert command[command.index("--review-rounds") + 1] == str(rounds)
             result = _review_line(undocumented="private reviewer words")
             if not rounds:

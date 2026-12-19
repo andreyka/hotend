@@ -45,7 +45,9 @@ review. Missing versions or STEP files yield `null`. Report regressions and gaps
 
 Desktop and CLI evaluations default to review off. Pass `--review-rounds 3` to opt in.
 Use 0 for report only or 1 through 5 for bounded fixes. Review may send more project
-data and images to the provider, cost extra and add up to 45 minutes per message.
+data and images to the provider, cost extra and may add up to two hours per message by default.
+The runner lets Hotend enforce its own [run and job limits](../../docs/MESSAGE_LIMITS.md#long-running-jobs)
+so the core can finish recording the final version and usage.
 
 `cost_usd` estimates base chat only. `review` separately records outcomes, fixes,
 findings, tokens and estimated cents where available. Neither accounts for cache

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import math
+
 from .prismatic import inspect_prismatic
 from .turned import inspect_turned
 
@@ -18,7 +20,7 @@ def inspect_joint(moving, fixed, axis: str) -> dict | None:
     turned = inspect_turned(moving, fixed, axis)
     if turned:
         return {"profile": "turned", **turned}
-    linear = inspect_prismatic(moving, fixed, axis)
+    linear = inspect_prismatic(moving, fixed, axis, include_blind=True)
     if linear and linear["engagement_mm"] > _EPS:
         return {"profile": "prismatic", **linear}
     return None
@@ -26,6 +28,15 @@ def inspect_joint(moving, fixed, axis: str) -> dict | None:
 
 def _values(section, req):
     yield "engagement", [section["engagement_mm"]]
+    if section.get("kind") == "blind":
+        for name in ("floor", "seat_depth", "flush"):
+            yield name, [section[name + "_mm"]]
+    if section["profile"] == "polygonal":
+        # Only call the clearance a wall-to-wall gap when the flats oppose.
+        if abs(section["phase"]) <= 1e-9:
+            radius = section["radius_mm"] * math.cos(math.pi / section["sides"])
+            yield "side_gap", [section["apothem_mm"] - radius]
+        return
     if section["profile"] == "prismatic":
         gaps = section["gaps_mm"]
         # An open channel has a support face but no opposing wall on that axis.
@@ -39,9 +50,6 @@ def _values(section, req):
         return
 
     yield "radial_gap", [section["min_radial_gap_mm"], section["max_radial_gap_mm"]]
-    if section["kind"] == "blind":
-        for name in ("floor", "seat_depth", "flush"):
-            yield name, [section[name + "_mm"]]
     if req.behavior == "retention":
         # Translating the socket is the reverse of translating the pin.
         positive = (req.travel_mm > 0) == (section["pin"] == "moving")

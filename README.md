@@ -33,8 +33,9 @@ and orientation. A small test piece can help check a critical interface.
 Choose **Open STEP** or run `hotend project import-step part.step --name "Bracket"`.
 The file opens locally as version 1. Ask for a change such as “Enlarge the
 mounting hole to 6 mm and keep the other holes where they are.” Check the new
-version with **Measure** or revert to the original. Exporting into a folder with
-an existing model uses a numbered filename for these projects.
+version with **Measure** or revert to the original. If an export name
+is taken, Hotend keeps the existing file and shows the numbered name it used.
+This applies to generated designs, imported STEP projects and gauge files.
 
 Use a self-contained .step or .stp file up to 64 MiB containing closed solids.
 Hotend keeps a local copy and preserves the solids' positions. It does not recover
@@ -49,6 +50,19 @@ code to your chosen provider. Check critical interfaces before printing.
 bed contact and overhangs. A requested wall thickness remains a design requirement.
 A model that exceeds the bed size can still be reviewed at its original scale.
 A failed printer limit still blocks slicing and print proposals.
+
+An explicit minimum applies even to a small patch. Hotend flags measured
+shortfalls on new builds and when opening older results that recorded them.
+An estimated minimum stays advisory. Wall sampling can miss local defects.
+If changing a dimension leaves the saved bodies identical, Hotend flags it
+for inspection. Rounding or a size used only by a check can explain that.
+
+When you change the printer, material, nozzle or calibration, a new slice can
+still use the original geometry. Print review marks affected evidence out of
+date. Choose **Rebuild for current settings** or run `hotend rebuild` to check
+the saved script and sizes again. This creates a separate version even for a
+design without sliders. Inspect the new shape and slice that version before
+handoff. Hotend keeps the original version and never starts a print for you.
 
 For a moving assembly, describe what should move and what should stay put.
 For example, “The knob must turn the shaft, and the shaft should spin freely
@@ -116,6 +130,10 @@ Inspection never authorizes printing. See the [offline evaluation](benchmarks/ma
 - **Fit trials.** Check [clearance across manufacturing variation](docs/FIT_TOLERANCES.md)
   and [phone case retention and release](docs/CASE.md). Build a [matched threaded pair](docs/THREADS.md) to test a custom
   profile and clearance before committing to the full design.
+- **Large models.** Local builds and STEP imports get 15 minutes per job, or
+  30 minutes on constrained machines. Hotend queues work when capacity is tight.
+  [Long-running jobs](docs/MESSAGE_LIMITS.md#long-running-jobs) explains the
+  optional override, cancellation and the job log.
 - **Message limits.** Set a [request or token reservation limit](docs/MESSAGE_LIMITS.md)
   for the designer, automatic reviews and corrections together. Both are optional.
 - **The agent cannot print.** It can only propose a job. You review a summary computed from
@@ -126,6 +144,18 @@ Inspection never authorizes printing. See the [offline evaluation](benchmarks/ma
   the web, within limits the core enforces, and records its sources.
 
 ## Benchmarks
+
+On December 19, a development build with the engineering checks scored
+**0.7631** across 17 CAD-bench tasks. The v0.1.5 source control scored
+**0.7701**. Both built all 17 parts and received full credit on the same nine.
+These were fresh supervised bridge runs scored locally. The later v0.1.6
+runtime and reviewer changes have no separate CAD-bench score.
+
+In an offline stress check, the updated runtime completed both STEP imports
+in each of two rounds at 0.30 CPU. The earlier runtime timed out on the larger
+file in both rounds. In the functional checks, the stronger checker correctly
+resolved 23 of 60 decisions and left 37 open, unchanged from the prior run.
+[Results and testing conditions](https://hotend.dev/benchmarks/).
 
 On December 18 a development build scored **0.7156** across 17 public CAD-bench
 tasks with automatic review off. All 17 exported valid STEP files. Nine earned
@@ -441,6 +471,7 @@ downgrades and uninstall still need testing on Windows.
 | v0.1.3 pre-release | Back up before updating. Earlier builds may not recognize new feature edits, gear recipes or motion checks. Keep the newer version for projects that use them. |
 | v0.1.4 pre-release | Back up before updating. Use this version or newer for imported STEP projects, split copies and assembly checks with radial clearance targets. |
 | v0.1.5 pre-release | Back up before updating. Keep this version or newer for projects using the new assembly frames and interface checks. Check your automatic review preference after updating. |
+| v0.1.6 pre-release | Back up before updating. Rebuild older projects to refresh measurements and print checks. Check the saved review setting before enabling a reviewer. |
 | Earlier projects | Saved scripts and reports remain in history. Older fit records with a different identity hash may reopen a question. Verify the fit again before relying on it. |
 
 ## Install on Windows
@@ -455,12 +486,12 @@ You need:
   `wsl --install --no-distribution` installs it and `wsl --update` updates it;
 - about 8 GB free on the drive of your user folder, and an internet connection.
 
-Download the [v0.1.5 Windows pre-release](https://github.com/andreyka/hotend/releases/tag/v0.1.5).
+Download the [v0.1.6 Windows pre-release](https://github.com/andreyka/hotend/releases/tag/v0.1.6).
 The installer is unsigned. Before
 running it, compare the following result with the SHA-256 shown on the release page.
 
 ```powershell
-Get-FileHash .\Hotend-Setup-0.1.5.exe -Algorithm SHA256
+Get-FileHash .\Hotend-Setup-0.1.6.exe -Algorithm SHA256
 ```
 
 What Setup does step by step, how to update and uninstall, where your key is kept, what to do
@@ -565,6 +596,7 @@ data directory: `--data-dir`, else `HOTEND_DATA_DIR`, else the platform's data f
 | `hotend demo [--out <dir>] [--simulate-print]` | The offline end-to-end run on a cable box: describe, contract, code (the first version fails a check), fix, checks, views, mesh, prepare and slice, pending print job, G-code check with the confirmation summary. With `--simulate-print`, and only after you type `yes` at the terminal, the job runs on the simulated printer to its end. Uses its own data directory inside `<dir>` |
 | `hotend project import-step <file> [--name <name>]` | Start a project with an editable local copy of a STEP model |
 | `hotend project new <name>` / `list` / `show [<project>]` | Projects, their versions, print jobs and conversation |
+| `hotend rebuild [--project <p>] [--chat <chat>] [--json]` | Rebuilds the current saved design and sizes with the current settings. |
 | `hotend build <model.py> [--param k=v] [--project <p>]` | Builds a model script in the sandbox and stores it as the next version of the project (named after the file by default) |
 | `hotend param set <name> <value>` | Rebuilds the current version with one parameter changed, as a new version |
 | `hotend versions` / `hotend revert <n>` | Lists the versions; makes an earlier one current again (nothing is removed) |

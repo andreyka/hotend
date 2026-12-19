@@ -187,3 +187,52 @@ def build(p,ctx):
     }
     assert_eq!(fx.current(), 1);
 }
+
+#[tokio::test]
+async fn selective_repair_replays_an_inferred_square_drive_on_the_export() {
+    let Some(fx) = fixture("selective_square_drive", |s| s.review.selective = true).await else {
+        return;
+    };
+    let loose = crate::purpose::with_test_use(
+        r#"
+from build123d import Box, Cylinder
+PARAMS = {}
+def build(p, ctx):
+    shaft = Box(5, 5, 12)
+    knob = Cylinder(8, 6) - Box(7.2, 7.2, 10)
+    return {"shaft": shaft, "knob": knob}
+"#,
+    );
+    let keyed = loose.replace("7.2, 7.2", "5.2, 5.2");
+    designs(&fx.upstream, "toolu_guess", &loose, "Aligned the parts.");
+    says(&fx.upstream, &format!("Drive remains unresolved. {LOOKED}"));
+    says(
+        &fx.upstream,
+        &json!({"verdict":"fix","findings":[
+            {"row":"general","kind":"contradiction","doubt":"The square shaft can spin.",
+             "why":"The diagonal clears this socket. Retest the angular stop.","where":"test:1"}
+        ]})
+        .to_string(),
+    );
+    designs(&fx.upstream, "toolu_key", &keyed, "Narrowed the socket.");
+    let run = fx.maker_says("Make a knob that turns the shaft.").await;
+    let Some(Step::Ended { summary }) = run.review_result().await.unwrap() else {
+        panic!("no review")
+    };
+    assert_eq!(summary.end, "verified_correction", "{summary:?}");
+    assert_eq!((summary.reviews, summary.fixes, fx.current()), (1, 1, 2));
+    let requests = fx.requests();
+    assert_eq!(requests.len(), 6);
+    assert!(
+        requests[4]
+            .to_string()
+            .contains("z axis through (0, 0, 0) mm")
+    );
+    let row = fx.core.files_read_back(&fx.project, 2).await.unwrap();
+    assert!(row.step_verified());
+    let report = &row.data["step_interfaces"][0];
+    assert_eq!(report["parts"], json!(["shaft", "knob"]));
+    assert_eq!(report["met"], true);
+    assert_eq!(report["comparison"], "same");
+    assert_eq!(report["measurements"]["rotation_axis"]["pin"], "shaft");
+}

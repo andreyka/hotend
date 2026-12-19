@@ -1091,3 +1091,63 @@ fn a_maker_can_revise_a_signed_offset_but_not_switch_its_datums() {
         );
     }
 }
+
+#[test]
+fn a_resize_preview_tracks_both_rails_but_never_replays_an_old_measurement() {
+    let rails = |n| measured_extent("span", "Rail length", n, &["inner_rail", "outer_rail"], "x");
+    let mut before = rails(86.0);
+    let mut after = rails(93.5);
+    // Equal values on another part do not give it a dependency on span.
+    let stop = measured_extent("stop_size", "Stop width", 86.0, &["stop"], "y");
+    for model in [&mut before, &mut after] {
+        model.params.extend(stop.params.clone());
+        model.param_specs.extend(stop.param_specs.clone());
+        model.checks.extend(stop.checks.clone());
+    }
+    let edit = DesignTurn::for_maker("Set span to 93.5 mm");
+    let data: Value = serde_json::from_str(&edit.linked_targets(&before).unwrap()).unwrap();
+    assert_eq!(
+        data,
+        json!({
+            "parameters_mm": {"span": 93.5},
+            "requirements_mm": {"inner_rail_span":{"extent":93.5}, "outer_rail_span":{"extent":93.5}}
+        })
+    );
+    let mut missed = after.clone();
+    missed.checks[1] = before.checks[1].clone();
+    assert!(check(2, &before, &missed, None, Some(&edit)).is_err());
+    check(2, &before, &after, None, Some(&edit)).unwrap();
+    edit.remember(3, &after);
+    assert!(edit.linked_targets(&after).is_none());
+    let next = DesignTurn::for_maker("Round the corners of the stop.");
+    assert!(next.linked_targets(&after).is_none());
+    assert!(check(3, &after, &before, None, Some(&next)).is_err());
+}
+
+#[test]
+fn a_resize_preview_requires_a_clear_maker_edit_and_measured_evidence() {
+    let mut model = measured_extent("strut", "Strut length", 78.0, &["brace"], "x");
+    for message in [
+        "Keep the strut at its current length.",
+        "If needed, set strut to 88 mm.",
+        "Set strut to 88 mm. Do not proceed.",
+        "> set strut to 88 mm",
+        "Set strut to 88 mm
+Set strut to 86 mm",
+        "Set strut to 88 mm
+Make the brace 91 mm long.",
+    ] {
+        assert!(
+            DesignTurn::for_maker(message)
+                .linked_targets(&model)
+                .is_none(),
+            "{message}"
+        );
+    }
+    let edit = DesignTurn::for_maker("Set strut to 88 mm");
+    assert!(edit.linked_targets(&model).is_some());
+    model.checks[0].data["provenance"] = json!("guessed");
+    assert!(edit.linked_targets(&model).is_none());
+    model.param_specs.get_mut("strut").unwrap().provenance = "guessed".into();
+    assert!(edit.linked_targets(&model).is_none());
+}

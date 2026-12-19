@@ -293,3 +293,18 @@ def test_an_oblique_journal_cannot_be_tipped_to_claim_a_drive():
     met, _, data = interface(env, req)
     assert met is None and data["axis_conflict"]["angle_deg"] == pytest.approx(30)
     assert data["axis_conflict"]["pin_offset_mm"] == pytest.approx(0)
+
+
+@pytest.mark.parametrize("behavior", ["drive", "free_rotation"])
+def test_explicit_rotating_socket_names_the_bar_and_suppresses_a_duplicate(behavior):
+    shaft = Pos(0, 0, 5) * Box(5, 5, 12)
+    housing = Box(16, 16, 10) - Pos(0, 0, 4) * Box(5.3, 5.3, 12)
+    req = target(behavior, **({"max_play_deg": 5} if behavior == "drive" else {}))
+    env = scene(housing, shaft, intent=behavior, req=req)
+    assert not screen_intent(env)
+    met, _, data = interface(env, req)
+    assert met is (behavior == "drive")
+    # Engagement runs from the end of the shaft at -1 to the mouth at +5.
+    assert data["rotation_axis"] == {"center": (0, 0, 2), "axis": "z",
+                                     "pin": "fixed", "socket": "moving"}
+    assert interface(env, req.model_copy(update={"min_engagement_mm": 2}))[0] is None

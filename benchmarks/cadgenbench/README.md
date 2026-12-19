@@ -48,7 +48,11 @@ Read `inputs.json` for dataset counts, `run/run.json` for the bundle hash and mo
 
 ## Live runs and local archives
 
-Only `--execute-paid` enables inference. This sends the prepared briefs, measurements and images to the selected model provider and can incur substantial charges. Agree on the model, effort and budget first. The meter counts calls across design, corrections and review. Its 500,000 output tokens per case are a technical allowance. There is no hard dollar limit. Concurrency defaults to one. On infrastructure failure the runner stops scheduling new cases and waits for work in progress.
+Only `--execute-paid` enables inference. This sends the prepared briefs, measurements and images to the selected model provider and can incur substantial charges. Agree on the model, effort and budget first. The meter counts calls across design, corrections and review. Its 500,000 output tokens per case are a technical allowance. There is no hard dollar limit. Concurrency defaults to one. `--n-concurrent` sets an upper bound. The runner reserves
+one CPU and 2 GiB for the host and budgets two CPUs and 8 GiB per container.
+It accounts for the Docker daemon's limits and the client's available resources.
+When capacity cannot be read, it schedules one trial at a time. The manifest
+records `requested_workers` and `workers`. On infrastructure failure the runner stops scheduling new cases and waits for work in progress.
 
 For an authorized run, set `OPENAI_API_KEY` locally. Replace `--smoke` with `--execute-paid --model MODEL_ID` (bare OpenAI model ID), use a fresh path such as `$RUNS/live-01` and keep the model settings fixed across all 81 cases. For Gemini set `GEMINI_API_KEY`, use `--execute-paid --provider gemini --model gemini-4-neon` and omit `--effort`. Use `--smoke --provider gemini` for the local protocol test. Keep the raw results private.
 

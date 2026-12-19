@@ -87,23 +87,26 @@ impl Slicing {
     /// The print summary of `version`. A fault reading the store counts as no slice.
     pub fn print_summary(&self, project_id: &str, version: u32) -> PrintSummary {
         match self.slice_state(project_id, version) {
-            SliceState::Current { plates, count } => PrintSummary {
-                // The guesses a requirement rests on, as in the verdict.
-                rows: crate::modeling::verdict_text::with_guesses(
-                    summary_text::rows(&plates, count).unwrap_or_default(),
-                    &self
-                        .modeler
-                        .version_detail(project_id, version)
-                        .map(|detail| {
-                            self.modeler
-                                .guesses_of(project_id, version, &detail.result)
-                                .0
-                        })
-                        .unwrap_or_default(),
-                ),
-                slice_row: None,
-                block: summary_text::block(&plates, count),
-            },
+            SliceState::Current { plates, count } => {
+                let Ok(detail) = self.printable_version(project_id, version) else {
+                    return PrintSummary {
+                        slice_row: summary_text::no_slice_row(),
+                        ..PrintSummary::default()
+                    };
+                };
+                let open = self
+                    .modeler
+                    .guesses_of(project_id, version, &detail.result)
+                    .0;
+                PrintSummary {
+                    rows: crate::modeling::verdict_text::with_guesses(
+                        summary_text::rows(&plates, count).unwrap_or_default(),
+                        &open,
+                    ),
+                    slice_row: None,
+                    block: summary_text::block(&plates, count),
+                }
+            }
             SliceState::OtherSettings => PrintSummary {
                 slice_row: summary_text::slice_other_settings_row(),
                 ..PrintSummary::default()

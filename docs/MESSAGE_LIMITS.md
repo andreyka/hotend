@@ -40,6 +40,41 @@ tool fees, web services and camera monitoring. Updated rates, tokenization
 and caching also affect actual charges. Use the provider's billing controls
 for an account-wide spending limit.
 
+## Long-running jobs
+
+No configuration is needed. A geometry job, including a STEP import, normally
+gets 15 minutes. On smaller machines or when available memory is low it gets
+30 minutes. The window and each CLI process run at most two geometry jobs
+at once. A second slot needs eight logical CPUs and, where memory information
+is available, 10 GiB free. Linux also considers cgroup v2 memory limits.
+Independent CLI processes have separate queues.
+
+Waiting for a slot does not consume the job's time. The overall conversation
+clock keeps running. Look for `queue_ms` and `wall_limit_s` in the job audit
+entry to distinguish a long wait from slow geometry. You can cancel a chat
+while its job waits or runs.
+
+For a very large model you can set a local limit in seconds before launching
+Hotend. This example gives the import one hour.
+
+```sh
+HOTEND_GEOMETRY_SECONDS=3600 hotend project import-step assembly.step --name Assembly
+```
+
+Use a positive whole number up to 21600 (six hours). Hotend caps larger
+values at six hours and uses automatic timing for zero or invalid input.
+The override affects jobs using the standard geometry budget. Parameter
+sweeps get at least 30 minutes and stop starting more settings after ten
+minutes. Feature parsing and parameter planning get 90 seconds each.
+A full plate has a separate one-hour slicer limit.
+
+A designer run and an optional review cycle each have a two-hour backstop.
+For a geometry override longer than one hour, these rise to twice the job
+limit. An individual review gets an hour or the geometry budget plus ten
+minutes, whichever is longer. A stalled worker still stops inside the sandbox.
+Request, token, memory, file and process limits remain in effect. Print
+confirmation and printer status checks keep their existing expiry times.
+
 ## What happens at a limit
 
 A successful model write saves a version. As the deadline approaches,

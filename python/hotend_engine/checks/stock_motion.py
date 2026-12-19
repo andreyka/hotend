@@ -1,23 +1,61 @@
-"""Exact contact for a simple aligned rectangular drive and a coaxial stop."""
+"""Exact contact for a straight sided drive and a coaxial stop."""
 
 from __future__ import annotations
 
 import math
 
 from .engagement import overlap_volume
+from .interface_features import RotationAxis
 from .intersect import OVERLAP_TOLERANCE_MM3, boolean_solids
+from .polygonal import polygonal_pair, polygonal_turn
 from .prismatic import inspect_prismatic
 
 
-def rectangular_pair(a, b, axis):
+def stock_pair(a, b, axis):
     """A housing can be the moving member. Geometry names the bar."""
-    for bar, socket in ((a, b), (b, a)):
-        if len(bar.faces()) != 6:
-            continue
-        profile = inspect_prismatic(bar, socket, axis)
+    counts = [len(s.faces()) for s in (a, b)]
+    if min(counts) == 6 and 7 <= max(counts) <= 32:
+        bar_fixed = counts[1] == 6
+        bar, socket = (b, a) if bar_fixed else (a, b)
+        profile = inspect_prismatic(bar, socket, axis, include_blind=True)
         if profile and profile["engagement_mm"] > 1e-6:
-            return {"profile": "prismatic", **profile}
-    return None
+            return {"profile": "prismatic", "bar_fixed": bar_fixed, **profile}
+    return polygonal_pair(a, b, axis, counts)
+
+
+def stock_axis(profile, names):
+    """Identify one common line on an enclosed centered bar and its housing."""
+    bar, socket = names[::-1] if profile.get("bar_fixed") else names
+    axis = profile["axis"]
+    if profile["profile"] == "polygonal":
+        return RotationAxis(bar, socket, tuple(profile["center"]), axis)
+    if not profile["closed"]:
+        return None
+    i = "xyz".index(axis)
+    center, opening = list(profile["moving_center"]), profile["opening_center"]
+    if any(abs(center[j] - opening[j]) > 1e-6 for j in range(3) if j != i):
+        return None
+    # Use the midpoint of the actual engagement, even on a protruding shaft.
+    start = max(center[i] - profile["moving_size"][i] / 2,
+                opening[i] - profile["opening_size"][i] / 2)
+    center[i] = start + profile["engagement_mm"] / 2
+    return RotationAxis(bar, socket, tuple(center), axis)
+
+
+def stock_axes(shapes, names):
+    a, b = (shapes[n] for n in names)
+    for axis in "xyz":
+        if profile := stock_pair(a, b, axis):
+            line = stock_axis(profile, names)
+            if line is not None:
+                yield line
+
+
+def stock_turn(a, b, profile, req, data):
+    """Return a ruling or let the caller check the whole rotation independently."""
+    if profile["profile"] == "polygonal":
+        return polygonal_turn(a, b, profile, req, data)
+    return rectangular_turn(a, b, profile, req, data)
 
 
 def turned_stop(profile, travel):
@@ -55,6 +93,8 @@ def rectangular_turn(a, b, profile, req, data):
     if overlap > OVERLAP_TOLERANCE_MM3:
         data["overlap_mm3"] = overlap
         return False, f"the stock overlaps by {overlap:.6g} mm³ before rotation"
+    if profile.get("seat_gap_mm", 0.) < -1e-8:
+        return None, "possible floor interference below the volume threshold"
     if req.min_engagement_mm is not None:
         return None, "minimum journal engagement requires continuous cylindrical walls"
     u, v = (profile["moving_size"][i] for i in across)
@@ -70,6 +110,9 @@ def rectangular_turn(a, b, profile, req, data):
         if available < diagonal - 1e-6:
             angle = math.atan2(other, width) - math.acos(available / diagonal)
             stops.append(max(0., math.degrees(angle)))
+    if not stops and clearance < -1e-9:
+        return None, "near-tangent corner contact is unresolved"
+    data["drive_profile"] = {"profile": "rectangular", "can_spin": not stops}
     if stops:
         play = data["first_contact_deg"] = min(stops)
         if req.behavior == "free_rotation":

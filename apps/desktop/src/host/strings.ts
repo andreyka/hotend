@@ -145,6 +145,13 @@ export const H = {
   },
   printer: {
     card: "Bambu Lab X2D",
+    sliceOnly: "Slice only",
+    sliceNote: "Hotend can slice for this printer. File verification and print delivery are available only for the X2D.",
+    change: "Change printer in Slicer",
+    nozzle: "Fitted nozzle",
+    nozzleAssumed: "0.4 mm (assumed)",
+    nozzleNote: "Choose the nozzle actually fitted. Checked slicing requires a 0.4 mm nozzle. Rebuild the model after changing size.",
+    petgNote: "PETG cannot use the Cool Plate. If raised adhesion blocks Textured PEI, a High Temp or Engineering Plate with glue can be used. Choose one only if you have fitted it.",
     tag: "Simulated",
     setup:
       "This version never sends a print or a command to a real printer. Everything up to the print is real; the print itself is simulated, or you save the sliced file for a USB drive or Bambu Connect.",
@@ -484,13 +491,16 @@ export const H = {
   plates: [
     { id: "cool", label: "Cool Plate" },
     { id: "textured-pei", label: "Textured PEI Plate" },
+    { id: "high-temp", label: "High Temp Plate" },
+    { id: "engineering", label: "Engineering Plate" },
   ],
   slicer: {
     verdicts: {
       ok: "Works",
-      warn: "Not tested with Hotend",
-      refuse: "Too old to run safely",
-      refused: "Too old to run safely",
+      allow: "Works",
+      warn: "Usable with a warning",
+      refuse: "Blocked",
+      refused: "Blocked",
       missing: "Not found",
     } as Record<string, string>,
     standIn: "Stand-in",
@@ -499,7 +509,11 @@ export const H = {
     standInFor: (kind: string) =>
       `Stand-in for ${({ "bambu-studio": "Bambu Studio", "prusa-slicer": "PrusaSlicer", "orca-slicer": "OrcaSlicer" } as Record<string, string>)[kind] ?? kind}`,
     standInState: "Estimates only",
-    inUse: "In use",
+    current: (name: string) => `Active printer · ${name}`,
+    switch: (name: string) => `Switch to ${name}`,
+    confirmSwitch: (from: string, to: string) =>
+      `This changes the printer from ${from} to ${to}. Recheck the fitted nozzle, plate and material, then prepare the layout again.`,
+    cancel: "Cancel",
     choose: "Choose program…",
     chooseTitle: (name: string) => `Choose the ${name} program`,
     notFound: "Not found",

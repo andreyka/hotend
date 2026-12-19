@@ -79,6 +79,15 @@ enum Command {
     Project(ProjectCommand),
     /// Build a model script in the sandbox and store it as the project's next version.
     Build(BuildArgs),
+    /// Rebuild the current saved design with the current printer settings, keeping its sizes.
+    Rebuild {
+        #[command(flatten)]
+        project: ProjectArg,
+        #[command(flatten)]
+        chat: ChatArg,
+        #[arg(long)]
+        json: bool,
+    },
     /// Run model checks on the current version. Use --only exported_files to check its files.
     Checks(ChecksArgs),
     /// Export a version as STEP, 3MF or STL.
@@ -284,7 +293,7 @@ struct ExportArgs {
     /// Export only this part; repeat for several (default: all).
     #[arg(long = "part", value_name = "NAME")]
     parts: Vec<String>,
-    /// Folder to write into; it must exist.
+    /// Existing output folder. Taken names get a number, preserving earlier files.
     #[arg(long, default_value = ".", value_name = "DIR")]
     out: PathBuf,
 }
@@ -404,7 +413,7 @@ struct GaugeArgs {
     /// The nozzle the gauge is printed with (default: the printer's main nozzle).
     #[arg(long)]
     nozzle: Option<i64>,
-    /// Folder to write the gauge plate into; it must exist.
+    /// Existing output folder. Gauges and previews get numbered names on collision.
     #[arg(long, default_value = ".", value_name = "DIR")]
     out: PathBuf,
     #[arg(long)]
@@ -1160,6 +1169,11 @@ async fn run(cli: Cli) -> Result<(), CliError> {
         Command::Demo(args) => demo::run(args.out, args.simulate_print, data_dir).await,
         Command::Project(command) => commands::project(command, data_dir).await,
         Command::Build(args) => commands::build(args, data_dir).await,
+        Command::Rebuild {
+            project,
+            chat,
+            json,
+        } => ops::rebuild(project, chat, json, data_dir).await,
         Command::Checks(args) => commands::checks(args, data_dir).await,
         Command::Export(args) => commands::export(args, data_dir).await,
         Command::Param(command) => ops::param(command, data_dir).await,

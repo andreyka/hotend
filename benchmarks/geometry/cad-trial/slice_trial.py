@@ -20,7 +20,7 @@ def trial(directory, source, expected, param=None, value=None):
     check = compare(expected, step)
     assert check["passed"], check
     output = subprocess.run(cli + ["slice", "--json"], check=True,
-                            timeout=240, text=True, stdout=subprocess.PIPE)
+                            text=True, stdout=subprocess.PIPE)
     report = json.loads(output.stdout)["record"]["summary"]
     assert report["status"] == "ok" and report["slicer"]["name"] == "Bambu Studio"
     assert report["layers"] > 0 and report["time_s"] > 0

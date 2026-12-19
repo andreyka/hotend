@@ -280,7 +280,9 @@ def test_the_working_rules_are_all_there() -> None:
         "Derive simple offsets directly in code.",
         "Saved rules protect formulas, inputs and style ranges.",
         "Resolve your own estimates without asking.",
+        "Use `set_parameter` only for one slider with unchanged targets.",
         "Apply new measurements, dependent requirements and geometry in one edit.",
+        "Recheck all affected mates from the same datum.",
         'Say "checked", never "guaranteed"',
         # the print-preparation summary is read and acted on
         "Read all of its answer",

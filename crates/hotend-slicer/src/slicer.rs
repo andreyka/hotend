@@ -102,13 +102,17 @@ pub struct SlicerConfig {
 
 impl SlicerConfig {
     /// The defaults: no explicit executables, demo profiles only, the built-in version
-    /// policy and the sandbox's `slicer` limits.
+    /// policy and up to an hour for a full plate. Profile probes keep their short limits.
     pub fn new() -> Result<Self, SlicerError> {
         Ok(Self {
             executables: HashMap::new(),
             profile_dir: None,
             policy: VersionPolicy::builtin()?,
-            limits: Profile::Slicer.default_limits(),
+            limits: Limits {
+                wall_seconds: 3600,
+                cpu_seconds: 4 * 3600,
+                ..Profile::Slicer.default_limits()
+            },
             output_limits: OutputLimits::default(),
             system_profiles: None,
             default_bed_type: None,
@@ -2040,6 +2044,22 @@ mod tests {
     #![allow(clippy::unwrap_used)]
     use super::*;
     use crate::job::FilamentAssignment;
+
+    #[test]
+    fn full_plate_gets_more_time_with_unchanged_memory_and_disk_limits() {
+        let limits = SlicerConfig::new().unwrap().limits;
+        let profile = Profile::Slicer.default_limits();
+        assert_eq!(limits.wall_seconds, 3600);
+        assert_eq!(limits.cpu_seconds, 4 * limits.wall_seconds);
+        assert_eq!(
+            Limits {
+                wall_seconds: profile.wall_seconds,
+                cpu_seconds: profile.cpu_seconds,
+                ..limits
+            },
+            profile
+        );
+    }
 
     fn job(dir: &Path, filaments: Vec<FilamentAssignment>) -> SliceJob {
         SliceJob {

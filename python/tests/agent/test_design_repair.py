@@ -138,6 +138,54 @@ def test_repair_feedback_cannot_repeat_script_text_as_instructions(failure, cue)
     assert result["usage"]["requests"] == 4
 
 
+@pytest.mark.parametrize("kind", PROVIDERS)
+def test_resize_after_a_rejected_slider_keeps_the_prior_assembly_and_checks_linked_parts(
+    kind: str,
+) -> None:
+    first, _ = run([WRITE, DONE], [OK], kind=kind, request="Make two rails and a separate stop.")
+    move = ("set_parameter", {"name": "span", "value": 93.5})
+    index = ("list_features", {})
+    edit = ("edit_features", {
+        "version": 2, "preserve_parts": ["stop"],
+        "edits": [
+            {"kind": "parameter", "name": "span",
+             "replacement": json.dumps({"default": 93.5, "provenance": "measured", "unit": "mm"})},
+            *[{"kind": "requirement", "name": part + "_span", "replacement": json.dumps({
+                "id": part + "_span", "kind": "dimension", "name": "length", "axis": "x",
+                "part": part, "value": 93.5, "tolerance": 0.1, "params": ["span"],
+                "provenance": "measured",
+            })} for part in ("inner_rail", "outer_rail")],
+        ],
+    })
+    conflict = refusal("design_conflict", "No version was saved. Apply the maker's edit to "
+                       "inner_rail_span. PRIVATE_SCRIPT_TEXT")
+    features = text_outcome("Version 2. parameter span | may affect inner_rail, outer_rail")
+    result, core = run(
+        [move, "The slider failed.", index, edit, "Both rail lengths checked."],
+        [conflict, features, text_outcome("status: ok\nversion: 3 created and now current")],
+        kind=kind, request="Set span to 93.5 mm", history=first["history"],
+    )
+    assert core.tool_calls == [move, index, edit]
+    history = result["history"]
+    assert history[:len(first["history"])] == first["history"]
+    current = json.dumps(history[len(first["history"]):])
+    assert "set_parameter leaves numeric CONTRACT targets fixed" in current
+    assert "Recheck each mating part" in current
+    assert "Apply a maker correction only to the named inputs and linked targets" in current
+    assert "Do not rely on that change" not in core.text()
+
+
+@pytest.mark.parametrize(("tool", "outcome", "message"), [
+    (EDIT, CONFLICT, "Set wall to 2 mm. Do not retry."),
+    (EDIT, PRINT_BLOCKED, "Set wall to 2 mm."),
+    (WRITE, CONFLICT, "Add a chamfer."),
+    (EDIT, text_outcome("status: ok\nerror (design_conflict): simulated"), "Set wall to 2 mm."),
+])
+def test_resize_guidance_needs_a_failed_repairable_slider_call(tool, outcome, message) -> None:
+    result, _ = run([tool, "What should I check?"], [outcome], request=message)
+    assert "set_parameter leaves numeric CONTRACT targets fixed" not in json.dumps(result["history"])
+
+
 def test_repair_limits_later_writes_and_cannot_propose_a_failed_draft() -> None:
     result, core = run([WRITE, DONE, ("propose_print", {}), EDIT, WRITE, "Still blocked."],
                        [CHECK, CONFLICT])

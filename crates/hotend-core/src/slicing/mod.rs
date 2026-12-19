@@ -23,7 +23,7 @@ use serde_json::{Value, json};
 
 use crate::import;
 use crate::jobs::JobScope;
-use crate::modeling::{Modeler, ModelingError, Preparation};
+use crate::modeling::{Modeler, ModelingError, Preparation, VersionDetail};
 use crate::settings::PreviewsMode;
 use crate::slicer::{
     HOTEND_MADE_PREVIEWS, PlacedPiece, PlateRenders, SliceBackend, SliceError, SliceRequest,
@@ -46,6 +46,20 @@ impl Slicing {
 
     pub(crate) fn modeler(&self) -> &Arc<Modeler> {
         &self.modeler
+    }
+
+    /// Use the effective checks, including corrections to historical wall
+    /// measurements, even when a slice or print proposal already exists.
+    pub(crate) fn printable_version(
+        &self,
+        project_id: &str,
+        number: u32,
+    ) -> Result<VersionDetail, SliceFailure> {
+        let detail = self.modeler.version_detail(project_id, number)?;
+        match detail.version.status {
+            VersionStatus::Ok => Ok(detail),
+            VersionStatus::CheckError => Err(SliceFailure::FailedChecks { version: number }),
+        }
     }
 
     fn slice_backend(&self) -> Result<Arc<dyn SliceBackend>, SliceError> {
@@ -182,19 +196,12 @@ impl Slicing {
         relaid: bool,
         known: &mut SliceAuditFacts,
     ) -> Result<SliceOutcome, SliceFailure> {
-        let version = self
-            .modeler
-            .store()
-            .version(project_id, number)
-            .map_err(ModelingError::from)?;
-        known.version = Some(version.number);
-        printable(&version)?;
+        known.version = Some(number);
+        let VersionDetail {
+            version, result, ..
+        } = self.printable_version(project_id, number)?;
         let backend = self.slice_backend()?;
         let settings = self.modeler.settings().map_err(ModelingError::from)?;
-        let result = self
-            .modeler
-            .version_detail(project_id, version.number)?
-            .result;
         let piece = match test_piece {
             None => None,
             Some(name) => Some(
@@ -554,8 +561,7 @@ impl Slicing {
     }
 
     /// The newest stored slice of the whole version, with the preparation it was made from;
-    /// `None` when the version was not sliced or its files are gone. A test piece's slice is
-    /// never this one.
+    /// `None` if no eligible slice remains. A test piece's slice is never this one.
     pub fn stored_slice(
         &self,
         project_id: &str,
@@ -578,22 +584,21 @@ impl Slicing {
         else {
             return Ok(None);
         };
+        // Previously sliced geometry can lose its eligibility after a
+        // correction to the saved checks. Never offer that slice as current.
+        let Ok(detail) = self.printable_version(project_id, version) else {
+            return Ok(None);
+        };
         let (summary_rows, print_rows) = self.outcome_rows(project_id, version);
         let plate = record.job["plate"]
             .as_u64()
             .and_then(|plate| u32::try_from(plate).ok())
             .unwrap_or(1);
-        let test_piece_offer = self
+        let open = self
             .modeler
-            .version_detail(project_id, version)
-            .ok()
-            .and_then(|detail| {
-                let open = self
-                    .modeler
-                    .guesses_of(project_id, version, &detail.result)
-                    .0;
-                offer_of(&detail.result, &open, &preparation, plate, &summary)
-            });
+            .guesses_of(project_id, version, &detail.result)
+            .0;
+        let test_piece_offer = offer_of(&detail.result, &open, &preparation, plate, &summary);
         Ok(Some(SliceOutcome {
             record,
             summary,
@@ -665,12 +670,7 @@ impl Slicing {
         test_piece: Option<&str>,
     ) -> Result<PendingPrintJob, SliceFailure> {
         self.slice_backend()?;
-        let version = self
-            .modeler
-            .store()
-            .version(project_id, number)
-            .map_err(ModelingError::from)?;
-        printable(&version)?;
+        let version = self.printable_version(project_id, number)?.version;
         let store = self.modeler.store();
         let (record, _) = self
             .slice_of_the_layout(project_id, version.number, test_piece)?
@@ -754,16 +754,6 @@ fn offer_of(
         .find(|layout| layout.index == plate)?;
     let grams = summary.filament.iter().map(|use_| use_.grams).sum();
     crate::modeling::test_pieces::offer(result, open, layout, grams)
-}
-
-/// A version goes towards the printer only if every error-severity check passed.
-fn printable(version: &crate::store::Version) -> Result<(), SliceFailure> {
-    match version.status {
-        VersionStatus::Ok => Ok(()),
-        VersionStatus::CheckError => Err(SliceFailure::FailedChecks {
-            version: version.number,
-        }),
-    }
 }
 
 /// What a slice's audit entry names, collected while the slice runs: a slice that fails

@@ -126,6 +126,38 @@ def image(repo, bundle, out):
         )
 
 
+CASE_CPUS = 2
+CASE_GIB = 8
+
+
+def parallelism(requested, cpus, available_bytes):
+    """Leave a core and 2 GiB for the desktop and the Docker daemon."""
+    by_cpu = (cpus - 1) // CASE_CPUS
+    by_ram = ((available_bytes >> 30) - 2) // CASE_GIB
+    return max(1, min(requested, by_cpu, by_ram))
+
+
+def worker_count(requested):
+    if requested == 1:
+        return 1
+    # The daemon can run in a smaller VM than this client. Use both bounds.
+    try:
+        info = subprocess.check_output(
+            ["docker", "info", "--format", "{{.NCPU}} {{.MemTotal}}"],
+            text=True, timeout=15,
+        )
+        cpus, memory = map(int, info.split())
+        if hasattr(os, "sched_getaffinity"):
+            cpus = min(cpus, len(os.sched_getaffinity(0)))
+        for line in Path("/proc/meminfo").read_text().splitlines():
+            if line.startswith("MemAvailable:"):
+                memory = min(memory, int(line.split()[1]) * 1024)
+                break
+    except (ValueError, OSError, IndexError, subprocess.SubprocessError):
+        return 1
+    return parallelism(requested, cpus, memory)
+
+
 def run_case(image_id, out, name, live, provider="openai"):
     result = out / "run" / name
     result.mkdir()
@@ -134,8 +166,8 @@ def run_case(image_id, out, name, live, provider="openai"):
         "run",
         "--rm",
         "-i",
-        "--cpus=2",
-        "--memory=8g",
+        f"--cpus={CASE_CPUS}",
+        f"--memory={CASE_GIB}g",
         "--pids-limit=512",
         "--network",
         "bridge" if live else "none",
@@ -349,6 +381,8 @@ def main():
         ]
     (out / "run").mkdir()
     image_id = image(args.benchcad.resolve(), args.bundle.resolve(), out)
+    workers = worker_count(args.n_concurrent)
+    print(f"Running up to {workers} cases at once (requested {args.n_concurrent})", flush=True)
     write(
         out / "run/run.json",
         dict(
@@ -357,11 +391,13 @@ def main():
             model=model,
             effort=args.effort,
             attempts=len(selected),
+            requested_workers=args.n_concurrent,
+            workers=workers,
             bundle_sha256=sha(args.bundle),
             image=image_id,
         ),
     )
-    dispatch(selected, args.n_concurrent, image_id, out, live, args.provider)
+    dispatch(selected, workers, image_id, out, live, args.provider)
     report = preflight(out / "run", tasks)
     report["coverage"] = coverage(out, selected, report)
     write(out / "preflight.json", report)

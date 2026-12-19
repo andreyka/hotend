@@ -1111,6 +1111,108 @@ async fn a_version_built_for_another_material_says_so_when_it_is_prepared() {
 }
 
 #[tokio::test]
+async fn material_change_expires_heat_evidence_until_a_parameterless_rebuild() {
+    let Some((_tmp, core)) = opened("material change", fast()).await else {
+        return;
+    };
+    let mut settings = Settings {
+        plate_type: Some(PLATE.to_owned()),
+        previews: hotend_core::PreviewsMode::HotendMade,
+        ..Settings::default()
+    };
+    settings.material.id = "petg-basic".into();
+    settings.material.family = "PETG".into();
+    core.settings_set(settings.clone()).await.unwrap();
+    let id = core.project_create("Dashboard stand").await.unwrap().id;
+    let code = r#"from build123d import Box
+PARAMS = {}
+CONTRACT = {"name":"stand", "parts":["stand"], "requirements":[
+    {"id":"heat", "kind":"heat_limit", "place":"car_cabin", "place_from":"said", "provenance":"guessed"},
+    {"id":"wall", "kind":"wall_min", "part":"stand", "value":1.5, "provenance":"measured"}]}
+USE = {"kind":"stand", "characteristics":[
+    {"id":"takes_heat", "what":"Kept in a car", "feature":"block", "proof":{"requirement":"heat"}},
+    {"id":"thick", "what":"Walls at least 1.5 mm", "feature":"base", "proof":{"requirement":"wall"}}]}
+def build(p, ctx):
+    return {"stand": Box(40, 30, 10)}
+"#;
+    let built = core
+        .model_build(&id, None, code, Default::default(), "")
+        .await
+        .unwrap();
+    assert!(built.version.is_some(), "{:?}", built.result.error);
+    let original = built.version.unwrap();
+    assert!(original.params.is_empty());
+    let heat = |review: &PrintReview| {
+        review
+            .use_table
+            .as_ref()
+            .unwrap()
+            .rows
+            .iter()
+            .find(|r| r.id == "takes_heat")
+            .unwrap()
+            .clone()
+    };
+    async fn review(core: &Core, id: &str) -> PrintReview {
+        core.slice_run(id, None, "demo-0.20mm", None, None)
+            .await
+            .unwrap();
+        let job = core.print_propose(id, None, "", None).await.unwrap();
+        // Review only. The simulated printer has PLA loaded and cannot review a PETG spool.
+        let review = core
+            .print_review(&job.id, DeliveryChoice::BambuConnect)
+            .await
+            .unwrap();
+        core.print_cancel(&job.id).await.unwrap();
+        review
+    }
+    settings.material.id = "pla-generic".into();
+    settings.material.family = "PLA".into();
+    core.settings_set(settings.clone()).await.unwrap();
+    let stale = review(&core, &id).await;
+    let row = heat(&stale);
+    assert_eq!(row.state, "stale");
+    assert!(row.open && row.line.contains("rebuild") && !row.line.contains("checked on the model"));
+    assert!(
+        stale
+            .use_table
+            .unwrap()
+            .rows
+            .iter()
+            .any(|r| r.id == "thick" && r.state == "checked")
+    );
+    assert!(stale.fits.is_empty() && stale.proven.is_empty() && stale.design_review.is_none());
+    assert!(stale.review_offer.is_none());
+    assert!(stale.warnings.iter().any(|w| w.code == "built_for_other"));
+
+    // No irreversible invalidation of the original evidence.
+    let pla = settings.clone();
+    settings.material.id = "petg-basic".into();
+    settings.material.family = "PETG".into();
+    core.settings_set(settings).await.unwrap();
+    assert_eq!(heat(&review(&core, &id).await).state, "on_guess");
+    core.settings_set(pla).await.unwrap();
+    let fresh = core
+        .version_rebuild(&id, None, original.number)
+        .await
+        .unwrap()
+        .version
+        .unwrap();
+    assert_eq!(fresh.parent, Some(original.number));
+    assert_eq!(fresh.code_sha256, original.code_sha256);
+    assert!(core.slice_get(&id, None).await.unwrap().is_none());
+    assert!(
+        core.version_rebuild(&id, None, original.number)
+            .await
+            .is_err()
+    );
+    let now = review(&core, &id).await;
+    assert_eq!(heat(&now).state, "not_met");
+    assert!(!now.warnings.iter().any(|w| w.code == "built_for_other"));
+    assert!(core.simulated_printer_wire_log().is_empty());
+}
+
+#[tokio::test]
 async fn a_wrong_value_is_answered_as_one_not_as_a_broken_machine() {
     let test = "a_wrong_value_is_answered_as_one_not_as_a_broken_machine";
     let Some(fixture) = sliced(test, fast()).await else {
