@@ -275,6 +275,13 @@ const compareRows = builds.map(b => `<tr>
 <th scope="row"><a href="${hotend}/commit/${b.commit}">${labels.get(b.prompt_revision)} .${b.prompt_revision.split('.').at(-1)}</a></th>
 ${b.runs.map((r,i) => `<td data-round="Run ${i+1}">${score4(r.score)}</td>`).join('')}
 <td data-round="Mean">${score4(b.mean)}</td></tr>`).join('\n');
+function verifyWeightedScore(r) {
+  assert.deepEqual(Object.keys(r.tiers).sort(),Object.keys(weights).sort());
+  assert.ok(Object.values(r.tiers).every(numeric));
+  const score = Object.entries(weights).reduce((s,[tier,w]) => s+w*r.tiers[tier]/10,0);
+  assert.ok(numeric(r.score) && Math.abs(r.score-score)<1e-12);
+}
+
 // The December 17 pairs and December 15 comparison are separate experiments.
 // Keep the newer aggregate file free of prompts, files and task-level results.
 const pairedFile = 'cad-bench-2026-12-17.json';
@@ -298,10 +305,7 @@ for (const b of paired.builds) {
   assert.match(b.commit,shaRE);
   assert.deepEqual(b.runs.map(r => r.round), ['A','B']);
   for (const r of b.runs) {
-    assert.deepEqual(Object.keys(r.tiers).sort(),Object.keys(weights).sort());
-    assert.ok(Object.values(r.tiers).every(numeric));
-    const score = Object.entries(weights).reduce((s,[tier,w]) => s+w*r.tiers[tier]/10,0);
-    assert.ok(numeric(r.score) && Math.abs(r.score-score)<1e-12);
+    verifyWeightedScore(r);
     for (const key of ['submitted','built','reviewed']) assert.equal(r[key],study.tasks);
     for (const n of [r.full_credit,r.first_cad,r.first_all_checks,r.revision_requests])
       assert.ok(Number.isInteger(n) && n>=0 && n<=r.submitted);
@@ -326,12 +330,63 @@ const pairRows = paired.builds.map(b => `<tr>
 <td data-round="First pass">${sum(b.runs,'first_cad')}/${attempts}</td>
 ${b.runs.map(r=>`<td data-round="Run ${r.round}">${score4(r.score)}</td>`).join('')}
 <td data-round="Mean">${score4(b.mean)}</td></tr>`).join('\n');
+// Review was off for all three December 18 runs. Compare only within this group.
+const bridgeFile = 'cad-bench-2026-12-18.json';
+const bridge = JSON.parse(read(bridgeFile));
+const {previous, current, local_checks: exportsChecked} = bridge;
+const bridgeRuns = [...previous, current];
+assert.equal(bridgeFile, `cad-bench-${bridge.date}.json`);
+assert.equal(bridge.benchmark, 'CAD-bench');
+assert.equal(bridge.revision, study.revision);
+assert.equal(bridge.metric, study.metric);
+assert.equal(bridge.tasks, study.tasks);
+assert.equal(bridge.development_snapshot, true);
+assert.equal(bridge.official_submission, false);
+assert.equal(bridge.automatic_review, false);
+assert.deepEqual(bridgeRuns.map(r => r.prompt_revision), ['2026-12-18.2','2026-12-18.2','2026-12-18.3']);
+assert.equal(previous[0].source_sha256, previous[1].source_sha256);
+assert.notEqual(previous[0].source_sha256, current.source_sha256);
+assert.ok(Math.abs(bridge.previous_mean-mean(previous.map(r => r.score))) < 1e-12);
+assert.equal(bridge.recurring_zero, 1);
+for (const r of bridgeRuns) {
+  verifyWeightedScore(r);
+  assert.match(r.source_sha256, /^[a-f0-9]{64}$/);
+  assert.equal(r.built, bridge.tasks);
+  assert.equal(r.full_credit, 9);
+  assert.equal(r.zero, bridge.recurring_zero);
+}
+assert.equal(exportsChecked.valid_step, bridge.tasks);
+assert.equal(exportsChecked.minimum_wall_flags, 2);
+const bridgeRows = bridgeRuns.map((r,i) => `<tr>
+<th scope="row">${['Prior A','Prior B','Latest'][i]}</th>
+<td data-round="Built">${r.built}/${bridge.tasks}</td><td data-round="Full credit">${r.full_credit}</td>
+<td data-round="Zero">${r.zero}</td><td data-round="Score">${score4(r.score)}</td></tr>`).join('\n');
 const content = `<section class="run-intro" id="results" aria-labelledby="headline">
-<div class="stamp"><i></i> Supervised ChatGPT runs &nbsp; / &nbsp; <time datetime="${paired.date}">17 Dec 2026</time></div>
+<div class="stamp"><i></i> Development snapshot &nbsp; / &nbsp; <time datetime="${bridge.date}">18 Dec 2026</time></div>
 <div class="intro-line"><h1 id="headline">CAD benchmarks<span>.</span></h1>
-<p>We tested two development builds twice on the same ${study.tasks} tasks with automatic review. The <a href="/#release">0.1.4 installer</a> includes later changes.</p></div>
+<p>We ran all ${bridge.tasks} public CAD-bench tasks once with automatic review off. We tested a development build before the <a href="/#release">0.1.5 installer</a> was packaged. The installer itself has no score.</p></div>
 <div class="comparison">
-<div class="control-score"><h2>CAD-bench candidate</h2>
+<div class="control-score"><h2>Latest CAD-bench run</h2>
+<strong>${score4(current.score)}<small> / 1</small></strong>
+<p>The previous two runs averaged ${score4(bridge.previous_mean)}. One new run is too little evidence to tell whether the change will hold.</p></div>
+<div class="rounds"><table class="run-matrix">
+<caption class="sr">CAD-bench results for three development runs with automatic review off</caption>
+<thead><tr><th scope="col">Run</th><th scope="col">Built</th><th scope="col">Full credit</th><th scope="col">Zero</th><th scope="col">Score</th></tr></thead>
+<tbody>${bridgeRows}</tbody></table>
+<p>The same task scored zero in all three runs. In the latest run, all ${exportsChecked.valid_step} saved STEP files reopened with valid geometry. Hotend separately flagged ${exportsChecked.minimum_wall_flags} models for walls below the minimum thickness.</p></div>
+</div>
+<div class="rowend"><a href="${bridgeFile}" download>Download the scores (JSON) ↓</a><a href="#december-17">Earlier runs with review on ↓</a></div>
+<details class="explain" id="bridge-method"><summary>How we ran and scored the tests</summary>
+<p>Three design agents used Hotend&rsquo;s local product bridge. The latest run used prompt revision <code>${current.prompt_revision}</code>. Both earlier runs used <code>${previous[0].prompt_revision}</code>. We used the same tasks and grading scripts each time and sealed each set of submissions before grading.</p>
+<p>CAD-bench graded the exported Python programs. Its <a href="${upstream}/dataset/metric.py">weighted score</a> combines the four difficulty averages with weights of 10%, 20%, 30% and 40%, from easiest to hardest. Hotend checked the STEP files and wall thickness separately.</p>
+<p>We had seen these public tasks before. This local test carries no official ranking. It cannot establish physical fit or print quality.</p></details>
+</section>
+<section class="run-intro history" id="december-17" aria-labelledby="paired-title">
+<div class="stamp">Supervised ChatGPT runs &nbsp; / &nbsp; <time datetime="${paired.date}">17 Dec 2026</time></div>
+<h2 id="paired-title">Paired runs with automatic review</h2>
+<p class="lede">We tested two development builds twice on the same ${study.tasks} tasks with automatic review. The 0.1.4 installer includes later changes.</p>
+<div class="comparison">
+<div class="control-score"><h3>CAD-bench candidate</h3>
 <strong>${score4(candidate.mean)}<small> / 1</small></strong>
 <p>The two-run average was ${score4(delta)} higher than the control. One task accounted for ${concentration}% of that gain.</p></div>
 <div class="rounds"><table class="run-matrix">
@@ -461,6 +516,7 @@ function render(file, section) {
 render('index.html', content);
 render('models/index.html', library('internal', internal, 'Hotend workflow') + '\n' +
        library('cad_bench', cad, 'CAD-bench'));
+console.log(`Verified ${bridge.date} development run. CAD-bench ${score4(current.score)}, prior mean ${score4(bridge.previous_mean)}.`);
 console.log(`Verified ${paired.date} paired CAD-bench. Control ${score4(baseline.mean)}, candidate ${score4(candidate.mean)}. ${sum(allRuns,"submitted")} submissions.`);
 console.log(`Verified ${comparison.date} comparison. ${trials.length} runs, ${total} submissions. Control ${score4(control.mean)}.`);
 console.log(`Verified ${date} results. Workflow ${workflows}/11. CAD-bench ${shown(cad.benchmark_score)}/1.`);

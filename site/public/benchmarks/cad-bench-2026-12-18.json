@@ -1,0 +1,61 @@
+{
+  "date": "2026-12-18",
+  "benchmark": "CAD-bench",
+  "revision": "f1084c3d345f859ba48a4bd9d5c95bccca7dcb46",
+  "metric": "benchmark_score",
+  "development_snapshot": true,
+  "official_submission": false,
+  "automatic_review": false,
+  "method": "Three designers used Hotend's local product bridge. All runs used the same 17 public tasks and grading scripts. We sealed the submissions before grading. The team had seen the tasks before. This development snapshot predates the 0.1.5 installer.",
+  "tasks": 17,
+  "previous": [
+    {
+      "prompt_revision": "2026-12-18.2",
+      "source_sha256": "e135a31f689dd334bf3e9689746c75e4feaffdbb4ee42159632c79e34619d591",
+      "score": 0.7115785969955255,
+      "tiers": {
+        "easy": 1.0,
+        "medium": 0.9678284924848075,
+        "hard": 0.8889794969221998,
+        "insane": 0.3782976235547602
+      },
+      "built": 17,
+      "full_credit": 9,
+      "zero": 1
+    },
+    {
+      "prompt_revision": "2026-12-18.2",
+      "source_sha256": "e135a31f689dd334bf3e9689746c75e4feaffdbb4ee42159632c79e34619d591",
+      "score": 0.7141800597587576,
+      "tiers": {
+        "easy": 1.0,
+        "medium": 0.9678284924848075,
+        "hard": 0.8887965832588586,
+        "insane": 0.3849384657103464
+      },
+      "built": 17,
+      "full_credit": 9,
+      "zero": 1
+    }
+  ],
+  "previous_mean": 0.7128793283771415,
+  "current": {
+    "prompt_revision": "2026-12-18.3",
+    "source_sha256": "2abc37efad1e53d6947b3a0823b72614f87fb8776c076a00b6a554022239ecef",
+    "score": 0.7155525448213501,
+    "tiers": {
+      "easy": 1.0,
+      "medium": 0.9678284924848075,
+      "hard": 0.904749132729602,
+      "insane": 0.3764052662637701
+    },
+    "built": 17,
+    "full_credit": 9,
+    "zero": 1
+  },
+  "recurring_zero": 1,
+  "local_checks": {
+    "valid_step": 17,
+    "minimum_wall_flags": 2
+  }
+}

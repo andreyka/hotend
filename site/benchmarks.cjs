@@ -26,6 +26,13 @@ const base = new URL('/benchmarks/', process.argv[2]);
     }
     const comparison = await (await get('comparison.json')).json();
     const {cad_bench: study, benchcad_samples: sample} = comparison;
+    const bridgeFile = 'cad-bench-2026-12-18.json';
+    const bridge = await (await get(bridgeFile)).json();
+    assert.equal(bridge.automatic_review,false);
+    assert.equal(bridge.official_submission,false);
+    assert.equal(bridge.development_snapshot,true);
+    assert.equal(bridge.current.score,0.7155525448213501);
+    assert.equal(bridge.previous_mean,0.7128793283771415);
     const pairedFile = 'cad-bench-2026-12-17.json';
     const paired = await (await get(pairedFile)).json();
     const [control,candidate] = paired.builds;
@@ -68,19 +75,31 @@ const base = new URL('/benchmarks/', process.argv[2]);
       await page.setViewportSize({width,height:860});
       await page.goto(base.href);
       assert.equal(await page.locator('#release time').getAttribute('datetime'),latest.date);
-      assert.equal(await page.locator('#results time').getAttribute('datetime'),paired.date);
-      assert.equal(await page.locator('header a[download]').getAttribute('href'),pairedFile);
-      assert.equal(await page.locator('#results .intro-line a').getAttribute('href'),'/#release');
-      assert.equal(await page.locator('#results a[download]').getAttribute('href'),pairedFile);
-      assert.equal(await page.locator('#results .control-score strong').textContent(),candidate.mean.toFixed(4)+' / 1');
-      assert.equal(await page.locator('#results tbody tr').count(),2);
+      const snapshot = page.locator('#results');
+      assert.equal(await snapshot.locator('time').getAttribute('datetime'),bridge.date);
+      assert.equal(await page.locator('header a[download]').getAttribute('href'),bridgeFile);
+      assert.equal(await snapshot.locator('.intro-line a').getAttribute('href'),'/#release');
+      assert.equal(await snapshot.locator('a[download]').getAttribute('href'),bridgeFile);
+      assert.equal(await snapshot.locator('.control-score strong').textContent(),bridge.current.score.toFixed(4)+' / 1');
+      assert.ok((await snapshot.locator('.control-score p').textContent()).includes(bridge.previous_mean.toFixed(4)));
+      assert.deepEqual(await snapshot.locator('tbody td').allTextContents(),
+        [...bridge.previous,bridge.current].flatMap(r => ['17/17','9','1',r.score.toFixed(4)]));
+      assert.match(await snapshot.locator('.rounds p').textContent(),/same task scored zero.*flagged 2 models/);
+      await snapshot.locator('summary').click();
+      assert.ok(await snapshot.locator('details p').first().isVisible());
+      assert.deepEqual(await snapshot.locator('details code').allTextContents(),['2026-12-18.3','2026-12-18.2']);
+      assert.match(await snapshot.locator('details').textContent(),/no official ranking/);
+      assert.equal(await page.locator('#december-17 time').getAttribute('datetime'),paired.date);
+      assert.equal(await page.locator('#december-17 a[download]').getAttribute('href'),pairedFile);
+      assert.equal(await page.locator('#december-17 .control-score strong').textContent(),candidate.mean.toFixed(4)+' / 1');
+      assert.equal(await page.locator('#december-17 tbody tr').count(),2);
       for (const [i,b] of paired.builds.entries()) {
-        const tr = page.locator('#results tbody tr').nth(i);
+        const tr = page.locator('#december-17 tbody tr').nth(i);
         assert.deepEqual(await tr.locator('td').allTextContents(),
           [i===0?'26/34':'30/34',...b.runs.map(x=>x.score.toFixed(4)),b.mean.toFixed(4)]);
         assert.equal(await tr.locator('a').getAttribute('href'),'https://github.com/andreyka/hotend/commit/'+b.commit);
       }
-      assert.match(await page.locator('#results .control-score p').textContent(),/0[.]0178.*72%/);
+      assert.match(await page.locator('#december-17 .control-score p').textContent(),/0[.]0178.*72%/);
       await page.locator('#paired-method summary').click();
       assert.ok(await page.locator('#paired-method p').first().isVisible());
       assert.match(await page.locator('#paired-method').textContent(),/no separate CAD-bench score/);
@@ -173,6 +192,6 @@ const base = new URL('/benchmarks/', process.argv[2]);
       assert.match(await page.locator('body').innerText(),/427[.]52/);
     }
     assert.deepEqual(errors,[]);
-    console.log('Paired CAD-bench scores, 28 release results,',files.length,'release exports, 11 archived exports and viewers verified on phone and desktop.');
+    console.log('Product bridge and paired CAD-bench scores, 28 release results,',files.length,'release exports, 11 archived exports and viewers verified on phone and desktop.');
   } finally { await browser.close() }
 })().catch(error=>{console.error(error);process.exitCode=1});

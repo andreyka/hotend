@@ -44,8 +44,15 @@ blender --background --python studio/render.py -- section 1800
 
 ## Benchmark results
 
-The [results page](public/benchmarks/index.html) leads with the December 17
-[paired CAD-bench runs](public/benchmarks/cad-bench-2026-12-17.json).
+The [results page](public/benchmarks/index.html) leads with the December 18
+[CAD-bench development snapshot](public/benchmarks/cad-bench-2026-12-18.json).
+The product bridge ran once with prompt revision 2026-12-18.3 and twice with
+2026-12-18.2, with automatic review off throughout. Keep the local STEP and
+wall checks separate from the weighted score. These runs predate the 0.1.5
+installer. Publish only aggregate results and source digests for this test.
+
+The December 17 [paired runs](public/benchmarks/cad-bench-2026-12-17.json)
+used automatic review.
 The renderer checks the difficulty weights, the two means, coverage and
 the difference between a first CAD pass and a pass including printer checks.
 The [manufacturing pilot](../benchmarks/manufacturing/README.md) has a separate

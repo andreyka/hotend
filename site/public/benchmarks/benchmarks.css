@@ -198,10 +198,10 @@ table,tbody,th,td{display:block;width:100%}thead{display:none}table{margin-top:2
 
 /* Link run pairs to their exact source, keeping older experiments distinct. */
 .run-matrix th a span{margin-left:6px;font:400 13px var(--mono);color:#555f61}
-.run-intro :is(#history-title,#diagnostics-title,#placement-title){font:680 clamp(31px,3.8vw,55px)/1.07 var(--display);letter-spacing:-.05em;margin:12px 0 22px}
+.run-intro :is(#paired-title,#history-title,#diagnostics-title,#placement-title){font:680 clamp(31px,3.8vw,55px)/1.07 var(--display);letter-spacing:-.05em;margin:12px 0 22px}
 .history .lede{max-width:76ch;margin-bottom:34px}
 .intro-line p a{text-decoration:underline;text-underline-offset:3px}
-.history .lede code{display:inline;padding:0;font:500 .88em var(--mono)}
+.history .lede code,#bridge-method code{display:inline;padding:0;font:500 .88em var(--mono)}
 #december-15>.stamp{margin-bottom:16px}
 .diagnostics .sample-note{border-top:1px solid var(--hair);padding-block:21px}
 @media(max-width:760px){

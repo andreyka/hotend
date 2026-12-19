@@ -4,7 +4,7 @@ const fs = require('node:fs/promises');
 const origin = new URL(process.argv[2]).origin;
 const path = require('node:path');
 const local = name => path.join(__dirname,'public',name);
-const digest = 'fc0246e300965594a91f3229d2ee6969baa0236ed39c5dd8877ff0d3ed53d787';
+const digest = 'bae44569308aff227d48c94998e632e2b31d0bbfb551c9a11a95934973a4ef89';
 
 (async() => {
   await fs.mkdir(path.join(__dirname, 'proofs'), {recursive:true});
@@ -104,10 +104,10 @@ const digest = 'fc0246e300965594a91f3229d2ee6969baa0236ed39c5dd8877ff0d3ed53d787
       await p.click('#copy');
       await p.waitForSelector('#copy:has-text("Copied")');
       assert.equal(await p.evaluate(()=>navigator.clipboard.readText()),digest);
-      assert.equal(await p.getAttribute('.installer','href'),'https://github.com/andreyka/hotend/releases/download/v0.1.4/Hotend-Setup-0.1.4.exe');
-      assert.equal(await p.getAttribute('.checksum-link','href'),'https://github.com/andreyka/hotend/releases/download/v0.1.4/SHA256SUMS');
-      assert.equal(await p.locator('.file span').first().textContent(),'Hotend-Setup-0.1.4.exe');
-      assert.match(await p.locator('.package p').textContent(),/380 MB installer is unsigned/);
+      assert.equal(await p.getAttribute('.installer','href'),'https://github.com/andreyka/hotend/releases/download/v0.1.5/Hotend-Setup-0.1.5.exe');
+      assert.equal(await p.getAttribute('.checksum-link','href'),'https://github.com/andreyka/hotend/releases/download/v0.1.5/SHA256SUMS');
+      assert.equal(await p.locator('.file span').first().textContent(),'Hotend-Setup-0.1.5.exe');
+      assert.match(await p.locator('.package p').textContent(),/381 MB installer is unsigned/);
       for (const file of ['bearing-mount.step','bearing.py']){
         const [download]=await Promise.all([p.waitForEvent('download'),p.click('.downloads a[download][href$="'+file+'"]')]);
         assert.equal(download.suggestedFilename(),file);

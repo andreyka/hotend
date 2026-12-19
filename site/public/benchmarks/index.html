@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>CAD and print preparation benchmarks · Hotend</title>
-  <meta name="description" content="See Hotend&rsquo;s placement and slicing results for 12 designs and paired CAD-bench scores across 68 submissions. See earlier runs, CADGenBench file checks, BenchCAD coverage and 27 models from the 0.1.2 release tests.">
+  <meta name="description" content="See how Hotend scored on 17 CAD-bench tasks with automatic review off. Compare earlier development runs, offline slicing tests and models from the 0.1.2 release.">
   <link rel="canonical" href="https://hotend.dev/benchmarks/">
   <link rel="icon" href="/favicon.svg">
   <meta property="og:image" content="https://hotend.dev/benchmarks/gallery-preview.png">
@@ -16,16 +16,47 @@
 <header class="mast"><div class="wrap bar">
 <a class="brand" href="/" aria-label="Hotend home"><img width="38" height="38" src="/favicon.svg" alt=""><span>hotend</span></a>
 <nav aria-label="Results"><a href="#results">CAD-bench</a><a href="#manufacturing">Slicing</a><a href="#benchcad">Other tests</a><a href="#archive">Archive</a></nav>
-<a class="github" href="cad-bench-2026-12-17.json" download>Scores JSON ↓</a>
+<a class="github" href="cad-bench-2026-12-18.json" download>Scores JSON ↓</a>
 </div></header>
 <main class="wrap">
 <!-- begin generated results -->
 <section class="run-intro" id="results" aria-labelledby="headline">
-<div class="stamp"><i></i> Supervised ChatGPT runs &nbsp; / &nbsp; <time datetime="2026-12-17">17 Dec 2026</time></div>
+<div class="stamp"><i></i> Development snapshot &nbsp; / &nbsp; <time datetime="2026-12-18">18 Dec 2026</time></div>
 <div class="intro-line"><h1 id="headline">CAD benchmarks<span>.</span></h1>
-<p>We tested two development builds twice on the same 17 tasks with automatic review. The <a href="/#release">0.1.4 installer</a> includes later changes.</p></div>
+<p>We ran all 17 public CAD-bench tasks once with automatic review off. We tested a development build before the <a href="/#release">0.1.5 installer</a> was packaged. The installer itself has no score.</p></div>
 <div class="comparison">
-<div class="control-score"><h2>CAD-bench candidate</h2>
+<div class="control-score"><h2>Latest CAD-bench run</h2>
+<strong>0.7156<small> / 1</small></strong>
+<p>The previous two runs averaged 0.7129. One new run is too little evidence to tell whether the change will hold.</p></div>
+<div class="rounds"><table class="run-matrix">
+<caption class="sr">CAD-bench results for three development runs with automatic review off</caption>
+<thead><tr><th scope="col">Run</th><th scope="col">Built</th><th scope="col">Full credit</th><th scope="col">Zero</th><th scope="col">Score</th></tr></thead>
+<tbody><tr>
+<th scope="row">Prior A</th>
+<td data-round="Built">17/17</td><td data-round="Full credit">9</td>
+<td data-round="Zero">1</td><td data-round="Score">0.7116</td></tr>
+<tr>
+<th scope="row">Prior B</th>
+<td data-round="Built">17/17</td><td data-round="Full credit">9</td>
+<td data-round="Zero">1</td><td data-round="Score">0.7142</td></tr>
+<tr>
+<th scope="row">Latest</th>
+<td data-round="Built">17/17</td><td data-round="Full credit">9</td>
+<td data-round="Zero">1</td><td data-round="Score">0.7156</td></tr></tbody></table>
+<p>The same task scored zero in all three runs. In the latest run, all 17 saved STEP files reopened with valid geometry. Hotend separately flagged 2 models for walls below the minimum thickness.</p></div>
+</div>
+<div class="rowend"><a href="cad-bench-2026-12-18.json" download>Download the scores (JSON) ↓</a><a href="#december-17">Earlier runs with review on ↓</a></div>
+<details class="explain" id="bridge-method"><summary>How we ran and scored the tests</summary>
+<p>Three design agents used Hotend&rsquo;s local product bridge. The latest run used prompt revision <code>2026-12-18.3</code>. Both earlier runs used <code>2026-12-18.2</code>. We used the same tasks and grading scripts each time and sealed each set of submissions before grading.</p>
+<p>CAD-bench graded the exported Python programs. Its <a href="https://github.com/CAD-bench/cad-bench/blob/f1084c3d345f859ba48a4bd9d5c95bccca7dcb46/dataset/metric.py">weighted score</a> combines the four difficulty averages with weights of 10%, 20%, 30% and 40%, from easiest to hardest. Hotend checked the STEP files and wall thickness separately.</p>
+<p>We had seen these public tasks before. This local test carries no official ranking. It cannot establish physical fit or print quality.</p></details>
+</section>
+<section class="run-intro history" id="december-17" aria-labelledby="paired-title">
+<div class="stamp">Supervised ChatGPT runs &nbsp; / &nbsp; <time datetime="2026-12-17">17 Dec 2026</time></div>
+<h2 id="paired-title">Paired runs with automatic review</h2>
+<p class="lede">We tested two development builds twice on the same 17 tasks with automatic review. The 0.1.4 installer includes later changes.</p>
+<div class="comparison">
+<div class="control-score"><h3>CAD-bench candidate</h3>
 <strong>0.7296<small> / 1</small></strong>
 <p>The two-run average was 0.0178 higher than the control. One task accounted for 72% of that gain.</p></div>
 <div class="rounds"><table class="run-matrix">
