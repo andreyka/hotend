@@ -1,0 +1,119 @@
+{
+  "date": "2026-12-18",
+  "source_commit": "2c49dad9bd710ca67b0d14c787492e2f39d3d916",
+  "purpose": "Offline checker regression on previously evaluated controls. No model generation or physical prints.",
+  "adapters": {
+    "hotend_check": {
+      "adapter_sha256": "acca28b0bdea94f6e9164c19ae93b98f86e3afb3bf74919dd6df0a6fdc34abd3",
+      "build123d": "0.13.0",
+      "freeze_sha256": "281a329f88f09dd5b42e41512aa3410a1c37b16d3c3ccb0a3aa705caca09e076",
+      "mode": "checker",
+      "splits": {
+        "development": {
+          "abstentions": 16,
+          "briefs": 16,
+          "correct_decisions": 16,
+          "errors": 0,
+          "false_failures": 0,
+          "false_passes": 0,
+          "families": 8,
+          "outcomes": {
+            "faulty": {
+              "error": 0,
+              "fail": 10,
+              "pass": 0,
+              "unverified": 6
+            },
+            "valid": {
+              "error": 0,
+              "fail": 0,
+              "pass": 6,
+              "unverified": 10
+            }
+          },
+          "total_decisions": 32
+        },
+        "heldout": {
+          "abstentions": 25,
+          "briefs": 14,
+          "correct_decisions": 3,
+          "errors": 0,
+          "false_failures": 0,
+          "false_passes": 0,
+          "families": 7,
+          "outcomes": {
+            "faulty": {
+              "error": 0,
+              "fail": 3,
+              "pass": 0,
+              "unverified": 11
+            },
+            "valid": {
+              "error": 0,
+              "fail": 0,
+              "pass": 0,
+              "unverified": 14
+            }
+          },
+          "total_decisions": 28
+        }
+      }
+    },
+    "profile_check": {
+      "adapter_sha256": "cc222c67bf8f6c4321ac6d22e57e678a8c06bdd6c39eb4129030001fa1bee167",
+      "build123d": "0.13.0",
+      "freeze_sha256": "281a329f88f09dd5b42e41512aa3410a1c37b16d3c3ccb0a3aa705caca09e076",
+      "mode": "checker",
+      "splits": {
+        "development": {
+          "abstentions": 13,
+          "briefs": 16,
+          "correct_decisions": 19,
+          "errors": 0,
+          "false_failures": 0,
+          "false_passes": 0,
+          "families": 8,
+          "outcomes": {
+            "faulty": {
+              "error": 0,
+              "fail": 13,
+              "pass": 0,
+              "unverified": 3
+            },
+            "valid": {
+              "error": 0,
+              "fail": 0,
+              "pass": 6,
+              "unverified": 10
+            }
+          },
+          "total_decisions": 32
+        },
+        "heldout": {
+          "abstentions": 24,
+          "briefs": 14,
+          "correct_decisions": 4,
+          "errors": 0,
+          "false_failures": 0,
+          "false_passes": 0,
+          "families": 7,
+          "outcomes": {
+            "faulty": {
+              "error": 0,
+              "fail": 4,
+              "pass": 0,
+              "unverified": 10
+            },
+            "valid": {
+              "error": 0,
+              "fail": 0,
+              "pass": 0,
+              "unverified": 14
+            }
+          },
+          "total_decisions": 28
+        }
+      }
+    }
+  }
+}

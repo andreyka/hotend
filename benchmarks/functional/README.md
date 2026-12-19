@@ -150,6 +150,13 @@ checkout of its tag and run the two adapter commands below. The evaluator
 verifies the same frozen controls. Record the release commit together with
 the new adapter digests and results. Treat a replay as regression testing.
 
+The [v0.1.5 replay](replay-0.1.5.json) records the tested source commit,
+adapter hashes and both splits. On the same 60 controls, the original
+checker made 19 correct decisions and left 41 unresolved. With joint
+profiles it made 23 correct decisions and left 37 unresolved. Neither
+checker produced a false pass, a false failure or an execution error.
+The additional four decisions identified defective assemblies.
+
 ## First checker evaluation, December 18, 2026
 
 [Aggregate results](checker-baseline.json) and the [evaluated files](checker-baseline.sha256)

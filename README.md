@@ -129,8 +129,8 @@ Inspection never authorizes printing. See the [offline evaluation](benchmarks/ma
 
 On December 18 a development build scored **0.7156** across 17 public CAD-bench
 tasks with automatic review off. All 17 exported valid STEP files. Nine earned
-full credit and two triggered minimum-wall warnings. The paired control scored
-**0.7129**. One run per build cannot establish a reliable improvement.
+full credit and two triggered minimum-wall warnings. The previous two runs
+averaged **0.7129**. One new run cannot establish a reliable improvement.
 [See the results and testing conditions](https://hotend.dev/benchmarks/).
 The v0.1.5 installer includes later changes and has no separate score.
 
