@@ -28,6 +28,14 @@ const base = new URL('/benchmarks/', process.argv[2]);
     const {cad_bench: study, benchcad_samples: sample} = comparison;
     const freshFile = 'cad-bench-2026-12-19.json';
     const engineeringFile = 'engineering-2026-12-19.json';
+    const names=[freshFile,engineeringFile,...['verification','workflows','manufacturing','cad-history','experiments']
+      .map(stem=>stem+'-2026-12-19.json')];
+    const bundleName='hotend-benchmarks-2026-12-19.zip';
+    for (const name of [...names,bundleName]) {
+      const body=await (await get(name)).body();
+      const expected=require('node:fs').readFileSync(require('node:path').join(__dirname,'public','benchmarks',name));
+      assert.ok(body.equals(expected),name);
+    }
     const fresh = await (await get(freshFile)).json();
     const engineering = await (await get(engineeringFile)).json();
     assert.equal(fresh.development_snapshot, true);
@@ -90,7 +98,32 @@ const base = new URL('/benchmarks/', process.argv[2]);
       assert.equal(await page.locator('#release time').getAttribute('datetime'),latest.date);
       const top = page.locator('#results');
       assert.equal(await top.locator('time').getAttribute('datetime'),fresh.date);
-      assert.equal(await page.locator('header a[download]').getAttribute('href'),freshFile);
+      assert.equal(await page.locator('header a[download]').getAttribute('href'),bundleName);
+      const downloads = page.locator('#data');
+      assert.equal(await downloads.locator('.rowend a[download]').getAttribute('href'),bundleName);
+      assert.deepEqual(await downloads.locator('.data-grid a[download]').evaluateAll(
+        links=>links.map(a=>a.getAttribute('href'))), names);
+      assert.deepEqual(await page.locator('.report-nav a').evaluateAll(links=>links.map(
+        a=>document.querySelectorAll(a.hash).length)),[1,1,1,1,1,1,1]);
+      assert.equal(await page.locator('#cad-repeatability tbody tr').count(),6);
+      assert.equal(await page.locator('#cad-bridge-archive tbody tr').count(),32);
+      assert.equal(await page.locator('#cad-early-diagnostics strong').count(),2);
+      assert.match(await page.locator('#cad-history .lede').textContent(),/0\.7227/);
+      assert.match(await page.locator('#workflow-replays tbody').textContent(),/0\/1/);
+      assert.match(await page.locator('#manufacturing-dec19').textContent(),/19\/20/);
+      assert.deepEqual(await page.locator('#functional-outcomes tbody tr:last-child td').allTextContents(),
+        ['0/14','4/14','24/28','4/28']);
+      assert.deepEqual(await page.locator('#cad-load tbody tr td:last-child').allTextContents(),
+        ['0.7116','0.6316','0.7116','0.7142','0.7142']);
+      assert.deepEqual(await page.locator('#provider-runs tbody tr td:last-child').allTextContents(),['0.7228','0.5786']);
+      for (const id of ['functional-outcomes','cad-load','package-checks','workflow-failures','replay-diagnostics',
+                         'manufacturing-dec19-method','cad-repeatability','cad-bridge-archive','cad-early-diagnostics',
+                         'review-comparison','provider-runs']) {
+        const panel=page.locator('#'+id);
+        await panel.locator('summary').click();
+        assert.ok(await panel.locator('p').first().isVisible(),id);
+      }
+      assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth),width);
       assert.equal(await top.locator('a[download]').getAttribute('href'),freshFile);
       assert.equal(await top.locator('.intro-line a').getAttribute('href'),'/#release');
       assert.match(await top.locator('.intro-line p').textContent(),/predate the 0[.]1[.]6 installer/);
@@ -228,6 +261,6 @@ const base = new URL('/benchmarks/', process.argv[2]);
       assert.match(await page.locator('body').innerText(),/427[.]52/);
     }
     assert.deepEqual(errors,[]);
-    console.log('Development comparison, engineering checks, earlier CAD-bench scores, 28 release results,',files.length,'release exports, 11 archived exports and viewers verified on phone and desktop.');
+    console.log('Data archive, 40 CAD-bench rounds, engineering, workflow and slicing checks, 28 release results,',files.length,'release exports, 11 archived exports and viewers verified on phone and desktop.');
   } finally { await browser.close() }
 })().catch(error=>{console.error(error);process.exitCode=1});

@@ -1,0 +1,399 @@
+{
+  "date": "2026-12-19",
+  "development_snapshot": true,
+  "official_submission": false,
+  "physical_prints": 0,
+  "scope": "Local software checks on reused inputs. The development build predates the 0.1.6 runtime and editing changes. Neither installer was evaluated. No CAD generation score or physical print outcome.",
+  "before": "Archived 18 December 2026 development run on revision 09053f6",
+  "after": "19 December 2026 reliability changes on the 0.1.5 source line",
+  "slicer": "Bambu Studio 02.09.01.70",
+  "estimates": "Time, material and support estimates describe generated toolpaths. They exclude computation time. Small differences can arise between repeated slices. Adhesion, strength, physical fit and actual print success remain unmeasured.",
+  "placement": {
+    "suite": "FDM Placement 12",
+    "inputs": 12,
+    "feasible": 10,
+    "oversize": 2,
+    "both_builds": {
+      "passed": 11,
+      "sliced": 9,
+      "correct_blocks": 2,
+      "feasible_blocked_by_clearance": 1
+    },
+    "changed_results": 0
+  },
+  "orientation": {
+    "cases": 5,
+    "face_selected": 3,
+    "original_kept": 1,
+    "manual_overrides_honored": 4,
+    "minimum_wall_blocks": 1,
+    "support_probes": 2,
+    "passed": 5,
+    "changed_decisions": 0,
+    "method": "The manual placement checks and two support comparisons are subsets of the five probes. The support comparisons use deliberately chosen shapes.",
+    "support_comparison": {
+      "before": {
+        "original": {
+          "estimated_support_mm": 2109.96,
+          "estimated_grams": 30.89,
+          "estimated_seconds": 5864,
+          "unsupported_islands": 0
+        },
+        "selected": {
+          "estimated_support_mm": 1082.04,
+          "estimated_grams": 27.83,
+          "estimated_seconds": 5139,
+          "unsupported_islands": 0
+        }
+      },
+      "after": {
+        "original": {
+          "estimated_support_mm": 2091.615,
+          "estimated_grams": 30.84,
+          "estimated_seconds": 5848,
+          "unsupported_islands": 0
+        },
+        "selected": {
+          "estimated_support_mm": 1082.409,
+          "estimated_grams": 27.83,
+          "estimated_seconds": 5140,
+          "unsupported_islands": 0
+        }
+      }
+    }
+  },
+  "native_cad": {
+    "cases": 12,
+    "paired": 12,
+    "before": {
+      "sliced": 12,
+      "grams": 249.16,
+      "hours": 11.18611,
+      "support_mm": 7641.40487,
+      "estimated_support_g": 22.79078,
+      "unsupported_islands": 0.0,
+      "contact_assessed": 12,
+      "size_assessed": 12,
+      "size_warnings": 0,
+      "brim_warnings": 0,
+      "seconds": 40270,
+      "orientation_compared": 6,
+      "largest_size_delta_mm": 0.05
+    },
+    "after": {
+      "sliced": 12,
+      "grams": 249.32,
+      "hours": 11.19778,
+      "support_mm": 7691.57192,
+      "estimated_support_g": 22.9417,
+      "unsupported_islands": 0.0,
+      "contact_assessed": 12,
+      "size_assessed": 12,
+      "size_warnings": 0,
+      "brim_warnings": 0,
+      "seconds": 40312,
+      "orientation_compared": 6,
+      "largest_size_delta_mm": 0.05
+    },
+    "changed_poses": 0,
+    "contact_reduced_beyond_one_pixel": 0,
+    "new_warnings": 0,
+    "method": "A previously held-out set of CAD programs reused for regression checks. The scanner samples contact in units of 1/36 square millimeter. It estimates support mass from support length as a fraction of total filament length.",
+    "secondary_reference": {
+      "scope": "Separate 17 December development archive. The primary comparison uses the 18 December run.",
+      "reference": {
+        "sliced": 12,
+        "grams": 249.16,
+        "hours": 11.19639,
+        "support_mm": 7641.40487,
+        "estimated_support_g": 22.79073,
+        "unsupported_islands": 0.0,
+        "contact_assessed": 12,
+        "size_assessed": 12,
+        "size_warnings": 0,
+        "brim_warnings": 0,
+        "seconds": 40307,
+        "orientation_compared": 6,
+        "largest_size_delta_mm": 0.05
+      },
+      "changed_poses": 0,
+      "contact_reduced_beyond_one_pixel": 0,
+      "new_warnings": 0
+    }
+  },
+  "geometry_slices": {
+    "cases": 9,
+    "before": {
+      "passed": 9,
+      "layers": 803,
+      "estimated_grams": 153.11,
+      "estimated_seconds": 20802
+    },
+    "after": {
+      "passed": 9,
+      "layers": 803,
+      "estimated_grams": 153.11,
+      "estimated_seconds": 20807
+    },
+    "same_step_checks_layers_bed_and_material": true,
+    "changed_time_estimates": 7,
+    "max_absolute_change_seconds": 6
+  },
+  "opengcode": {
+    "corpus": "OpenGCode MultiSlicer v1.0.0",
+    "profiles": {
+      "machine": "Bambu Lab X2D 0.4 nozzle",
+      "process": "0.20mm Standard @BBL X2D",
+      "filament": "Generic PLA @BBL X2D 0.4 nozzle"
+    },
+    "method": "Same 20 source meshes on each build. Each mesh stays at source scale. Time and material totals cover all 19 common outputs, including rejected files. Each arm uses its own acceptance checks. Stock auto-arrange skips fixed-pose dimensions and Hotend plan verification. Null means unassessed.",
+    "configurations": {
+      "stock": "Bambu auto-arrange",
+      "centered": "Original pose centered with stock settings",
+      "pose": "Hotend orientation with stock settings",
+      "planned": "Hotend orientation and print settings before comparison",
+      "selected": "Final Hotend choice including any second slice"
+    },
+    "size_flag_threshold_mm": {
+      "xy_above": 0.4,
+      "z_above": 0.2
+    },
+    "inputs": 20,
+    "common": 19,
+    "compared": 8,
+    "reverted_to_original": 1,
+    "selected_candidate": 0,
+    "changed_selections_or_outcomes": 0,
+    "before": {
+      "stock": {
+        "generated": 19,
+        "accepted": 19,
+        "hours": 19.86,
+        "grams": 419.86,
+        "with_support": 0,
+        "unsupported_assessed": 19,
+        "unsupported_flagged": 4,
+        "unsupported_total": 7,
+        "dimensions_assessed": 0,
+        "size_flags": null,
+        "failures": {
+          "slicer_failed": 1
+        }
+      },
+      "centered": {
+        "generated": 19,
+        "accepted": 19,
+        "hours": 19.839,
+        "grams": 419.32,
+        "with_support": 0,
+        "unsupported_assessed": 19,
+        "unsupported_flagged": 4,
+        "unsupported_total": 7,
+        "dimensions_assessed": 19,
+        "size_flags": 0,
+        "failures": {
+          "placement_exceeds_reach": 1
+        }
+      },
+      "pose": {
+        "generated": 19,
+        "accepted": 18,
+        "hours": 18.515,
+        "grams": 419.0,
+        "with_support": 0,
+        "unsupported_assessed": 19,
+        "unsupported_flagged": 2,
+        "unsupported_total": 2,
+        "dimensions_assessed": 19,
+        "size_flags": 1,
+        "failures": {
+          "positions_not_kept": 1,
+          "placement_exceeds_reach": 1
+        }
+      },
+      "planned": {
+        "generated": 19,
+        "accepted": 19,
+        "hours": 21.701,
+        "grams": 458.88,
+        "with_support": 14,
+        "unsupported_assessed": 19,
+        "unsupported_flagged": 0,
+        "unsupported_total": 0,
+        "dimensions_assessed": 19,
+        "size_flags": 2,
+        "support_filament_mm": 5442.05656,
+        "brim_assessed": 11,
+        "brim_flags": 2,
+        "islands_without_brim": 4,
+        "support_extension_advisories": 1,
+        "failures": {
+          "placement_exceeds_reach": 1
+        }
+      },
+      "selected": {
+        "generated": 19,
+        "accepted": 19,
+        "hours": 21.203,
+        "grams": 454.78,
+        "with_support": 14,
+        "unsupported_assessed": 19,
+        "unsupported_flagged": 0,
+        "unsupported_total": 0,
+        "dimensions_assessed": 19,
+        "size_flags": 1,
+        "support_filament_mm": 5442.05656,
+        "brim_assessed": 10,
+        "brim_flags": 2,
+        "islands_without_brim": 4,
+        "support_extension_advisories": 1,
+        "failures": {
+          "placement_exceeds_reach": 1
+        }
+      }
+    },
+    "after": {
+      "stock": {
+        "generated": 19,
+        "accepted": 19,
+        "hours": 19.863,
+        "grams": 419.87,
+        "with_support": 0,
+        "unsupported_assessed": 19,
+        "unsupported_flagged": 4,
+        "unsupported_total": 7,
+        "dimensions_assessed": 0,
+        "size_flags": null,
+        "failures": {
+          "slicer_failed": 1
+        }
+      },
+      "centered": {
+        "generated": 19,
+        "accepted": 19,
+        "hours": 19.834,
+        "grams": 419.32,
+        "with_support": 0,
+        "unsupported_assessed": 19,
+        "unsupported_flagged": 4,
+        "unsupported_total": 7,
+        "dimensions_assessed": 19,
+        "size_flags": 0,
+        "failures": {
+          "placement_exceeds_reach": 1
+        }
+      },
+      "pose": {
+        "generated": 19,
+        "accepted": 18,
+        "hours": 18.514,
+        "grams": 419.0,
+        "with_support": 0,
+        "unsupported_assessed": 19,
+        "unsupported_flagged": 2,
+        "unsupported_total": 2,
+        "dimensions_assessed": 19,
+        "size_flags": 1,
+        "failures": {
+          "positions_not_kept": 1,
+          "placement_exceeds_reach": 1
+        }
+      },
+      "planned": {
+        "generated": 19,
+        "accepted": 19,
+        "hours": 21.686,
+        "grams": 458.78,
+        "with_support": 14,
+        "unsupported_assessed": 19,
+        "unsupported_flagged": 0,
+        "unsupported_total": 0,
+        "dimensions_assessed": 19,
+        "size_flags": 2,
+        "support_filament_mm": 5409.47589,
+        "brim_assessed": 11,
+        "brim_flags": 2,
+        "islands_without_brim": 4,
+        "support_extension_advisories": 1,
+        "failures": {
+          "placement_exceeds_reach": 1
+        }
+      },
+      "selected": {
+        "generated": 19,
+        "accepted": 19,
+        "hours": 21.186,
+        "grams": 454.68,
+        "with_support": 14,
+        "unsupported_assessed": 19,
+        "unsupported_flagged": 0,
+        "unsupported_total": 0,
+        "dimensions_assessed": 19,
+        "size_flags": 1,
+        "support_filament_mm": 5409.47589,
+        "brim_assessed": 10,
+        "brim_flags": 2,
+        "islands_without_brim": 4,
+        "support_extension_advisories": 1,
+        "failures": {
+          "placement_exceeds_reach": 1
+        }
+      }
+    }
+  },
+  "gcode_compatibility": {
+    "method": "Both builds inspected the same archived corpus files. These results measure reader coverage only. The separate tag translation and arc budget diagnostics use those same files. None of these checks approves external G-code for printing.",
+    "files": 60,
+    "changed_files": 0,
+    "both_builds": {
+      "markers": 30122,
+      "match": 60,
+      "centerline": 60,
+      "spatial": 40,
+      "incomplete": 0
+    },
+    "by_slicer": {
+      "PrusaSlicer": {
+        "version": "2.9.6",
+        "files": 20,
+        "markers": 11095,
+        "matching_layer_counts": 20,
+        "centerline": 20,
+        "spatial": 20,
+        "width_tags": 20
+      },
+      "OrcaSlicer": {
+        "version": "2.4.2",
+        "files": 20,
+        "markers": 9513,
+        "matching_layer_counts": 20,
+        "centerline": 20,
+        "spatial": 20,
+        "width_tags": 20
+      },
+      "CuraEngine": {
+        "version": "5.13.0",
+        "files": 20,
+        "markers": 9514,
+        "matching_layer_counts": 20,
+        "centerline": 20,
+        "spatial": 0,
+        "width_tags": 0
+      }
+    },
+    "translated_comments": {
+      "files": 60,
+      "changed_files": 0,
+      "matching_layer_counts": 60,
+      "spatial": 35
+    },
+    "arc_accounting": {
+      "files": 60,
+      "changed_files": 0,
+      "outside_m83_mode": 20,
+      "radius_limit": 22,
+      "subdivision_limit": 7,
+      "no_limit_hit": 11
+    }
+  }
+}

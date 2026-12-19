@@ -198,7 +198,7 @@ table,tbody,th,td{display:block;width:100%}thead{display:none}table{margin-top:2
 
 /* Link run pairs to their exact source, keeping older experiments distinct. */
 .run-matrix th a span{margin-left:6px;font:400 13px var(--mono);color:#555f61}
-.run-intro :is(#engineering-title,#december-18-title,#paired-title,#history-title,#diagnostics-title,#placement-title){font:680 clamp(31px,3.8vw,55px)/1.07 var(--display);letter-spacing:-.05em;margin:12px 0 22px}
+.run-intro.history > h2,.run-intro :is(#history-title,#diagnostics-title){font:680 clamp(31px,3.8vw,55px)/1.07 var(--display);letter-spacing:-.05em;margin:12px 0 22px}
 .history .lede{max-width:76ch;margin-bottom:34px}
 .intro-line p a{text-decoration:underline;text-underline-offset:3px}
 .history .lede code,#fresh-method code,#bridge-method code{display:inline;padding:0;font:500 .88em var(--mono)}
@@ -224,4 +224,26 @@ table,tbody,th,td{display:block;width:100%}thead{display:none}table{margin-top:2
 #engineering .scoreboard+.lede{margin-top:22px}
 @media(max-width:1050px){#engineering .comparison{gap:26px}}
 #engineering .rounds h3{font:620 clamp(22px,2vw,30px)/1.18 var(--display);letter-spacing:-.04em;margin:0 0 12px}
-#engineering,#december-18{scroll-margin-top:90px}
+.run-intro.history{scroll-margin-top:90px}
+
+/* Keep the most recent results and files reachable above the longer archive. */
+.report-nav{display:flex;flex-wrap:wrap;gap:4px 24px;border-block:1px solid var(--hair);padding:8px 0;margin:0 0 30px}
+.report-nav a{font-size:15px;font-weight:550;padding:7px 0;color:#214c63}
+.report-nav a:hover,.data-grid a:hover{color:#a43209}
+.data-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 34px}
+.data-grid a{display:flex;justify-content:space-between;align-items:center;gap:14px;border-top:1px solid var(--hair);padding:17px 0;font-weight:560}
+.data-grid a::after{content:"JSON ↓";font:500 12px var(--mono);color:#45585e;white-space:nowrap}
+.bundle-note{max-width:83ch;color:#4a5355;font-size:15px;line-height:1.55;margin-bottom:26px}
+.run-intro details + details,.run-intro details + .sample-note{margin-top:14px}
+.run-intro details .run-matrix{margin-block:20px 10px}
+.run-intro details .run-matrix tbody th{font-size:16px}
+.run-intro details .run-matrix td{font-size:16px}
+#workflow-replays .sample-note{border-top:1px solid var(--hair);padding-block:20px}
+@media(max-width:760px){
+  .report-nav{column-gap:18px;margin-bottom:22px}
+  .report-nav a{font-size:14px}
+  .data-grid{grid-template-columns:1fr}
+  .run-intro details .run-matrix td,.run-intro details .run-matrix tbody tr td:last-child{font-size:clamp(12px,3.35vw,16px)}
+  .run-intro details .run-matrix td::before{font-size:clamp(9px,2.6vw,11px)}
+  .run-intro.history{scroll-margin-top:118px}
+}

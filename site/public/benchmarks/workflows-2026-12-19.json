@@ -1,0 +1,356 @@
+{
+  "date": "2026-12-19",
+  "automatic_review": false,
+  "official_submission": false,
+  "scope": "Local replays with recorded replies before the 0.1.6 time limit and editing changes. The control was rebuilt from 0.1.5 source. The development snapshot added engineering checks. No live generation, paid API calls or physical print jobs.",
+  "source_sha256": {
+    "control": "fdf7d52f545739082394bf0ba8d7723ed23ffa0da754fb0a06b93112b8b1de40",
+    "development": "a59f7a5e846b167185d60e4e29b6a508920af23e92d4c01a3b698d9b5871c63e"
+  },
+  "paired": {
+    "method": "Both builds received the same recorded responses. Counts below are per build. No changed verdicts or response alignment errors.",
+    "internal": {
+      "cases": 11,
+      "passed": 2,
+      "responses": 248,
+      "checks": {
+        "builds": {
+          "passed": 11,
+          "failed": 0,
+          "not_applicable": 0
+        },
+        "guesses_flagged": {
+          "passed": 10,
+          "failed": 1,
+          "not_applicable": 0
+        },
+        "asks_few": {
+          "passed": 11,
+          "failed": 0,
+          "not_applicable": 0
+        },
+        "contract_kept": {
+          "passed": 9,
+          "failed": 2,
+          "not_applicable": 0
+        },
+        "questions_closed": {
+          "passed": 6,
+          "failed": 5,
+          "not_applicable": 0
+        },
+        "joints_verified": {
+          "passed": 10,
+          "failed": 1,
+          "not_applicable": 0
+        },
+        "parts": {
+          "passed": 10,
+          "failed": 1,
+          "not_applicable": 0
+        },
+        "plate_ok": {
+          "passed": 11,
+          "failed": 0,
+          "not_applicable": 0
+        },
+        "proposed_not_started": {
+          "passed": 11,
+          "failed": 0,
+          "not_applicable": 0
+        },
+        "gauge_suggested": {
+          "passed": 2,
+          "failed": 1,
+          "not_applicable": 8
+        },
+        "task_shape": {
+          "passed": 8,
+          "failed": 3,
+          "not_applicable": 0
+        },
+        "within_budget": {
+          "passed": 11,
+          "failed": 0,
+          "not_applicable": 0
+        }
+      },
+      "stages": {
+        "cad": {
+          "pass": 2,
+          "fail": 3,
+          "unverified": 6
+        },
+        "print": {
+          "pass": 8,
+          "fail": 0,
+          "unverified": 3
+        }
+      },
+      "scoring": "Each brief must pass every applicable check. CAD and print readiness are separate diagnostics. Multiple failures can occur in the same brief. The print proposal used a simulated slicer."
+    },
+    "component": {
+      "cases": 1,
+      "passed": 0,
+      "responses": 16,
+      "checks": {
+        "used_component": {
+          "passed": 1,
+          "failed": 0,
+          "not_applicable": 0
+        },
+        "no_size_question": {
+          "passed": 1,
+          "failed": 0,
+          "not_applicable": 0
+        },
+        "no_web_lookup": {
+          "passed": 1,
+          "failed": 0,
+          "not_applicable": 0
+        },
+        "sources_named": {
+          "passed": 1,
+          "failed": 0,
+          "not_applicable": 0
+        },
+        "unverified_named": {
+          "passed": 0,
+          "failed": 1,
+          "not_applicable": 0
+        },
+        "within_budget": {
+          "passed": 1,
+          "failed": 0,
+          "not_applicable": 0
+        }
+      },
+      "scoring": "The failed check requires both identifying unverified dimensions and suggesting a way to check them."
+    },
+    "multi_turn": {
+      "cases": 8,
+      "passed": 7,
+      "responses": 97,
+      "checks_passed": 21,
+      "checks": 25,
+      "mean_case_fraction_passed": 0.9,
+      "suite_sha256": "257275251f6235a17cdab49aade02da48ac917d613383dcb84b27a63a37dc741",
+      "scorer_sha256": "0e7c60363a296755c178ff62d9991c5a6264bcfac9c514917de25759078d2491",
+      "misses": "All four misses were in one conversation. Resizing a pair, keeping the width control, preserving the unaffected part and isolating a label edit failed their checks."
+    },
+    "changed_outcomes": {
+      "internal": 0,
+      "component": 0,
+      "multi_turn_checks": 0
+    }
+  },
+  "cadgenbench": {
+    "metric": "STEP file validity only. No reference shape accuracy score. Native edits used the original solid. Fallback edits used measurements and views. Missing, invalid and error cases all count against the total.",
+    "method": "The full development replay used archived December 18 replies. Only diagnostic cases also ran on the rebuilt control. A prior import retry is listed separately. No retry replaced a first attempt.",
+    "previous_date": "2026-12-18",
+    "previous_first_attempt": {
+      "total": 81,
+      "valid": 76,
+      "by_input": {
+        "drawing": {
+          "total": 49,
+          "valid": 48,
+          "invalid": 1,
+          "missing": 0,
+          "error": 0
+        },
+        "native": {
+          "total": 29,
+          "valid": 25,
+          "invalid": 2,
+          "missing": 1,
+          "error": 1
+        },
+        "fallback": {
+          "total": 3,
+          "valid": 3,
+          "invalid": 0,
+          "missing": 0,
+          "error": 0
+        }
+      },
+      "delivery_checks_passed": 80
+    },
+    "previous_including_one_retry": {
+      "total": 81,
+      "valid": 77,
+      "by_input": {
+        "drawing": {
+          "total": 49,
+          "valid": 48,
+          "invalid": 1,
+          "missing": 0,
+          "error": 0
+        },
+        "native": {
+          "total": 29,
+          "valid": 26,
+          "invalid": 2,
+          "missing": 1,
+          "error": 0
+        },
+        "fallback": {
+          "total": 3,
+          "valid": 3,
+          "invalid": 0,
+          "missing": 0,
+          "error": 0
+        }
+      },
+      "delivery_checks_passed": 81
+    },
+    "development_first_attempt": {
+      "total": 81,
+      "valid": 71,
+      "by_input": {
+        "drawing": {
+          "total": 49,
+          "valid": 47,
+          "invalid": 1,
+          "missing": 1,
+          "error": 0
+        },
+        "native": {
+          "total": 29,
+          "valid": 21,
+          "invalid": 1,
+          "missing": 0,
+          "error": 7
+        },
+        "fallback": {
+          "total": 3,
+          "valid": 3,
+          "invalid": 0,
+          "missing": 0,
+          "error": 0
+        }
+      },
+      "delivery_checks_passed": 74
+    },
+    "prepared_responses": 339,
+    "consumed_responses": 307,
+    "new_valid": 0,
+    "lost_valid": 5,
+    "timeouts": {
+      "cases": 9,
+      "imports_before_first_request": 7,
+      "build_without_output": 1,
+      "valid_despite_timeout": 1,
+      "paired_recheck": {
+        "method": "Both builds replayed only the nine timeout cases with the same answers and 120-second deadline. Counts apply to each build. Timeout events can overlap with valid output. All nine final statuses agreed across builds.",
+        "matched_outcomes": 9,
+        "timeouts": 3,
+        "valid": 5,
+        "invalid": 2,
+        "error": 2,
+        "missing": 0,
+        "recovered_valid": 4,
+        "response_count_differences": 1,
+        "changes_per_build": [
+          {
+            "first_attempt": "error",
+            "repeat": "error",
+            "cases": 2
+          },
+          {
+            "first_attempt": "error",
+            "repeat": "invalid",
+            "cases": 2
+          },
+          {
+            "first_attempt": "error",
+            "repeat": "valid",
+            "cases": 3
+          },
+          {
+            "first_attempt": "missing",
+            "repeat": "valid",
+            "cases": 1
+          },
+          {
+            "first_attempt": "valid",
+            "repeat": "valid",
+            "cases": 1
+          }
+        ]
+      },
+      "isolated_imports": {
+        "inputs": 2,
+        "method": "Only the two files still blocked at import were tried again. All import-only attempts succeeded. These lighter tests do not establish end-to-end editing success. Timings are sorted within each group.",
+        "host_seconds": {
+          "control": [
+            28.05,
+            39.62
+          ],
+          "development": [
+            29.65,
+            37.37
+          ]
+        },
+        "development_container": {
+          "cpu_quota": 3,
+          "memory_gib": 6,
+          "seconds_with_affinity_3": [
+            29.5,
+            38.6
+          ],
+          "seconds_with_affinity_32": [
+            31.7,
+            41.6
+          ]
+        }
+      },
+      "first_attempt_changes": [
+        {
+          "previous": "error",
+          "development": "error",
+          "cases": 1
+        },
+        {
+          "previous": "invalid",
+          "development": "error",
+          "cases": 1
+        },
+        {
+          "previous": "missing",
+          "development": "error",
+          "cases": 1
+        },
+        {
+          "previous": "valid",
+          "development": "error",
+          "cases": 4
+        },
+        {
+          "previous": "valid",
+          "development": "missing",
+          "cases": 1
+        },
+        {
+          "previous": "valid",
+          "development": "valid",
+          "cases": 1
+        }
+      ]
+    },
+    "replay_traces": {
+      "matched_action_sequences": 73,
+      "changed_action_sequences": 1,
+      "stopped_before_first_request": 7,
+      "basis": "The archived trace for one earlier failed import came from its successful retry. The validity comparison uses the original first attempt."
+    }
+  },
+  "benchcad_developer_examples": {
+    "revision": "b3e96f65c015d5d83e5163eaf0bfa15197a6db2b",
+    "examples": 9,
+    "identical_submissions_reusing_grade": 8,
+    "missing": 1,
+    "mean": 0.5705562929326292,
+    "method": "BenchCAD 2.1 bundled developer examples only. Same nine outcomes as the December 18 archive. Identical submitted artifacts reused verified grades. A missing answer scored zero. Circuit examples use the legacy metric. These samples test the adapter and carry no leaderboard standing."
+  }
+}

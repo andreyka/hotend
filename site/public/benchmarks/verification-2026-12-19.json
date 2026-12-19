@@ -1,0 +1,460 @@
+{
+  "date": "2026-12-19",
+  "scope": "Local development checks on successive snapshots. Timings depend on host load. Only the package section uses the released payload. No physical prints or official scores.",
+  "source": {
+    "base": "b892a76b6f4cc849537c45b5f47836fa53679618",
+    "tree_after": "7d3062f60993c74c182dbc525fd89c3a544778e5",
+    "tree_before": "5706a98e11b477776e90f988557b84c60013d905",
+    "rebuilt_debug_cli_sha256": "51a7c4e37269aa75b1bd7ddb72419e6f5ff3fe37a276c8678f8e512fd458e47f"
+  },
+  "user_checks": {
+    "method": "Four pocket floors against a 1.50 mm user minimum and a 0.80 mm printer threshold. Three floors measured 1 mm, the control 2 mm. Two projects exported to one folder in STEP, STL and 3MF. A simulated target switch from PETG to PLA tested stale estimates. No material was heat tested.",
+    "source_015": {
+      "thin_faults_caught": 2,
+      "thick_control_passed": true,
+      "printer_wall_checks_passed": 4,
+      "files_retained": 0,
+      "files_after_second_export": 3,
+      "previous_heat_estimate_after_switch": "on_guess",
+      "fresh_PLA_check": "warn"
+    },
+    "updated": {
+      "thin_faults_caught": 3,
+      "thick_control_passed": true,
+      "printer_wall_checks_passed": 4,
+      "files_retained": 3,
+      "files_after_second_export": 6,
+      "previous_heat_estimate_after_switch": "stale",
+      "fresh_PLA_check": "warn"
+    }
+  },
+  "product": {
+    "groups": {
+      "cad_study": 1,
+      "creative_variants": 3,
+      "dimension_rules": 4,
+      "estimates": 1,
+      "features": 1,
+      "fit": 3,
+      "linked_edits": 1,
+      "mixed_fit": 1,
+      "motion": 7,
+      "multi_turn": 3,
+      "parametric": 6,
+      "planning": 4,
+      "reference": 2,
+      "release": 2
+    },
+    "passed": 39,
+    "unchanged_cases": true
+  },
+  "geometry": {
+    "method": "Earlier development comparison to archived geometry. The final development checks repeated the pass counts. Changes in time refer to estimates for the earlier slices.",
+    "reference": {
+      "exact_match_to_archive": true,
+      "cases": 4,
+      "step_matches": 8,
+      "wrong_edits_rejected": 4
+    },
+    "camera": {
+      "exact_match_to_archive": true,
+      "cases": 7,
+      "valid_passed": 5,
+      "faults_rejected": 2
+    },
+    "slices": {
+      "cases": 9,
+      "passed": 9,
+      "slicer": {
+        "name": "Bambu Studio",
+        "version": "02.09.01.70"
+      }
+    },
+    "estimates_changed": 7,
+    "largest_change_seconds": 6.0,
+    "other_print_metrics_unchanged": true
+  },
+  "functional": {
+    "method": "One valid assembly and one faulty assembly per brief. A correct decision accepts a valid assembly or rejects a faulty one. Unverified outcomes stay in the denominator. Previously exercised splits. Grouped outcomes matched the prior evaluation.",
+    "hotend_check": {
+      "development": {
+        "abstentions": 16,
+        "briefs": 16,
+        "correct_decisions": 16,
+        "errors": 0,
+        "false_failures": 0,
+        "false_passes": 0,
+        "families": 8,
+        "outcomes": {
+          "faulty": {
+            "error": 0,
+            "fail": 10,
+            "pass": 0,
+            "unverified": 6
+          },
+          "valid": {
+            "error": 0,
+            "fail": 0,
+            "pass": 6,
+            "unverified": 10
+          }
+        },
+        "total_decisions": 32
+      },
+      "heldout": {
+        "abstentions": 25,
+        "briefs": 14,
+        "correct_decisions": 3,
+        "errors": 0,
+        "false_failures": 0,
+        "false_passes": 0,
+        "families": 7,
+        "outcomes": {
+          "faulty": {
+            "error": 0,
+            "fail": 3,
+            "pass": 0,
+            "unverified": 11
+          },
+          "valid": {
+            "error": 0,
+            "fail": 0,
+            "pass": 0,
+            "unverified": 14
+          }
+        },
+        "total_decisions": 28
+      }
+    },
+    "profile_check": {
+      "development": {
+        "abstentions": 13,
+        "briefs": 16,
+        "correct_decisions": 19,
+        "errors": 0,
+        "false_failures": 0,
+        "false_passes": 0,
+        "families": 8,
+        "outcomes": {
+          "faulty": {
+            "error": 0,
+            "fail": 13,
+            "pass": 0,
+            "unverified": 3
+          },
+          "valid": {
+            "error": 0,
+            "fail": 0,
+            "pass": 6,
+            "unverified": 10
+          }
+        },
+        "total_decisions": 32
+      },
+      "heldout": {
+        "abstentions": 24,
+        "briefs": 14,
+        "correct_decisions": 4,
+        "errors": 0,
+        "false_failures": 0,
+        "false_passes": 0,
+        "families": 7,
+        "outcomes": {
+          "faulty": {
+            "error": 0,
+            "fail": 4,
+            "pass": 0,
+            "unverified": 10
+          },
+          "valid": {
+            "error": 0,
+            "fail": 0,
+            "pass": 0,
+            "unverified": 14
+          }
+        },
+        "total_decisions": 28
+      }
+    }
+  },
+  "review": {
+    "method": "Nine designs per policy with fixed replies. Each row counts the initial passes, repairs, lost properties, final passes and total model requests including review. The earlier run needed one retry under lower load. All policy outcomes matched after that retry. The updated pilot used the same designs and preceded final cancellation cleanup.",
+    "earlier_attempt": {
+      "completed": 26,
+      "planned": 27,
+      "retries": 1,
+      "recovered": {
+        "off": {
+          "cases": 9,
+          "initial_pass": 4,
+          "pass": 4,
+          "corrected": 0,
+          "property_regressed": 0,
+          "proposal": 0,
+          "retained_change": 0,
+          "review_requests": 0,
+          "requests": 22,
+          "policy_error": 0
+        },
+        "always": {
+          "cases": 9,
+          "initial_pass": 4,
+          "pass": 6,
+          "corrected": 3,
+          "property_regressed": 1,
+          "proposal": 7,
+          "retained_change": 5,
+          "review_requests": 14,
+          "requests": 50,
+          "policy_error": 0
+        },
+        "selective": {
+          "cases": 9,
+          "initial_pass": 4,
+          "pass": 7,
+          "corrected": 3,
+          "property_regressed": 0,
+          "proposal": 5,
+          "retained_change": 3,
+          "review_requests": 6,
+          "requests": 38,
+          "policy_error": 0
+        }
+      }
+    },
+    "updated": {
+      "always": {
+        "cases": 9,
+        "corrected": 3,
+        "initial_pass": 4,
+        "pass": 6,
+        "policy_error": 0,
+        "property_regressed": 1,
+        "proposal": 7,
+        "requests": 50,
+        "retained_change": 5,
+        "review_requests": 14,
+        "seconds": 513.22
+      },
+      "off": {
+        "cases": 9,
+        "corrected": 0,
+        "initial_pass": 4,
+        "pass": 4,
+        "policy_error": 0,
+        "property_regressed": 0,
+        "proposal": 0,
+        "requests": 22,
+        "retained_change": 0,
+        "review_requests": 0,
+        "seconds": 119.86
+      },
+      "selective": {
+        "cases": 9,
+        "corrected": 3,
+        "initial_pass": 4,
+        "pass": 7,
+        "policy_error": 0,
+        "property_regressed": 0,
+        "proposal": 5,
+        "requests": 38,
+        "retained_change": 3,
+        "review_requests": 6,
+        "seconds": 318.93
+      }
+    },
+    "unchanged_pass_results": true
+  },
+  "cad_replay": {
+    "method": "Recorded replies A and B from December 18. The development build ran A under heavy load and again with fewer jobs. A task can time out on a step and still save a program. Byte-identical submissions used previously verified rewards with the upstream metric rerun. These results are excluded from fresh run counts.",
+    "runs": {
+      "control_A": {
+        "hash_matches": 17,
+        "complete_traces": 17,
+        "timeout_cases": 1,
+        "replies": 96,
+        "normal": 17,
+        "saved": 17,
+        "failed_checks": {
+          "min_wall": 4
+        },
+        "verifier": "same portable hashes, archived verified rewards and rerun metric",
+        "benchmark_score": 0.7115785969955255,
+        "easy_score": 1.0,
+        "medium_score": 0.9678284924848075,
+        "hard_score": 0.8889794969221998,
+        "insane_score": 0.3782976235547602,
+        "full": 9,
+        "built": 17
+      },
+      "control_B": {
+        "hash_matches": 17,
+        "complete_traces": 17,
+        "timeout_cases": 0,
+        "replies": 95,
+        "normal": 17,
+        "saved": 17,
+        "failed_checks": {
+          "min_wall": 2
+        },
+        "verifier": "same portable hashes, archived verified rewards and rerun metric",
+        "benchmark_score": 0.7141800597587575,
+        "easy_score": 1.0,
+        "medium_score": 0.9678284924848075,
+        "hard_score": 0.8887965832588586,
+        "insane_score": 0.3849384657103464,
+        "full": 9,
+        "built": 17
+      },
+      "development_A_heavy_load": {
+        "hash_matches": 15,
+        "complete_traces": 17,
+        "timeout_cases": 3,
+        "replies": 96,
+        "normal": 17,
+        "saved": 15,
+        "failed_checks": {
+          "min_wall": 4
+        },
+        "verifier": "full Harbor rerun",
+        "benchmark_score": 0.6315818845865634,
+        "easy_score": 1.0,
+        "medium_score": 0.9678284924848075,
+        "hard_score": 0.7845117000965338,
+        "insane_score": 0.2566566901516043,
+        "full": 9,
+        "built": 15
+      },
+      "development_A_reduced_load": {
+        "hash_matches": 17,
+        "complete_traces": 17,
+        "timeout_cases": 1,
+        "replies": 96,
+        "normal": 17,
+        "saved": 17,
+        "failed_checks": {
+          "min_wall": 4
+        },
+        "verifier": "same portable hashes, archived verified rewards and rerun metric",
+        "benchmark_score": 0.7115785969955255,
+        "easy_score": 1.0,
+        "medium_score": 0.9678284924848075,
+        "hard_score": 0.8889794969221998,
+        "insane_score": 0.3782976235547602,
+        "full": 9,
+        "built": 17
+      },
+      "development_B": {
+        "hash_matches": 17,
+        "complete_traces": 17,
+        "timeout_cases": 0,
+        "replies": 95,
+        "normal": 17,
+        "saved": 17,
+        "failed_checks": {
+          "min_wall": 2
+        },
+        "verifier": "same portable hashes, archived verified rewards and rerun metric",
+        "benchmark_score": 0.7141800597587575,
+        "easy_score": 1.0,
+        "medium_score": 0.9678284924848075,
+        "hard_score": 0.8887965832588586,
+        "insane_score": 0.3849384657103464,
+        "full": 9,
+        "built": 17
+      }
+    },
+    "swapped_replies": {
+      "control_answers_on_patch": {
+        "cases": 5,
+        "aligned": 5,
+        "same_portable": 5,
+        "same_source": 5,
+        "same_checks": 5,
+        "timeout": 0,
+        "requests": 37
+      },
+      "patch_answers_on_control": {
+        "cases": 5,
+        "aligned": 5,
+        "same_portable": 5,
+        "same_source": 5,
+        "same_checks": 5,
+        "timeout": 0,
+        "requests": 38
+      }
+    }
+  },
+  "deadlines": {
+    "method": "CPU affinity and configured wall limits in seconds. The final trial imposed a deliberate one-second limit to check cancellation. These are configured budgets, not elapsed times.",
+    "checks": [
+      {
+        "affinity": "0-15",
+        "override": null,
+        "outcome": "ok",
+        "versions": 1,
+        "queue_ms": 0,
+        "wall_seconds": 900
+      },
+      {
+        "affinity": "0-2",
+        "override": null,
+        "outcome": "ok",
+        "versions": 1,
+        "queue_ms": 0,
+        "wall_seconds": 1800
+      },
+      {
+        "affinity": "0-2",
+        "override": "7200",
+        "outcome": "ok",
+        "versions": 1,
+        "queue_ms": 0,
+        "wall_seconds": 7200
+      },
+      {
+        "affinity": "0-2",
+        "override": "1",
+        "outcome": "timeout",
+        "versions": 0,
+        "queue_ms": 0,
+        "wall_seconds": 1
+      }
+    ]
+  },
+  "package": {
+    "version": "0.1.6",
+    "commit": "f1e3d5b42990737f973e945df2fdcb6cded8184f",
+    "installer_sha256": "d9c49c229f0f6012f67e1ebcbbd9ed3ba9b98a162cc0bff280f7b8b6a6cab7ff",
+    "payload_sha256": "6924477e7bb46e61d0be20f5319300a08716534b4a3c902a6375b5b6d60786b4",
+    "scope": "Linux payload inside the unsigned Windows installer. The upgrade used simulated first-start markers. Windows install, upgrade, uninstall and physical printing were not tested.",
+    "bore_edit_mm": [
+      [
+        4,
+        4
+      ],
+      [
+        6,
+        4
+      ],
+      [
+        4,
+        4
+      ]
+    ],
+    "original_retained_on_split": true,
+    "panel_width_mm": 380,
+    "panel_parts": 2,
+    "material_layers": {
+      "PLA": 200,
+      "TPU": 200
+    },
+    "slicer": {
+      "name": "Bambu Studio",
+      "version": "02.09.01.70"
+    },
+    "upgrade_from": "0.1.5",
+    "sample_project_preserved": true,
+    "downgrade_refused": true
+  }
+}

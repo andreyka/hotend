@@ -57,6 +57,35 @@ checks, functional verification and a scripted comparison of review policies.
 These checks used development builds. Keep them separate from CAD-bench
 and any future evaluations of an installer.
 
+### Public download
+
+The [download section](https://hotend.dev/benchmarks/#data) links to seven December 19
+reports and a ZIP with 20 public JSON and JSONL files. The ZIP includes a guide and
+SHA-256 checksums. The two model indexes describe separate downloads. The older
+`latest.json` file belongs to 0.1.2.
+
+Run `node render-benchmarks.cjs` to rebuild the page and archive. The command
+uses Python 3 and its standard library for the ZIP. The `--check` option
+rebuilds the archive in memory and compares the bytes. Review the explicit
+file list in `benchmark_archive.py` when adding reports. Check every new
+report for private identifiers, restricted material and accidental disclosures.
+
+The [run history](public/benchmarks/cad-history-2026-12-19.json) contains 32
+bridge runs, the original high score and five repeats, and two earlier diagnostics.
+The dated comparisons overlap those 32 runs. The
+[separate studies](public/benchmarks/experiments-2026-12-19.json) include two
+API campaigns with incomplete coverage, a review comparison using four existing
+bridge runs and targeted fit tests. Keep each protocol and denominator visible.
+
+[Verification](public/benchmarks/verification-2026-12-19.json) separates the
+released payload from development checks. The
+[workflow](public/benchmarks/workflows-2026-12-19.json) and
+[manufacturing](public/benchmarks/manufacturing-2026-12-19.json) reports
+include failures, controls and diagnostic retries. Do not substitute retries
+for original results or conflate a successful slice with a physical print.
+
+### Earlier reports
+
 The December 18 [development snapshot](public/benchmarks/cad-bench-2026-12-18.json)
 used prompt revision 2026-12-18.3 once and 2026-12-18.2 twice with review
 off. Those runs predate the 0.1.5 installer.

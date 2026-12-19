@@ -4,6 +4,11 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const {createHash} = require('node:crypto');
 const path = require('node:path');
+const {execFileSync} = require('node:child_process');
+const {renderCadHistory} = require('./cad-history.cjs');
+const {renderManufacturingDec19} = require('./manufacturing-dec19.cjs');
+const {renderWorkflowsDec19} = require('./workflows-dec19.cjs');
+const {renderVerification,renderExperiments} = require('./verification-dec19.cjs');
 const dir = path.join(__dirname, 'public/benchmarks');
 const read = name => fs.readFileSync(path.join(dir, name), 'utf8');
 const {date, internal, cad_bench: cad} = JSON.parse(read('latest.json'));
@@ -456,6 +461,9 @@ const content = `<section class="run-intro" id="results" aria-labelledby="headli
 <div class="stamp"><i></i> Development comparison &nbsp; / &nbsp; <time datetime="${fresh.date}">19 Dec 2026</time></div>
 <div class="intro-line"><h1 id="headline">CAD benchmarks<span>.</span></h1>
 <p>We ran all ${fresh.tasks} public CAD-bench tasks once on each of two builds with review off. Both runs predate the <a href="/#release">0.1.6 installer</a>. We haven&rsquo;t scored that release on CAD-bench.</p></div>
+<nav class="report-nav" aria-label="Benchmark sections">
+<a href="#engineering">Engineering</a><a href="#verification">Verification</a><a href="#workflow-replays">Workflows</a><a href="#manufacturing-dec19">Slicing</a><a href="#cad-history">Run history</a><a href="#experiments">Other studies</a><a href="#data">Downloads ↓</a>
+</nav>
 <div class="comparison">
 <div class="control-score"><h2>Development build</h2>
 <strong>${score4(development.score)}<small> / 1</small></strong>
@@ -495,13 +503,18 @@ ${stat('Plates sliced',offline.plates_sliced[0]+'<span>/9</span>')}
 <tbody>${pilotRows}</tbody></table>
 <p>Selective review did best on these nine scripted designs. Always-on review lost a working property in one case. Every outcome matched the previous run. Review remains optional.</p></div>
 </div>
-<div class="rowend"><a href="${engineeringFile}" download>Download the engineering checks (JSON) ↓</a><a href="#december-18">Earlier CAD-bench runs ↓</a></div>
+<div class="rowend"><a href="${engineeringFile}" download>Download the engineering checks (JSON) ↓</a><a href="#verification">Engineering decisions ↓</a></div>
 <details class="explain"><summary>What these local checks can tell us</summary>
 <p>We ran the import tests in isolated containers with the same geometry worker. We ran the two builds in sequence, then together. These tests and the review pilot preceded a final cancellation fix. No live model or physical printer took part.</p>
 <p>The product checks covered modeling, edits, motion and fit. Four original STEP files and four edited files matched their references. All four deliberately wrong edits were rejected. Bambu Studio ${engineering.slicer.version} generated layers and positive estimates of material and time for all nine plates. Physical fit, strength and print success remain untested.</p>
 <p>Coverage stayed the same. The profile checker correctly resolved ${profile.development.correct_decisions}/${profile.development.total_decisions} decisions on the development split and ${profile.heldout.correct_decisions}/${profile.heldout.total_decisions} on a previously used held-out split. All remaining decisions lacked enough evidence.</p>
 <p>We replayed the same initial designs and scripted responses for each policy. Hotend built real solids and we compared the exported STEP geometry. The review column counts reviewer requests. With only nine scripts, this result cannot predict how a live model will perform.</p></details>
 </section>
+${renderVerification()}
+${renderWorkflowsDec19()}
+${renderManufacturingDec19()}
+${renderCadHistory()}
+${renderExperiments()}
 <section class="run-intro history" id="december-18" aria-labelledby="december-18-title">
 <div class="stamp">Earlier development snapshot &nbsp; / &nbsp; <time datetime="${bridge.date}">18 Dec 2026</time></div>
 <h2 id="december-18-title">Three runs with review off</h2>
@@ -579,6 +592,22 @@ ${require("./render-placement.cjs")(read)}
 <div class="sample-note" id="benchcad-samples"><h3>BenchCAD 2.1 samples</h3>
 <p>In the December 15 experiment, build .7 averaged <strong>${score4(sample.mean)}</strong> on the <a href="https://github.com/BenchCAD-org/benchcad-2-main/tree/${sample.revision}/examples">nine bundled examples</a>. The adapter accepted more images than the desktop app allows. Hotend saved ${sample.saved_step} STEP models and reviewed ${sample.reviewed} projects. Two circuit examples use an older scoring method.</p></div>
 </section>
+<section class="run-intro history" id="data" aria-labelledby="data-title">
+<div class="stamp">Public data &nbsp; / &nbsp; 19 Dec 2026</div>
+<h2 id="data-title">Download the results</h2>
+<p class="lede">The ZIP contains 20 data files, a reading guide and SHA-256 checksums. It includes earlier reports, model indexes and placement records. Some runs appear in several comparisons. Count each run once.</p>
+<div class="data-grid">
+<a href="cad-bench-2026-12-19.json" download>CAD-bench comparison</a>
+<a href="engineering-2026-12-19.json" download>Engineering checks</a>
+<a href="verification-2026-12-19.json" download>Verification and release tests</a>
+<a href="workflows-2026-12-19.json" download>Workflows and diagnostics</a>
+<a href="manufacturing-2026-12-19.json" download>Placement and slicing</a>
+<a href="cad-history-2026-12-19.json" download>CAD-bench run history</a>
+<a href="experiments-2026-12-19.json" download>Review and API studies</a>
+</div>
+<div class="rowend"><a href="hotend-benchmarks-2026-12-19.zip" download>Download all public data (ZIP) ↓</a><a href="models/">Browse archived STEP files →</a></div>
+<p class="bundle-note">Model files are separate downloads. We keep private conversations, reference solutions and restricted dataset results out of these reports.</p>
+</section>
 <section class="release-tests" id="release" aria-labelledby="release-title">
 <div class="stamp">Hotend 0.1.2 &nbsp; / &nbsp; <time datetime="${date}">${fmtDate}</time></div>
 <div class="intro-line"><h2 id="release-title">0.1.2 release tests</h2>
@@ -654,6 +683,8 @@ function render(file, section) {
     fs.writeFileSync(path.join(dir, file), html);
   }
 }
+execFileSync('python3', [path.join(__dirname, 'benchmark_archive.py'),
+  ...(process.argv.includes('--check') ? ['--check'] : [])], {stdio:'inherit'});
 render('index.html', content);
 render('models/index.html', library('internal', internal, 'Hotend workflow') + '\n' +
        library('cad_bench', cad, 'CAD-bench'));

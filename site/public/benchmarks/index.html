@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>CAD and print preparation benchmarks · Hotend</title>
-  <meta name="description" content="Compare Hotend development results on 17 public CAD-bench tasks. Explore STEP import reliability, functional checks, automatic review and slicing tests.">
+  <meta name="description" content="Compare Hotend development results on 17 public CAD-bench tasks. Explore repeatability, design checks, workflows and slicing. Download the public data.">
   <link rel="canonical" href="https://hotend.dev/benchmarks/">
   <link rel="icon" href="/favicon.svg">
   <meta property="og:image" content="https://hotend.dev/benchmarks/gallery-preview.png">
@@ -15,8 +15,8 @@
 <a class="skip" href="#results">Skip to results</a>
 <header class="mast"><div class="wrap bar">
 <a class="brand" href="/" aria-label="Hotend home"><img width="38" height="38" src="/favicon.svg" alt=""><span>hotend</span></a>
-<nav aria-label="Results"><a href="#results">CAD-bench</a><a href="#manufacturing">Slicing</a><a href="#benchcad">Other tests</a><a href="#archive">Archive</a></nav>
-<a class="github" href="cad-bench-2026-12-19.json" download>Scores JSON ↓</a>
+<nav aria-label="Results"><a href="#results">CAD-bench</a><a href="#manufacturing-dec19">Slicing</a><a href="#workflow-replays">Workflows</a><a href="#archive">Archive</a></nav>
+<a class="github" href="hotend-benchmarks-2026-12-19.zip" download>Data ZIP ↓</a>
 </div></header>
 <main class="wrap">
 <!-- begin generated results -->
@@ -24,6 +24,9 @@
 <div class="stamp"><i></i> Development comparison &nbsp; / &nbsp; <time datetime="2026-12-19">19 Dec 2026</time></div>
 <div class="intro-line"><h1 id="headline">CAD benchmarks<span>.</span></h1>
 <p>We ran all 17 public CAD-bench tasks once on each of two builds with review off. Both runs predate the <a href="/#release">0.1.6 installer</a>. We haven&rsquo;t scored that release on CAD-bench.</p></div>
+<nav class="report-nav" aria-label="Benchmark sections">
+<a href="#engineering">Engineering</a><a href="#verification">Verification</a><a href="#workflow-replays">Workflows</a><a href="#manufacturing-dec19">Slicing</a><a href="#cad-history">Run history</a><a href="#experiments">Other studies</a><a href="#data">Downloads ↓</a>
+</nav>
 <div class="comparison">
 <div class="control-score"><h2>Development build</h2>
 <strong>0.7631<small> / 1</small></strong>
@@ -78,12 +81,280 @@
 <td data-round="Passed">7/9</td></tr></tbody></table>
 <p>Selective review did best on these nine scripted designs. Always-on review lost a working property in one case. Every outcome matched the previous run. Review remains optional.</p></div>
 </div>
-<div class="rowend"><a href="engineering-2026-12-19.json" download>Download the engineering checks (JSON) ↓</a><a href="#december-18">Earlier CAD-bench runs ↓</a></div>
+<div class="rowend"><a href="engineering-2026-12-19.json" download>Download the engineering checks (JSON) ↓</a><a href="#verification">Engineering decisions ↓</a></div>
 <details class="explain"><summary>What these local checks can tell us</summary>
 <p>We ran the import tests in isolated containers with the same geometry worker. We ran the two builds in sequence, then together. These tests and the review pilot preceded a final cancellation fix. No live model or physical printer took part.</p>
 <p>The product checks covered modeling, edits, motion and fit. Four original STEP files and four edited files matched their references. All four deliberately wrong edits were rejected. Bambu Studio 02.09.01.70 generated layers and positive estimates of material and time for all nine plates. Physical fit, strength and print success remain untested.</p>
 <p>Coverage stayed the same. The profile checker correctly resolved 19/32 decisions on the development split and 4/28 on a previously used held-out split. All remaining decisions lacked enough evidence.</p>
 <p>We replayed the same initial designs and scripted responses for each policy. Hotend built real solids and we compared the exported STEP geometry. The review column counts reviewer requests. With only nine scripts, this result cannot predict how a live model will perform.</p></details>
+</section>
+<section id="verification" class="run-intro history diagnostics" aria-labelledby="verification-title">
+<div class="stamp">Engineering decisions &nbsp; / &nbsp; 19 Dec 2026</div>
+<h2 id="verification-title">What did the checks catch?</h2>
+<p class="lede">A 1 mm wall passed the printer check but fell short of the user&rsquo;s 1.5 mm requirement. The 0.1.5 source caught 2 of three thin pocket floors. The updated build caught <strong>all 3</strong>. Both accepted the 2 mm control. All four samples passed the printer&rsquo;s 0.8 mm minimum.</p>
+<div class="sample-note"><h3>Keeping previous work</h3>
+<p>Two projects exported to the same folder. The old build replaced all three original files. The new build kept 3/3 originals and wrote numbered STEP, STL and 3MF files. A simulated switch from PETG to PLA marked the earlier heat estimate as outdated. Rebuilding for PLA raised a warning. We did no physical heat test.</p></div>
+<details class="explain" id="functional-outcomes"><summary>Where the checker still cannot decide</summary>
+<p>We paired each working assembly with a faulty one. The profile checker rejected four of 14 faults on the held-out set. It left all 14 valid designs unresolved. Neither checker made a false pass or rejection. Both sets had been tested before.</p>
+<table class="run-matrix"><caption class="sr">Working designs accepted, faulty designs rejected, open and correct decisions</caption>
+<thead><tr><th scope="col">Checker · Set</th><th scope="col">Valid accepted</th><th scope="col">Faults rejected</th><th scope="col">Open</th><th scope="col">Correct</th></tr></thead>
+<tbody><tr><th scope="row">Original · Development</th>
+<td data-round="Accepted">6/16</td><td data-round="Rejected">10/16</td>
+<td data-round="Open">16/32</td><td data-round="Correct">16/32</td></tr>
+<tr><th scope="row">Original · Held out</th>
+<td data-round="Accepted">0/14</td><td data-round="Rejected">3/14</td>
+<td data-round="Open">25/28</td><td data-round="Correct">3/28</td></tr>
+<tr><th scope="row">Profile · Development</th>
+<td data-round="Accepted">6/16</td><td data-round="Rejected">13/16</td>
+<td data-round="Open">13/32</td><td data-round="Correct">19/32</td></tr>
+<tr><th scope="row">Profile · Held out</th>
+<td data-round="Accepted">0/14</td><td data-round="Rejected">4/14</td>
+<td data-round="Open">24/28</td><td data-round="Correct">4/28</td></tr></tbody></table></details>
+<details class="explain" id="cad-load"><summary>What happens when the machine is busy?</summary>
+<p>We replayed two sets of saved replies from December 18. Running fewer jobs together restored two missing programs. A step could time out even when a later attempt saved the model. The matched column counts programs identical to the recording.</p>
+<table class="run-matrix"><caption class="sr">CAD-bench replays with fixed replies, excluded from fresh scores</caption>
+<thead><tr><th scope="col">Recording · Build</th><th scope="col">Built</th><th scope="col">Timeouts</th><th scope="col">Matched</th><th scope="col">Score</th></tr></thead>
+<tbody><tr><th scope="row">A · Control</th><td data-round="Built">17/17</td><td data-round="Timeouts">1</td>
+<td data-round="Matched">17/17</td><td data-round="Score">0.7116</td></tr>
+<tr><th scope="row">A · Development, heavy load</th><td data-round="Built">15/17</td><td data-round="Timeouts">3</td>
+<td data-round="Matched">15/17</td><td data-round="Score">0.6316</td></tr>
+<tr><th scope="row">A · Development, fewer jobs</th><td data-round="Built">17/17</td><td data-round="Timeouts">1</td>
+<td data-round="Matched">17/17</td><td data-round="Score">0.7116</td></tr>
+<tr><th scope="row">B · Control</th><td data-round="Built">17/17</td><td data-round="Timeouts">0</td>
+<td data-round="Matched">17/17</td><td data-round="Score">0.7142</td></tr>
+<tr><th scope="row">B · Development</th><td data-round="Built">17/17</td><td data-round="Timeouts">0</td>
+<td data-round="Matched">17/17</td><td data-round="Score">0.7142</td></tr></tbody></table>
+<p>The heavy-load run used the full verifier. For identical programs we reused the verified rewards and recalculated the metric. These replays preceded the runtime changes and do not count as fresh CAD-bench runs.</p></details>
+<details class="explain" id="package-checks"><summary>Geometry, review retries and the 0.1.6 package</summary>
+<p>Five valid camera fits passed and two deliberate faults failed. In the earlier development comparison, 7 of nine estimated slice times changed by up to 6 seconds. The other reported print metrics stayed the same.</p>
+<p>An earlier scripted review test completed 26 of 27 trials. One selective review had no current model. It completed on retry under lighter load. The later pilot agreed with all recovered results. Both review policies corrected three designs each. Always-on review also lost one working property.</p>
+<p>We tested the Linux payload inside the <a href="https://github.com/andreyka/hotend/releases/tag/v0.1.6">0.1.6 installer</a>. Editing one of two 4 mm bores to 6 mm left the other unchanged. Reverting restored both. Splitting a 380 mm panel kept the original. PLA and TPU samples each sliced into 200 layers.</p>
+<p>An isolated upgrade from 0.1.5 preserved a sample project and refused a downgrade. It used simulated first-start markers. Windows installation, removal and physical printing remain untested. The package checks have no CAD-bench score.</p></details>
+<div class="rowend"><a href="verification-2026-12-19.json" download>Download verification details (JSON) ↓</a><a href="#workflow-replays">Conversation tests ↓</a></div>
+</section>
+<section class="run-intro history" id="workflow-replays" aria-labelledby="workflow-replays-title">
+<div class="stamp"><time datetime="2026-12-19">19 Dec 2026</time> &nbsp; / &nbsp; Recorded conversations</div>
+<h2 id="workflow-replays-title">Which conversations passed?</h2>
+<p class="lede">Both builds produced the same results with recorded replies and automatic review off. All 11 designs built, fit the plate and reached a pending print proposal. Only 2 passed every applicable check.</p>
+<div class="rounds"><table class="run-matrix">
+<caption class="sr">Recorded replies and checks passed per build, followed by conversations passed on each build</caption>
+<thead><tr><th scope="col">Test</th><th scope="col">Replies</th><th scope="col">Checks passed</th><th scope="col">Control passed</th><th scope="col">Development passed</th></tr></thead>
+<tbody><tr><th scope="row">Design briefs</th>
+<td data-round="Replies">248</td><td data-round="Checks">110/124</td>
+<td data-round="Control">2/11</td><td data-round="Dev">2/11</td></tr>
+<tr><th scope="row">Multi-turn edits</th>
+<td data-round="Replies">97</td><td data-round="Checks">21/25</td>
+<td data-round="Control">7/8</td><td data-round="Dev">7/8</td></tr>
+<tr><th scope="row">Component advice</th>
+<td data-round="Replies">16</td><td data-round="Checks">5/6</td>
+<td data-round="Control">0/1</td><td data-round="Dev">0/1</td></tr></tbody></table>
+<p>Replies and checks are per build. The last two columns count whole conversations. We compared a rebuild of 0.1.5 with the development build before the 0.1.6 editing and time limit changes. The print proposals used a simulated slicer.</p></div>
+<div class="rowend"><a href="workflows-2026-12-19.json" download>Download the workflow and replay results (JSON) ↓</a></div>
+<details class="explain" id="workflow-failures"><summary>Which checks failed?</summary>
+<p>Of 11 briefs, 5 left estimated dimensions unresolved, 3 missed shape requirements and 2 missed stated constraints. The checks for flagging guesses, verifying joints and counting parts each failed once. Hotend suggested a fit gauge in 2 of the 3 relevant briefs. A brief can fail several checks.</p>
+<p>The separate CAD assessment recorded 2 passes, 3 failures and 6 unverified designs. The print assessment passed 8 designs and left 3 unverified. A conversation can meet its requirements and still lack enough evidence to verify a design.</p>
+<p>One editing conversation accounted for all 4 missed checks. It failed to resize a pair, retain a width control, preserve the unaffected part and limit an edit to its label. In the separate component test, the answer named its sources but failed the requirement to identify unverified sizes and explain how to check them.</p>
+</details>
+<div class="sample-note"><h3>CADGenBench file validity</h3>
+<p>The development build produced <strong>71/81 valid STEP files</strong>, down from 76/81 on December 18. The 5 lost files all involved a timeout. The <a href="https://huggingface.co/datasets/HuggingAI4Engineering/cadgenbench-data">CADGenBench</a> validity check cannot establish whether the design matches the target.</p></div>
+<details class="explain" id="replay-diagnostics"><summary>What happened when we repeated the timed-out cases?</summary>
+<p>The first replay produced 47/49 valid files from drawings, 21/29 from native edits and 3/3 from edits reconstructed from measurements and views. 7 imports timed out before the first design request. One drawing timed out with no output and another case produced a valid file despite a timeout. Two other files failed validation.</p>
+<p>We reran just those 9 timeout cases on both builds with the same replies and 120-second limit. Both produced 5 valid files, 2 invalid files and 2 errors. The retries recovered 4 valid files. We kept the first-attempt result of 71/81.</p>
+<p>Both remaining blocked files imported successfully in isolation. All four host runs took 28.05&ndash;39.62 seconds. Four development runs in a container limited to 3 CPUs took 29.5&ndash;41.6 seconds. These trials stopped after import, before the requested edit.</p></details>
+<div class="sample-note"><h3>BenchCAD developer examples</h3>
+<p>The <a href="https://github.com/BenchCAD-org/benchcad-2-main/tree/b3e96f65c015d5d83e5163eaf0bfa15197a6db2b/examples">nine bundled examples</a> averaged <strong>0.5706</strong>, unchanged from the December 18 recording. We reused verified grades for 8 identical submissions. One missing answer scored zero. These examples test the adapter and use an older circuit scoring method. They carry no leaderboard standing.</p></div>
+</section>
+<section class="run-intro history diagnostics" id="manufacturing-dec19" aria-labelledby="manufacturing-dec19-title">
+<div class="stamp">Offline slicing &nbsp; / &nbsp; <time datetime="2026-12-19">19 Dec 2026</time></div>
+<h2 id="manufacturing-dec19-title">Print preparation and slicing</h2>
+<p class="lede">The December 19 development build made the same placement and slice decisions as the December 18 build. These checks predate the 0.1.6 runtime changes. We used Bambu Studio 02.09.01.70 and sent no jobs to a printer.</p>
+<div class="comparison">
+<div class="control-score"><h3>OpenGCode slices accepted</h3>
+<strong>19<small> / 20</small></strong>
+<p>One model exceeded the available bed space in the chosen orientation. Hotend kept it blocked on both builds.</p></div>
+<div class="rounds"><table class="run-matrix">
+<caption class="sr">December 19 OpenGCode controls. Files generated, models with unsupported wall islands, estimated hours and estimated PLA in grams.</caption>
+<thead><tr><th scope="col">Configuration</th><th scope="col">G-code</th><th scope="col">Flags</th><th scope="col">Hours</th><th scope="col">PLA (g)</th></tr></thead>
+<tbody><tr><th scope="row">Stock auto-arrange</th><td data-round="G-code">19/20</td><td data-round="Flags">4</td><td data-round="Hours">19.863</td><td data-round="PLA (g)">419.87</td></tr>
+<tr><th scope="row">Stock centered</th><td data-round="G-code">19/20</td><td data-round="Flags">4</td><td data-round="Hours">19.834</td><td data-round="PLA (g)">419.32</td></tr>
+<tr><th scope="row">Orientation only</th><td data-round="G-code">19/20</td><td data-round="Flags">2</td><td data-round="Hours">18.514</td><td data-round="PLA (g)">419.00</td></tr>
+<tr><th scope="row">First Hotend plan</th><td data-round="G-code">19/20</td><td data-round="Flags">0</td><td data-round="Hours">21.686</td><td data-round="PLA (g)">458.78</td></tr>
+<tr><th scope="row">Final Hotend choice</th><td data-round="G-code">19/20</td><td data-round="Flags">0</td><td data-round="Hours">21.186</td><td data-round="PLA (g)">454.68</td></tr></tbody></table>
+<p>Flags count models with unsupported wall islands. Hotend used supports on 14 models. Compared with stock auto-arrange, the final plan cleared all 4 flags at an estimated cost of 34.81 g more PLA and 79 more minutes.</p></div>
+</div>
+<div class="sample-note"><h3>What still needs review?</h3>
+<p>The final slices retained one size warning, brim gap warnings on two of the 10 models checked for brim coverage and one warning about support extending beyond the part. Hotend compared 8 alternative orientations and returned one model to its original pose, clearing a second size warning.</p></div>
+<div class="sample-note"><h3>Placement and orientation</h3>
+<p>Both builds scored 11/12 on FDM Placement. They sliced 9 of 10 feasible designs and correctly rejected both oversized designs. A clearance check still blocked a long rod. All 5/5 separate orientation checks passed, including four manual overrides and one rejection for a thin wall.</p></div>
+<div class="sample-note"><h3>Native CAD and STEP files</h3>
+<p>Both builds sliced 12/12 native CAD parts with the same orientations. We saw no new warnings or unsupported wall islands. Estimated filament rose from 249.16 to 249.32 g and total time rose by 42 seconds. On 9/9 separate geometry tests, STEP checks, layer counts, bed settings and material estimates stayed the same. Time estimates varied by at most 6 seconds per file.</p></div>
+<div class="sample-note"><h3>G-code compatibility</h3>
+<p>Both builds matched the layer counts in 60/60 archived files, covering 30,122 markers. All files yielded path centerlines. Only 40 yielded dimensions and contact estimates. The 20 CuraEngine files lacked line widths. This check measures reader coverage. It cannot certify a file for printing.</p></div>
+<div class="rowend"><a href="manufacturing-2026-12-19.json" download>Download slicing results (JSON) ↓</a><a href="#manufacturing">Earlier placement study ↓</a></div>
+<details class="explain" id="manufacturing-dec19-method"><summary>How we compared the slices and checked G-code</summary>
+<p>We compared the initial reliability changes on the 0.1.5 source line with an archived December 18 development run. We reused these inputs. Neither installer was tested. Small shifts in estimates can occur between slices. Adhesion, strength, fit and print success remain untested.</p>
+<p>The table uses the OpenGCode MultiSlicer v1.0.0 meshes at their original scale with a Bambu Lab X2D profile, 0.4 mm nozzle, 0.20 mm layers and generic PLA. It includes all 19 common outputs, even a file rejected for a position mismatch in the orientation-only control. That control accepted 18/20. The other configurations each returned 19/20 under their own checks. Stock auto-arrange skips Hotend plan verification and fixed-pose dimensions. We flagged model size errors above 0.4 mm in X or Y or 0.2 mm in Z.</p>
+<p>On two specially chosen shapes, changing orientation reduced estimated support filament from 2.092 to 1.082 m in total. On the broader native CAD set, estimated support rose from 7.641 to 7.692 m across builds. No part lost more than one pixel of estimated bed contact.</p>
+<p>Separate diagnostics reused the same 60 archived files. Translating comments recovered spatial estimates for 35 files. The arc check excluded 20 files that used absolute extrusion. Of the remaining files, 22 hit the radius limit, 7 hit the subdivision limit and 11 hit neither. These counts were unchanged across builds.</p></details>
+</section>
+<section class="run-intro history" id="cad-history" aria-labelledby="cad-history-title">
+<div class="stamp">CAD-bench &nbsp; / &nbsp; 15–19 Dec 2026</div>
+<h2 id="cad-history-title">Did the 0.7866 score hold up?</h2>
+<p class="lede">Five fresh runs with the reconstructed build averaged <strong>0.7227</strong>. Scores ranged from 0.7148 to 0.7316. None came within 0.01 of the original score or reached 0.8.</p>
+<details class="explain" id="cad-repeatability"><summary>One high score and five attempts to repeat it</summary>
+<p>On December 15, a supervised command-line run scored 0.7866. We reconstructed that development build and replayed the saved designs. All 17 matched geometrically and 14 STEP files matched byte for byte. We could not recover the original model version or conversations.</p>
+<p>On December 18, designers made fresh attempts on the same 17 tasks. They could make four drafts per task. A reviewer observed three designs per round without requesting repairs. We sealed all five rounds before scoring. The grader adapter first rejected missing usage data. We filled those fields with null values and kept the programs unchanged.</p>
+<table class="run-matrix">
+<caption class="sr">Full credit counts out of 17, two hardest difficulty averages and overall weighted score</caption>
+<thead><tr><th scope="col">Round</th><th scope="col">Full credit</th><th scope="col">Hard</th><th scope="col">Insane</th><th scope="col">Score</th></tr></thead>
+<tbody><tr>
+<th scope="row">Original</th>
+<td data-round="Full">9</td><td data-round="Hard">0.8874</td><td data-round="Insane">0.5671</td><td data-round="Score">0.7866</td></tr>
+<tr>
+<th scope="row">Repeat A</th>
+<td data-round="Full">9</td><td data-round="Hard">0.8961</td><td data-round="Insane">0.3810</td><td data-round="Score">0.7148</td></tr>
+<tr>
+<th scope="row">Repeat B</th>
+<td data-round="Full">9</td><td data-round="Hard">0.8965</td><td data-round="Insane">0.3817</td><td data-round="Score">0.7152</td></tr>
+<tr>
+<th scope="row">Repeat C</th>
+<td data-round="Full">9</td><td data-round="Hard">0.8965</td><td data-round="Insane">0.4228</td><td data-round="Score">0.7316</td></tr>
+<tr>
+<th scope="row">Repeat D</th>
+<td data-round="Full">9</td><td data-round="Hard">0.8965</td><td data-round="Insane">0.4140</td><td data-round="Score">0.7281</td></tr>
+<tr>
+<th scope="row">Repeat E</th>
+<td data-round="Full">9</td><td data-round="Hard">0.8964</td><td data-round="Insane">0.4031</td><td data-round="Score">0.7237</td></tr></tbody></table>
+<p>Our target was a mean of at least 0.7766, with four of five runs reaching that mark. The median was 0.7237. The largest drop came from the hardest tier. All 85 submissions built, 45 earned full credit and one triggered a minimum-wall warning.</p></details>
+<details class="explain" id="cad-bridge-archive"><summary>32 separate runs through the Hotend bridge</summary>
+<p>These rows include the dated comparisons on this page. Each run used the same 17 public tasks. All 544 submissions built and 294 earned full credit. We excluded fixed-response replays and the separate command-line study above.</p>
+<p>The last number in each row label gives the prompt revision, such as 18.3 for December 18, revision 3. The source column shows the first seven characters of the snapshot ID. Review settings, instructions and source code varied. The team had seen these tasks before. These local runs cannot isolate the effect of review or establish an installer score.</p>
+<table class="run-matrix">
+<caption class="sr">Bridge scores by run date, campaign, prompt revision, source, automatic review and full credit count out of 17</caption>
+<thead><tr><th scope="col">Run · Date · Group · Prompt</th><th scope="col">Source</th><th scope="col">Review</th><th scope="col">Full credit</th><th scope="col">Score</th></tr></thead>
+<tbody><tr>
+<th scope="row">1. 15 Dec · Observation · 15.7</th>
+<td data-round="Source">46fee3b</td><td data-round="Review">On</td><td data-round="Full">9</td><td data-round="Score">0.7504</td></tr>
+<tr>
+<th scope="row">2. 15 Dec · Matched · 15.7</th>
+<td data-round="Source">46fee3b</td><td data-round="Review">On</td><td data-round="Full">9</td><td data-round="Score">0.7154</td></tr>
+<tr>
+<th scope="row">3. 15 Dec · Matched · 15.7</th>
+<td data-round="Source">46fee3b</td><td data-round="Review">On</td><td data-round="Full">10</td><td data-round="Score">0.7495</td></tr>
+<tr>
+<th scope="row">4. 15 Dec · Matched · 15.7</th>
+<td data-round="Source">46fee3b</td><td data-round="Review">On</td><td data-round="Full">9</td><td data-round="Score">0.7251</td></tr>
+<tr>
+<th scope="row">5. 15 Dec · Observation · 15.8</th>
+<td data-round="Source">302626b</td><td data-round="Review">On</td><td data-round="Full">10</td><td data-round="Score">0.7129</td></tr>
+<tr>
+<th scope="row">6. 15 Dec · Observation · 15.8</th>
+<td data-round="Source">302626b</td><td data-round="Review">On</td><td data-round="Full">9</td><td data-round="Score">0.7140</td></tr>
+<tr>
+<th scope="row">7. 15 Dec · Matched · 15.8</th>
+<td data-round="Source">302626b</td><td data-round="Review">On</td><td data-round="Full">10</td><td data-round="Score">0.7263</td></tr>
+<tr>
+<th scope="row">8. 15 Dec · Matched · 15.8</th>
+<td data-round="Source">302626b</td><td data-round="Review">On</td><td data-round="Full">10</td><td data-round="Score">0.7253</td></tr>
+<tr>
+<th scope="row">9. 15 Dec · Matched · 15.8</th>
+<td data-round="Source">302626b</td><td data-round="Review">On</td><td data-round="Full">9</td><td data-round="Score">0.7397</td></tr>
+<tr>
+<th scope="row">10. 15 Dec · Matched · 15.9</th>
+<td data-round="Source">0d91e92</td><td data-round="Review">On</td><td data-round="Full">10</td><td data-round="Score">0.6764</td></tr>
+<tr>
+<th scope="row">11. 15 Dec · Matched · 15.9</th>
+<td data-round="Source">0d91e92</td><td data-round="Review">On</td><td data-round="Full">10</td><td data-round="Score">0.7268</td></tr>
+<tr>
+<th scope="row">12. 15 Dec · Matched · 15.9</th>
+<td data-round="Source">0d91e92</td><td data-round="Review">On</td><td data-round="Full">9</td><td data-round="Score">0.7314</td></tr>
+<tr>
+<th scope="row">13. 15 Dec · Audit · 15.9</th>
+<td data-round="Source">b098cb7</td><td data-round="Review">On</td><td data-round="Full">9</td><td data-round="Score">0.6863</td></tr>
+<tr>
+<th scope="row">14. 15 Dec · Audit · 15.9</th>
+<td data-round="Source">b098cb7</td><td data-round="Review">On</td><td data-round="Full">9</td><td data-round="Score">0.5668</td></tr>
+<tr>
+<th scope="row">15. 17 Dec · Independent · 16.1</th>
+<td data-round="Source">a8cd3b0</td><td data-round="Review">On</td><td data-round="Full">9</td><td data-round="Score">0.7678</td></tr>
+<tr>
+<th scope="row">16. 17 Dec · Independent · 16.2</th>
+<td data-round="Source">e6b5813</td><td data-round="Review">On</td><td data-round="Full">9</td><td data-round="Score">0.7070</td></tr>
+<tr>
+<th scope="row">17. 17 Dec · Independent · 16.2</th>
+<td data-round="Source">e6b5813</td><td data-round="Review">On</td><td data-round="Full">9</td><td data-round="Score">0.7677</td></tr>
+<tr>
+<th scope="row">18. 17 Dec · Paired · 16.2</th>
+<td data-round="Source">5a41199</td><td data-round="Review">On</td><td data-round="Full">9</td><td data-round="Score">0.7137</td></tr>
+<tr>
+<th scope="row">19. 17 Dec · Paired · 16.2</th>
+<td data-round="Source">5a41199</td><td data-round="Review">On</td><td data-round="Full">9</td><td data-round="Score">0.7100</td></tr>
+<tr>
+<th scope="row">20. 17 Dec · Paired · 17.1</th>
+<td data-round="Source">afe8f5d</td><td data-round="Review">On</td><td data-round="Full">9</td><td data-round="Score">0.7471</td></tr>
+<tr>
+<th scope="row">21. 17 Dec · Paired · 17.1</th>
+<td data-round="Source">afe8f5d</td><td data-round="Review">On</td><td data-round="Full">9</td><td data-round="Score">0.7122</td></tr>
+<tr>
+<th scope="row">22. 17 Dec · Independent · 17.2</th>
+<td data-round="Source">6326e3b</td><td data-round="Review">On</td><td data-round="Full">9</td><td data-round="Score">0.7100</td></tr>
+<tr>
+<th scope="row">23. 18 Dec · Independent · 17.2</th>
+<td data-round="Source">6326e3b</td><td data-round="Review">On</td><td data-round="Full">9</td><td data-round="Score">0.7124</td></tr>
+<tr>
+<th scope="row">24. 18 Dec · Independent · 17.2</th>
+<td data-round="Source">6326e3b</td><td data-round="Review">Off</td><td data-round="Full">9</td><td data-round="Score">0.7098</td></tr>
+<tr>
+<th scope="row">25. 18 Dec · Independent · 17.2</th>
+<td data-round="Source">6326e3b</td><td data-round="Review">Off</td><td data-round="Full">9</td><td data-round="Score">0.7189</td></tr>
+<tr>
+<th scope="row">26. 18 Dec · Independent · 18.1</th>
+<td data-round="Source">3b4fb11</td><td data-round="Review">Off</td><td data-round="Full">9</td><td data-round="Score">0.7164</td></tr>
+<tr>
+<th scope="row">27. 18 Dec · Independent · 18.1</th>
+<td data-round="Source">3b4fb11</td><td data-round="Review">Off</td><td data-round="Full">9</td><td data-round="Score">0.7115</td></tr>
+<tr>
+<th scope="row">28. 18 Dec · Independent · 18.2</th>
+<td data-round="Source">e135a31</td><td data-round="Review">Off</td><td data-round="Full">9</td><td data-round="Score">0.7116</td></tr>
+<tr>
+<th scope="row">29. 18 Dec · Independent · 18.2</th>
+<td data-round="Source">e135a31</td><td data-round="Review">Off</td><td data-round="Full">9</td><td data-round="Score">0.7142</td></tr>
+<tr>
+<th scope="row">30. 18 Dec · Prompt update · 18.3</th>
+<td data-round="Source">2abc37e</td><td data-round="Review">Off</td><td data-round="Full">9</td><td data-round="Score">0.7156</td></tr>
+<tr>
+<th scope="row">31. 19 Dec · Development · 18.3</th>
+<td data-round="Source">a59f7a5</td><td data-round="Review">Off</td><td data-round="Full">9</td><td data-round="Score">0.7631</td></tr>
+<tr>
+<th scope="row">32. 19 Dec · 0.1.5 source · 18.3</th>
+<td data-round="Source">fdf7d52</td><td data-round="Review">Off</td><td data-round="Full">9</td><td data-round="Score">0.7701</td></tr></tbody></table>
+</details>
+<details class="explain" id="cad-early-diagnostics"><summary>Two other December 15 trials with different supervision</summary>
+<p><strong>Manual review · 0.7225.</strong> The supervising conversation supplied designs and directed revisions with prior knowledge of the tasks and grading. All 17 built and 10 earned full credit.</p>
+<p><strong>Automatic review · 0.5730.</strong> Fresh designers used product examples and the supervising conversation supplied reviewer replies when Hotend requested them. The grader built 15/17 submissions and gave 9 full credit. Two programs used an operation the grading environment did not support. Both built after a change to separate copies. The original failures still count.</p>
+<p>The same supervised suite passed 5/8 multi-turn workflows and 2/11 internal briefs. A separate component check failed. These outcomes do not affect CAD-bench. Different design and review procedures prevent a direct comparison of the two scores.</p></details>
+<div class="rowend"><a href="cad-history-2026-12-19.json" download>Download the 40 runs in this section (JSON) ↓</a></div>
+</section>
+<section class="run-intro history" id="experiments" aria-labelledby="experiments-title">
+<div class="stamp">Separate studies &nbsp; / &nbsp; December 2026</div>
+<h2 id="experiments-title">Review and model comparisons</h2>
+<p class="lede">On December 18, two runs with review on averaged <strong>0.7112</strong>. Two with review off averaged <strong>0.7144</strong>. Both built 34/34 parts and earned full credit on 18. The designs varied between runs, so this small difference cannot establish which policy works better.</p>
+<details class="explain" id="review-comparison"><summary>Review calls and targeted fit tests</summary>
+<p>These four bridge runs are in the history above. Automatic review recommended no changes in 34 reviews. With review on, the two runs used 231 requests including reviews. With review off, they used 215. Separately, one of 11 internal briefs passed with review on and two with review off. Both settings passed seven of eight multi-turn projects.</p>
+<p>In an earlier test with ten supplied assemblies, reviewers on both builds identified five faults and accepted five valid designs. A designer repaired all five faults on the newer build. Independent STEP measurements confirmed those repairs. Only that build attempted repairs.</p>
+<p>In targeted fit tests, correct decisions rose from 5 to 14 out of 14 and from 67 to 128 out of 128 generated variations. These related examples exercise specific fixes. They do not predict success on unfamiliar requests.</p></details>
+<details class="explain" id="provider-runs"><summary>Two API campaigns with incomplete coverage</summary>
+<p>Both runs finished the 17 CAD-bench tasks. Neither completed the entire 36-case plan. Briefs and workflows show passes among graded cases only. There were 11 planned briefs and eight workflows per run. A dash means no cases were graded.</p>
+<table class="run-matrix"><caption class="sr">Archived API calls with review enabled, graded subsets and CAD-bench scores</caption>
+<thead><tr><th scope="col">Requested model · Build</th><th scope="col">CAD built</th><th scope="col">Briefs</th><th scope="col">Workflows</th><th scope="col">CAD score</th></tr></thead>
+<tbody><tr><th scope="row">claude-fable-5-2 · cb1c020</th><td data-round="Built">17/17</td>
+<td data-round="Briefs">0/7</td><td data-round="Flows">—</td>
+<td data-round="Score">0.7228</td></tr>
+<tr><th scope="row">gemini-4-neon · 3669e92</th><td data-round="Built">15/17</td>
+<td data-round="Briefs">2/6</td><td data-round="Flows">4/8</td>
+<td data-round="Score">0.5786</td></tr></tbody></table>
+<p>These December 14–15 runs used different Hotend builds. The model labels come from the requests. The comparison cannot isolate model quality.</p></details>
+<div class="rowend"><a href="experiments-2026-12-19.json" download>Download the separate studies (JSON) ↓</a><a href="#december-18">Earlier results ↓</a></div>
 </section>
 <section class="run-intro history" id="december-18" aria-labelledby="december-18-title">
 <div class="stamp">Earlier development snapshot &nbsp; / &nbsp; <time datetime="2026-12-18">18 Dec 2026</time></div>
@@ -224,6 +495,22 @@
 <p>We ran all 100 <a href="https://huggingface.co/datasets/BenchCAD/benchcad-2.0-public">BenchCAD Public</a> cases locally to test the integration. Official scoring requires the separate Core set. We have no Core score.</p></div>
 <div class="sample-note" id="benchcad-samples"><h3>BenchCAD 2.1 samples</h3>
 <p>In the December 15 experiment, build .7 averaged <strong>0.5743</strong> on the <a href="https://github.com/BenchCAD-org/benchcad-2-main/tree/b3e96f65c015d5d83e5163eaf0bfa15197a6db2b/examples">nine bundled examples</a>. The adapter accepted more images than the desktop app allows. Hotend saved 5 STEP models and reviewed 2 projects. Two circuit examples use an older scoring method.</p></div>
+</section>
+<section class="run-intro history" id="data" aria-labelledby="data-title">
+<div class="stamp">Public data &nbsp; / &nbsp; 19 Dec 2026</div>
+<h2 id="data-title">Download the results</h2>
+<p class="lede">The ZIP contains 20 data files, a reading guide and SHA-256 checksums. It includes earlier reports, model indexes and placement records. Some runs appear in several comparisons. Count each run once.</p>
+<div class="data-grid">
+<a href="cad-bench-2026-12-19.json" download>CAD-bench comparison</a>
+<a href="engineering-2026-12-19.json" download>Engineering checks</a>
+<a href="verification-2026-12-19.json" download>Verification and release tests</a>
+<a href="workflows-2026-12-19.json" download>Workflows and diagnostics</a>
+<a href="manufacturing-2026-12-19.json" download>Placement and slicing</a>
+<a href="cad-history-2026-12-19.json" download>CAD-bench run history</a>
+<a href="experiments-2026-12-19.json" download>Review and API studies</a>
+</div>
+<div class="rowend"><a href="hotend-benchmarks-2026-12-19.zip" download>Download all public data (ZIP) ↓</a><a href="models/">Browse archived STEP files →</a></div>
+<p class="bundle-note">Model files are separate downloads. We keep private conversations, reference solutions and restricted dataset results out of these reports.</p>
 </section>
 <section class="release-tests" id="release" aria-labelledby="release-title">
 <div class="stamp">Hotend 0.1.2 &nbsp; / &nbsp; <time datetime="2026-12-14">14 Dec 2026</time></div>

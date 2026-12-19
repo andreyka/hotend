@@ -1,0 +1,160 @@
+{
+  "as_of": "2026-12-19",
+  "official_submission": false,
+  "method": "Archived local experiments have different builds, prompts, models and review settings. No pooled score. Counts overlap other reports when a run is shown from a different perspective.",
+  "provider_runs": {
+    "method": "Two additional API runs with automatic review. Dates identify archived runs and model labels come from the requests. Neither 36-case campaign finished. Each completed CAD-bench and used the upstream metric locally. Other suites are reported only on the graded subset. Unfinished tasks are ungraded. Each campaign used different software, so this does not isolate model quality.",
+    "runs": [
+      {
+        "date": "2026-12-14",
+        "source": "cb1c020cf268066cb5065a5ca422f4168ae6d653",
+        "model_label": "claude-fable-5-2",
+        "max_review_rounds": 3,
+        "cad_bench": {
+          "revision": "f1084c3d345f859ba48a4bd9d5c95bccca7dcb46",
+          "harbor": "0.19.0",
+          "requests": 110,
+          "benchmark_score": 0.7227545098072344,
+          "easy_score": 1.0,
+          "medium_score": 0.9678284924848075,
+          "hard_score": 0.9111211566357866,
+          "insane_score": 0.38963116079884236,
+          "graded": 17,
+          "built": 17,
+          "full_credit": 9,
+          "zero_credit": 1,
+          "reviews": 16,
+          "fixes": 1
+        },
+        "briefs": {
+          "planned": 11,
+          "graded": 7,
+          "passed": 0
+        },
+        "workflows": {
+          "planned": 8,
+          "graded": 0,
+          "passed": 0
+        }
+      },
+      {
+        "date": "2026-12-15",
+        "source": "3669e92fa6f54fc63c4e6af79b4c53de7d285604",
+        "model_label": "gemini-4-neon",
+        "max_review_rounds": 3,
+        "cad_bench": {
+          "revision": "f1084c3d345f859ba48a4bd9d5c95bccca7dcb46",
+          "harbor": "0.19.0",
+          "requests": 162,
+          "benchmark_score": 0.5785739366561449,
+          "easy_score": 1.0,
+          "medium_score": 0.9678284924848075,
+          "hard_score": 0.7387143310524019,
+          "insane_score": 0.15848484710865707,
+          "graded": 17,
+          "built": 15,
+          "full_credit": 9,
+          "zero_credit": 3,
+          "reviews": 14,
+          "fixes": 0
+        },
+        "briefs": {
+          "planned": 11,
+          "graded": 6,
+          "passed": 2
+        },
+        "workflows": {
+          "planned": 8,
+          "graded": 8,
+          "passed": 4
+        }
+      }
+    ]
+  },
+  "review_comparison": {
+    "date": "2026-12-18",
+    "base": "09053f6",
+    "method": "Two fresh bridge runs per policy on the same 17 public tasks. These four scores also appear in the run history. All 34 CAD reviews recommended no changes. The off build included the opt-out patch. The separate workflow tests used 11 briefs, 8 multi-turn projects with 25 checks, and 1 component. CADGenBench file validity used 81 recorded trials per policy before retries. The policies used different generations.",
+    "enabled": {
+      "cad_bench": {
+        "scores": [
+          0.709960609860647,
+          0.712383568368311
+        ],
+        "mean": 0.711172089114479,
+        "built": 34,
+        "full_credit": 18,
+        "total_requests": 231,
+        "reviews": 34
+      },
+      "briefs_passed": 1,
+      "multi_turn_passed": 7,
+      "workflow_checks_passed": 21,
+      "component_passed": 0,
+      "project_requests": 407,
+      "project_reviews": 43,
+      "cadgenbench_valid_first_attempt": 75
+    },
+    "disabled": {
+      "cad_bench": {
+        "scores": [
+          0.7098371510569212,
+          0.7189495915234596
+        ],
+        "mean": 0.7143933712901904,
+        "built": 34,
+        "full_credit": 18,
+        "total_requests": 215,
+        "reviews": 0
+      },
+      "briefs_passed": 2,
+      "multi_turn_passed": 7,
+      "workflow_checks_passed": 21,
+      "component_passed": 0,
+      "project_requests": 361,
+      "project_reviews": 0,
+      "cadgenbench_valid_first_attempt": 76
+    }
+  },
+  "earlier_fit_study": {
+    "method": "The same purpose-built, correlated tests exercise previously observed geometry failures. Each of 16 seeded placements has eight variants. The separate blind reviewer trial used ten supplied assemblies with five faults. Only the newer build attempted repairs. A separate STEP measurement checked each repair. No physical testing.",
+    "builds": [
+      {
+        "source": "da48aac",
+        "focused": {
+          "total": 14,
+          "correct": 5,
+          "false_accepts": 8,
+          "false_rejections": 1
+        },
+        "variations": {
+          "total": 128,
+          "correct": 67,
+          "false_accepts": 48,
+          "false_rejections": 13
+        },
+        "faults_flagged": 5,
+        "valid_left_unchanged": 5,
+        "successful_repairs": null
+      },
+      {
+        "source": "6dfdb71",
+        "focused": {
+          "total": 14,
+          "correct": 14,
+          "false_accepts": 0,
+          "false_rejections": 0
+        },
+        "variations": {
+          "total": 128,
+          "correct": 128,
+          "false_accepts": 0,
+          "false_rejections": 0
+        },
+        "faults_flagged": 5,
+        "valid_left_unchanged": 5,
+        "successful_repairs": 5
+      }
+    ]
+  }
+}
