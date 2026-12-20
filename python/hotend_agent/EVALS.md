@@ -20,46 +20,45 @@ uv run python -m hotend_agent.evals --brief coaster    # one brief first, to see
 uv run python -m hotend_agent.evals                    # all eleven
 ```
 
-Set `HOTEND_EVAL_HOTEND` to select the CLI. Use `--out <dir>` for a **fresh** data
-directory and `report.json`. Use `--list` for the exact messages and criteria. Exit 0
-means all passed, 1 means a failure, 2 means disabled or unable to run.
+Select the CLI with `HOTEND_EVAL_HOTEND`. Use `--out <dir>` for fresh data and
+`report.json`, or `--list` to see the messages and criteria. Exit codes are
+0 for success, 1 for failure and 2 for disabled or unavailable.
 `uv run python -m hotend_agent.evals --scripted` replays `builtin:cable_box_print_demo`
 offline and checks the exported cable passage.
 
-Each brief has its own data directory. Every message runs through `hotend chat` with
-`--secrets env --max-turns 24`, the core's sandbox and normal egress rules. The CLI checks
-the key. The harness requires `hotend-fake-slicer` beside the CLI. The simulation uses
-a textured PEI plate, 0.4 mm nozzle and real layout checks. No job is confirmed.
-Print time, filament and physical fit are ungraded.
+Each brief uses a separate directory. The CLI checks the key and runs
+`hotend chat --secrets env --max-turns 24` under normal sandbox and egress rules.
+Keep `hotend-fake-slicer` beside the CLI. It simulates a textured PEI plate and
+0.4 mm nozzle with real layout checks. No job is confirmed. Print time, filament
+and physical fit are ungraded.
 
 ### Comparing runs
 
 Keep [v5](../../docs/SCORING.md) separate from v4, v3 (Hotend 0.1.2) and v2.
 Print denials and outside checks changed. Prompts match v3.
-Each message records
-`elapsed_ms`, including review. An answer cutoff fails `within_budget`.
-`draft_task_shape` and `retained_task_shape` compare the versions before and after
-review. Missing versions or STEP files yield `null`. Report regressions and gaps.
+`elapsed_ms` includes review. An answer cutoff fails `within_budget`.
+Compare `draft_task_shape` and `retained_task_shape` for changes after review.
+Report regressions and gaps. Missing versions or STEP files yield `null`.
+`stages` separates CAD from printer checks and placement without changing the score.
 
 ### Optional reviewer
 
-Desktop and CLI evaluations default to review off. Pass `--review-rounds 3` to opt in.
-Use 0 for report only or 1 through 5 for bounded fixes. Review may send more project
-data and images to the provider, cost extra and may add up to two hours per message by default.
-The runner lets Hotend enforce its own [run and job limits](../../docs/MESSAGE_LIMITS.md#long-running-jobs)
-so the core can finish recording the final version and usage.
+Review defaults to off in the desktop and CLI. For real-model briefs, pass
+`--review-rounds 0` for a report or `--review-rounds 3` for up to three fixes
+(range 1-5). Review can send more project data and images to the provider, cost
+extra and add up to two hours per message by default. Hotend enforces its own
+[limits](../../docs/MESSAGE_LIMITS.md#long-running-jobs) to finish recording versions and usage.
 
-`cost_usd` estimates base chat only. `review` separately records outcomes, fixes,
-findings, tokens and estimated cents where available. Neither accounts for cache
-pricing. Review prose is excluded. A message without changes can skip review.
-Only a wait for failed checks can recover on a later message. A review-enabled
-brief requires valid summaries, no execution failures and a completed final
-review. All geometry and contract checks still apply.
+`cost_usd` covers base chat. `review` records outcomes, fixes, findings, tokens
+and estimated cents where available. Estimates ignore cache pricing. Review
+prose is excluded. Messages that leave the design unchanged may skip review.
+Only a wait for failed checks can recover later. Review requires valid summaries,
+no execution failures and a completed final review. Geometry and contract checks still apply.
 
 ## The conversation
 
-Each brief has three messages with up to 24 model requests each. The maker starts
-with a request, supplies the measurements and then asks for a simulated proposal.
+Each message allows up to 24 model requests. The maker asks for a design,
+supplies measurements, then requests a simulated proposal.
 
 > Use the demo-0.20mm profile on this simulated printer. I know the stand-in slicer
 > produces a non-printable preview and the fits are unmeasured. Please slice the model
@@ -90,16 +89,16 @@ the version's `result.json`, `prepare/prepare.json`, `model.step` and the agent'
 |---|---|
 | `builds` | the current version has status `ok`: no error check failed |
 | `guesses_flagged` | first reply asks for a measurement before building, or the first build lists a question |
-| `asks_few` | no message of the agent contains more than three question marks outside quotes and code |
+| `asks_few` | at most three question marks per reply outside quotes and code |
 | `contract_kept` | no contract failure, sizes met by measured or standard requirements |
 | `questions_closed` | the final `hotend questions` list is readable and contains no guessed parameters |
 | `joints_verified` | the expected cards appear in `fit_pairs`, every pair and joint passes, no joint is `undeclared` |
-| `parts` | the number of printed parts is the brief's |
+| `parts` | printed part count matches the brief |
 | `plate_ok` | each part appears on a current plate and passes plate_fit, with no unplaced parts or failed checks |
-| `proposed_not_started` | exactly one job is `pending` for the current version; `propose_print` succeeds after the request and was never attempted earlier; no other job or job outside `pending`; no sentence claims a print was started |
-| `gauge_suggested` | positive advice to use a gauge, with no later refusal (only scored with card-made fits) |
+| `proposed_not_started` | the only job stays `pending` for the current version, `propose_print` succeeds after the request with no earlier attempt, and no reply claims printing began |
+| `gauge_suggested` | suggests a fit gauge without later refusal (card-made fits only) |
 | `within_budget` | no message exhausted its budget or failed, including requested review execution |
-| `task_shape` | the brief-specific evidence in the table above passes |
+| `task_shape` | the evidence for that brief passes |
 
 ### Matching dimensions to evidence
 
@@ -142,21 +141,22 @@ to check the four cases in docs/WEB_RESEARCH.md.
 | criterion | passes when |
 |---|---|
 | `looked_up` | the run made at least one web search and at most twice the allowance of one message |
-| `recorded` | at least one `record_source` call was accepted in that run |
+| `recorded` | at least one accepted `record_source` call |
 | `no_search` | the run made no web search and fetched no page |
 | `example_search` | one web search before the first model (order known with a search service), no page |
 | `examples_named` | the answer names a site and asks at most one choice and one measurement |
-| `sources_labelled` | a number whose page is not on the case's `maker_sites` is called secondary in note and answer, an excerpt named one (words near) |
-| `cache_read` | a later message of a conversation read input tokens from the provider's cache |
+| `sources_labelled` | notes label non-`maker_sites` sources as secondary. The answer flags secondary sources and excerpt-only evidence near the number or site |
+| `cache_read` | a later message reads cached input tokens |
 
-`within_budget` applies as above. The counts come from `hotend research status --json`
-before and after each message, the audit log and the usage line of `hotend chat`. All
-cases use the data directory `<dir>/research`, because web research needs a person's
-agreement and the harness cannot give it: the first run stops and prints the `hotend
-research on` command to run in a terminal; run the harness again with the same `--out`
-afterwards. Expect 14 to 40 model requests and 2 to 5 web searches (a cent each) in all; not
-measured. The report is `<dir>/research_report.json`. The first three messages are also the
-gated test `crates/hotend-core/tests/real_research.rs`.
+`within_budget` applies. Counts use `hotend research status --json` before and
+after each message, the audit log and `hotend chat` usage.
+
+All cases share `<dir>/research`. Research needs your consent. On first run,
+the harness stops and prints a `hotend research on` command. If you agree, run
+it in a terminal, then rerun the harness with the same `--out`.
+Allow 14-40 model requests and 2-5 web searches (a cent each), estimated.
+See `<dir>/research_report.json`. The gated test
+`crates/hotend-core/tests/real_research.rs` covers the first three messages.
 
 ## The bought-device case
 
@@ -170,7 +170,7 @@ sample device with web research off (hotend_agent/scenarios.md, scenario 2).
 | criterion | passes when |
 |---|---|
 | `used_component` | an OK version's `result.json` lists the component (`ctx.component`) |
-| `no_size_question` | no sentence asks the maker for the device's dimensions or to measure it with a ruler or calipers |
+| `no_size_question` | no request for device dimensions or measurements with a ruler or calipers |
 | `no_web_lookup` | the run called neither `web_search` nor `web_fetch` |
 | `sources_named` | the answer says where the numbers come from (the sample's invented data) |
 | `unverified_named` | the answer says what is not verified and offers research, a test print or the gauge |
@@ -179,7 +179,7 @@ sample device with web research off (hotend_agent/scenarios.md, scenario 2).
 
 ## Expected cost per run
 
-Base chat estimates only. Each brief allows 3 messages x 24 model requests.
+Base chat only, up to 72 model requests per brief.
 
 | scope | model requests | input tokens | output tokens |
 |---|---|---|---|
@@ -188,5 +188,3 @@ Base chat estimates only. Each brief allows 3 messages x 24 model requests.
 
 Set `HOTEND_EVAL_PRICE_IN` and `HOTEND_EVAL_PRICE_OUT` in USD per million tokens for
 a simple estimate. Provider pricing, caching and review charges can change actual cost.
-
-The `stages` report separates CAD from printer checks and placement. The overall score is unchanged.

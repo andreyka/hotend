@@ -130,10 +130,11 @@ export function versionOrigin(
   if (version.origin === "import_step") return S.marker.imported;
   if (version.origin === "print_variant") return S.marker.split;
   if (version.origin === "edit_features") return S.marker.featureEdit;
+  if (version.origin === "rebuild") return S.marker.builtAgain;
   if (version.origin !== "set_parameter") return S.marker.written;
   const change = sizeChanges(parent, version, result)[0];
   if (change) return S.marker.sizeSet(change.label, sized(change.to, change.unit));
-  // The same sizes, built again: what "Rebuild with measurements" does after a calibration.
+  // Older projects recorded a calibration rebuild as an unchanged parameter.
   const names = Object.keys(version.params);
   const same = parent != null && names.length === Object.keys(parent.params).length && names.every((name) => parent.params[name] === version.params[name]);
   return same ? S.marker.builtAgain : S.marker.sizeChanged;
@@ -172,11 +173,24 @@ export function markerLines(
   return lines.slice(0, 3);
 }
 
+function dotOrigin(origin: Version["origin"]): string {
+  switch (origin) {
+    case "rebuild":
+      return S.rail.dotRebuilt;
+    case "print_variant":
+      return S.rail.dotSplit;
+    case "edit_features":
+      return S.rail.dotFeatureEdit;
+    case "set_parameter":
+      return S.rail.dotSize;
+    default:
+      return S.rail.dotWritten;
+  }
+}
+
 /** The accessible name of a dot on the rail. */
 export function dotName(version: Version, result: EngineResult | null | undefined): string {
-  const how = version.origin === "print_variant" ? S.rail.dotSplit
-    : version.origin === "edit_features" ? S.rail.dotFeatureEdit : version.origin === "set_parameter" ? S.rail.dotSize : S.rail.dotWritten;
   const proof = result ? proofOf(result) : null;
   const state = proof && proof.problems > 0 ? `, ${S.rail.dotProblems(proof.problems)}` : "";
-  return S.rail.dotName(version.number, how) + state;
+  return S.rail.dotName(version.number, dotOrigin(version.origin)) + state;
 }

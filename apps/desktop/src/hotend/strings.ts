@@ -831,6 +831,7 @@ export const S = {
     partWeight: (part: string) => `${part} · weight if solid`,
     dotName: (n: number, how: string) => `Version ${n}, ${how}`,
     dotWritten: "written by Hotend",
+    dotRebuilt: "rebuilt with your printer's values",
     dotSplit: "split copy",
     dotFeatureEdit: "features edited",
     added: "Added",

@@ -305,6 +305,30 @@ async fn split_copy(c: &Checker<'_>) {
     }
 }
 
+/// Rechecking a printed version keeps its design but starts with no slice.
+async fn recheck_printed_version(c: &Checker<'_>, id: &str, printed: &Value) {
+    let args = json!({"projectId": id, "chatId": id, "version": printed["number"]});
+    let report = c
+        .ok::<w::BuildReport>("version_rebuild", args.clone())
+        .await;
+    let fresh = &report["version"];
+    assert_eq!(fresh["origin"], "rebuild");
+    assert_eq!(fresh["parent"], printed["number"]);
+    assert_ne!(fresh["number"], printed["number"]);
+    assert_eq!(fresh["code_sha256"], printed["code_sha256"]);
+    assert_eq!(fresh["params"], printed["params"]);
+    let slice = c
+        .ok::<Option<w::SliceOutcome>>(
+            "slice_get",
+            json!({"projectId": id, "version": fresh["number"]}),
+        )
+        .await;
+    assert!(slice.is_null());
+    // A delayed second request still names the old version.
+    let stale = c.refused("version_rebuild", args).await;
+    assert!(matches!(stale, ApiError::InvalidInput { .. }), "{stale:?}");
+}
+
 async fn typescript_types_walk() {
     let data = tempfile::tempdir().unwrap();
     let exports = tempfile::tempdir().unwrap();
@@ -682,6 +706,7 @@ async fn typescript_types_walk() {
         exported["printed"].is_object() || exported["printed_missing"].is_object(),
         "{exported}"
     );
+    Box::pin(recheck_printed_version(&c, id, &rebuilt["version"])).await;
     c.ok::<w::Version>(
         "snapshot_restore",
         json!({"projectId": id, "chatId": id, "name": "First box"}),
@@ -1370,6 +1395,16 @@ async fn a_call_without_its_chat_or_version_is_refused() {
             "model_build",
             "chatId",
             json!({"projectId": p, "code": "x", "params": {}, "note": ""}),
+        ),
+        (
+            "version_rebuild",
+            "chatId",
+            json!({"projectId": p, "version": 1}),
+        ),
+        (
+            "version_rebuild",
+            "version",
+            json!({"projectId": p, "chatId": p}),
         ),
         (
             "version_revert",

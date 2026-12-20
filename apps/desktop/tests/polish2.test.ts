@@ -11,7 +11,7 @@ import { cardWords } from "@/hotend/proof";
 import { createHotendStore, printedVersion } from "@/hotend/store";
 import { S } from "@/hotend/strings";
 import { designVerdict, printVerdict, stageMarks, type VerdictInput } from "@/hotend/verdict";
-import { versionLabel } from "@/hotend/versions";
+import { dotName, versionLabel } from "@/hotend/versions";
 
 import durations from "../src-tauri/tests/fixtures/durations.json";
 import { cableBoxClient, detail, PROJECT, settled, v1, v2 } from "./cable-box";
@@ -256,7 +256,13 @@ describe("what was measured on this printer (Settings said 'recorded', the proje
 });
 
 describe("a version built again after a calibration", () => {
-  it("is not called a changed size", () => {
+  it("labels an explicit rebuild even without sliders or a loaded parent", () => {
+    const rebuilt = { ...v2.version, number: 3, parent: 2, origin: "rebuild", params: {} };
+    expect(versionLabel(rebuilt, undefined)).toBe("v3 · Built again with your printer's values");
+    expect(dotName(rebuilt, undefined)).toBe("Version 3, rebuilt with your printer's values");
+  });
+
+  it("still recognises an unchanged parameter on older calibrated versions", () => {
     const again = { ...v2.version, number: 3, parent: 2, origin: "set_parameter" as const, params: { ...v2.version.params } };
     expect(versionLabel(again, v2.version, v2.result)).toBe("v3 · Built again with your printer's values");
   });
